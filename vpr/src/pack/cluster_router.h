@@ -13,7 +13,7 @@
 #include <unordered_set>
 #include <vector>
 #include "atom_netlist_fwd.h"
-#include "atom_pb_bimap.h"
+#include "cluster_atom_lookup.h"
 #include "cluster_router_lookahead.h"
 #include "lb_type_rr_graph.h"
 #include "vpr_types.h"
@@ -273,12 +273,12 @@ class ClusterRouter {
     /**
      * @brief Add pins of netlist atom to current routing drivers/targets.
      */
-    void add_atom_as_target(const AtomBlockId blk_id, const AtomPBBimap& atom_to_pb);
+    void add_atom_as_target(const AtomBlockId blk_id, const ClusterAtomPBBimap& atom_to_pb);
 
     /**
      * @brief Remove pins of netlist atom from current routing drivers/targets.
      */
-    void remove_atom_from_target(const AtomBlockId blk_id, const AtomPBBimap& atom_to_pb);
+    void remove_atom_from_target(const AtomBlockId blk_id, const ClusterAtomPBBimap& atom_to_pb);
 
     /**
      * @brief Set/reset mode of rr nodes to the pb used.
@@ -306,7 +306,7 @@ class ClusterRouter {
      *
      *  @return True if the router's modes are consistent with the pb tree.
      */
-    bool pb_modes_match(const t_pb* root_pb, const AtomPBBimap& atom_to_pb) const;
+    bool pb_modes_match(const t_pb* root_pb, const ClusterAtomPBBimap& atom_to_pb) const;
 
     /**
      * @brief Attempt to route routing driver/targets on the current architecture.
@@ -376,13 +376,13 @@ class ClusterRouter {
      * @return The pin's net, or an invalid index if the pin has no net.
      */
     IntraLbNetIdx add_pin_to_rt_terminals_(const AtomPinId pin_id,
-                                           const AtomPBBimap& atom_to_pb);
+                                           const ClusterAtomPBBimap& atom_to_pb);
 
     /**
      * @brief Given a pin of a net, remove route tree terminal from it.
      */
     void remove_pin_from_rt_terminals_(const AtomPinId pin_id,
-                                       const AtomPBBimap& atom_to_pb);
+                                       const ClusterAtomPBBimap& atom_to_pb);
 
     /**
      * @brief Fixup duplicate connections to a net by a logically equivalent
@@ -391,7 +391,7 @@ class ClusterRouter {
      * @param ilb_net The net to check.
      * @param atom_to_pb Mapping from atoms to their placed pbs.
      */
-    void fix_duplicate_equivalent_pins_(IntraLbNetIdx ilb_net, const AtomPBBimap& atom_to_pb);
+    void fix_duplicate_equivalent_pins_(IntraLbNetIdx ilb_net, const ClusterAtomPBBimap& atom_to_pb);
 
     /**
      * @brief Reset the traceback information used in pathfinder.
