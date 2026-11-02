@@ -52,13 +52,7 @@ static void write_router_lookahead(const std::string& file);
 
 /******** Interface class member function definitions ********/
 
-float SimpleLookahead::get_expected_cost(RRNodeId current_node, RRNodeId target_node, const t_conn_cost_params& params, float R_upstream) const {
-    // Get the total cost using the combined delay and congestion costs
-    auto [delay_cost, cong_cost] = get_expected_delay_and_cong(current_node, target_node, params, R_upstream);
-    return delay_cost + cong_cost;
-}
-
-std::pair<float, float> SimpleLookahead::get_expected_delay_and_cong(RRNodeId from_node, RRNodeId to_node, const t_conn_cost_params& params, float /*R_upstream*/) const {
+std::pair<float, float> SimpleLookahead::get_expected_pure_delay_and_scaled_cong(RRNodeId from_node, RRNodeId to_node, const t_conn_cost_params& params, float /*R_upstream*/) const {
     auto& device_ctx = g_vpr_ctx.device();
     auto& rr_graph = device_ctx.rr_graph;
 
@@ -83,14 +77,22 @@ std::pair<float, float> SimpleLookahead::get_expected_delay_and_cong(RRNodeId fr
     }
 
     if (cost_entry.valid()) {
-        float expected_delay = cost_entry.delay;
-        float expected_cong = cost_entry.congestion;
-
-        expected_delay_cost = params.criticality * expected_delay;
-        expected_cong_cost = (1.0 - params.criticality) * expected_cong;
+        expected_delay_cost = cost_entry.delay;
+        expected_cong_cost = (1.0 - params.criticality) * cost_entry.congestion;
     }
 
     return std::make_pair(expected_delay_cost, expected_cong_cost);
+}
+
+float SimpleLookahead::get_expected_cost(RRNodeId current_node, RRNodeId target_node, const t_conn_cost_params& params, float R_upstream) const {
+    // Get the total cost using the combined delay and congestion costs
+    auto [delay_cost, cong_cost] = get_expected_delay_and_cong(current_node, target_node, params, R_upstream);
+    return delay_cost + cong_cost;
+}
+
+std::pair<float, float> SimpleLookahead::get_expected_delay_and_cong(RRNodeId from_node, RRNodeId to_node, const t_conn_cost_params& params, float R_upstream) const {
+    auto [delay_cost, cong_cost] = get_expected_pure_delay_and_scaled_cong(from_node, to_node, params, R_upstream);
+    return std::make_pair(params.criticality * delay_cost, cong_cost);
 }
 
 void SimpleLookahead::read(const std::string& file) {
