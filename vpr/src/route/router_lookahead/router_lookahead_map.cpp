@@ -240,17 +240,17 @@ static const std::unordered_map<int, util::Cost_Entry>& pin_to_sink_costs(const 
 }
 
 /**
- * @brief Weight a cost entry by criticality: {criticality * delay, (1 - criticality) * congestion}.
+ * @brief Weight a cost entry's congestion by criticality: {delay, (1 - criticality) * congestion}.
+ *        The delay is left unscaled; get_expected_delay_and_cong() applies the criticality scaling to it.
  */
 static std::pair<float, float> criticality_weighted_cost(const t_conn_cost_params& params,
                                                          const util::Cost_Entry& cost_entry) {
-    float delay_cost = params.criticality * cost_entry.delay;
     float cong_cost = (1. - params.criticality) * cost_entry.congestion;
-    return {delay_cost, cong_cost};
+    return {cost_entry.delay, cong_cost};
 }
 
 float MapLookahead::get_expected_cost_flat_router(RRNodeId current_node, RRNodeId target_node, const t_conn_cost_params& params, float R_upstream) const {
-    auto [delay_cost, cong_cost] = get_expected_delay_and_cong_flat_router(current_node, target_node, params, R_upstream);
+    auto [delay_cost, cong_cost] = get_expected_delay_and_cong(current_node, target_node, params, R_upstream);
     return delay_cost + cong_cost;
 }
 
@@ -336,6 +336,12 @@ std::pair<float, float> MapLookahead::get_expected_delay_and_cong_flat_router(RR
 /* queries the lookahead_map (should have been computed prior to routing) to get the expected cost
  * from the specified source to the specified target */
 std::pair<float, float> MapLookahead::get_expected_delay_and_cong(RRNodeId from_node, RRNodeId to_node, const t_conn_cost_params& params, float R_upstream) const {
+    auto [delay_cost, cong_cost] = get_expected_pure_delay_and_scaled_cong(from_node, to_node, params, R_upstream);
+    return {params.criticality * delay_cost, cong_cost};
+}
+
+// Same as get_expected_delay_and_cong(), but the delay is not scaled by criticality (RCV needs the unscaled delay)
+std::pair<float, float> MapLookahead::get_expected_pure_delay_and_scaled_cong(RRNodeId from_node, RRNodeId to_node, const t_conn_cost_params& params, float R_upstream) const {
     if (is_flat_) {
         return get_expected_delay_and_cong_flat_router(from_node, to_node, params, R_upstream);
     }
@@ -443,7 +449,6 @@ std::pair<float, float> MapLookahead::get_expected_delay_and_cong_global(RRNodeI
                                             .c_str())
                             .c_str());
 
-    expected_delay_cost *= params.criticality;
     expected_cong_cost *= (1.0f - params.criticality);
 
     return std::make_pair(expected_delay_cost, expected_cong_cost);
