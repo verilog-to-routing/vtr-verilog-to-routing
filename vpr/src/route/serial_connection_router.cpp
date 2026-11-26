@@ -269,7 +269,9 @@ void SerialConnectionRouter<Heap>::timing_driven_expand_neighbour(const RTExplor
     // Change this if you want to investigate route-throughs.
     if (target_node != RRNodeId::INVALID()) {
         e_rr_type to_type = this->rr_graph_->node_type(to_node);
-        if (to_type == e_rr_type::IPIN) {
+        // Under flat routing, IPINs inside a cluster are only reachable from that cluster and are how
+        // a net leaves it through a route-through, so only IPINs on the tile are pruned.
+        if (to_type == e_rr_type::IPIN && (!this->is_flat_ || is_inter_cluster_node(*this->rr_graph_, to_node))) {
             // Check if this IPIN leads to the target block
             // IPIN's of the target block should be contained within it's bounding box
             int to_xlow = this->rr_graph_->node_xlow(to_node);

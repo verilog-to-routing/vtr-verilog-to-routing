@@ -1,0 +1,34 @@
+#
+############################################
+# Configuration file for running experiments
+##############################################
+
+# Flat routing of LUT route-throughs. In k4_N4_90nm_ff_feedback.xml a flip-flop
+# whose LUT also drives a load outside the cluster can only leave the cluster
+# through the LUT of another BLE in its "wire" mode, which the flat router must
+# be able to route through. The strict RR graph check also covers the edges
+# built for the LUTs: only those of the mode each LUT is in.
+
+# Path to directory of circuits to use
+circuits_dir=benchmarks
+
+# Path to directory of architectures to use
+archs_dir=arch/reg_test_archs
+
+# Add circuits to list to sweep
+circuit_list_add=microbenchmarks/lut_and_reg.blif
+circuit_list_add=blif/4/diffeq.blif
+
+# Add architectures to list to sweep
+arch_list_add=k4_N4_90nm_ff_feedback.xml
+
+# Parse info and how to parse
+parse_file=vpr_fixed_chan_width.txt
+
+# How to parse QoR info
+qor_parse_file=qor_standard.txt
+
+# Pass requirements
+pass_requirements_file=pass_requirements_strict_rr_graph.txt
+
+script_params_common=-starting_stage vpr -track_memory_usage --route_chan_width 40 --flat_routing on

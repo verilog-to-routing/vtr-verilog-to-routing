@@ -1,0 +1,7 @@
+.model lut_and_reg
+.inputs clk a b
+.outputs f q
+.names a b f
+11 1
+.latch f q re clk 0
+.end

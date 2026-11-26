@@ -587,5 +587,6 @@ inline bool relevant_node_to_target(const RRGraphView* rr_graph,
                                     RRNodeId target_node) {
     VTR_ASSERT_SAFE(rr_graph->node_type(target_node) == e_rr_type::SINK);
     e_rr_type node_to_add_type = rr_graph->node_type(node_to_add);
-    return node_to_add_type != e_rr_type::IPIN || node_in_same_physical_tile(node_to_add, target_node);
+    return node_to_add_type != e_rr_type::IPIN || node_in_same_physical_tile(node_to_add, target_node)
+           || !is_inter_cluster_node(*rr_graph, node_to_add);
 }

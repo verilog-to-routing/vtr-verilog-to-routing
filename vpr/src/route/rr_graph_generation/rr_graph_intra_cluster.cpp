@@ -467,7 +467,12 @@ static void add_pb_edges(RRGraphBuilder& rr_graph_builder,
         RRNodeId parent_pin_node_id = get_pin_rr_node_id(rr_graph_builder.node_lookup(), physical_type, root_loc, pin_physical_num);
         VTR_ASSERT(parent_pin_node_id != RRNodeId::INVALID());
 
+        // Only add the edges of the mode in use. Edges out of an output pin belong to the parent's interconnect.
+        const t_pb* mode_pb = (pb_pin->port->type == OUT_PORT) ? pb->parent_pb : pb;
         for (const t_pb_graph_edge* pb_edge : pb_pin->output_edges) {
+            if (mode_pb != nullptr && pb_edge->interconnect->parent_mode_index != mode_pb->mode) {
+                continue;
+            }
             const t_pb_graph_pin* conn_pb_pin = pb_edge->output_pin();
             int conn_pin_physical_num = get_pb_pin_physical_num(blk_spec.sub_tile, blk_spec.logical_block, blk_spec.sub_tile_instance, conn_pb_pin);
             // The pin belongs to a chain - incoming edges to this pin will be added later unless it is the sink of the chain
