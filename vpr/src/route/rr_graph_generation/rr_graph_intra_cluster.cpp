@@ -457,6 +457,28 @@ static void build_cluster_internal_edges(RRGraphBuilder& rr_graph_builder,
     });
 }
 
+/**
+ * @brief Returns the RR node of a pin of a cluster block. Reports an error if there is none, which happens for a
+ * tile pin when an RR graph read from a file has no node for it at any side and offset of the tile's <pinlocations>.
+ */
+static RRNodeId get_cluster_pin_rr_node_id(RRGraphBuilder& rr_graph_builder,
+                                           const t_cluster_blk_physical_spec& blk_spec,
+                                           const t_physical_tile_loc& root_loc,
+                                           int pin_physical_num) {
+    t_physical_tile_type_ptr physical_type = blk_spec.physical_type;
+    RRNodeId node_id = get_pin_rr_node_id(rr_graph_builder.node_lookup(), physical_type, root_loc, pin_physical_num);
+    if (node_id == RRNodeId::INVALID()) {
+        const t_pb_graph_pin* pb_pin = get_pb_pin_from_pin_physical_num(physical_type, blk_spec.logical_block, pin_physical_num);
+        bool is_ipin = get_pin_type_from_pin_physical_num(physical_type, pin_physical_num) == e_pin_type::RECEIVER;
+        VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
+                        "No %s node for pin %d (%s) of the %s tile at (%d,%d,%d). If the RR graph was read from a file, "
+                        "it has no node for this pin at any side and offset the tile's <pinlocations> give it.\n",
+                        is_ipin ? "IPIN" : "OPIN", pin_physical_num, pb_pin->to_string().c_str(), physical_type->name.c_str(),
+                        root_loc.x, root_loc.y, root_loc.layer_num);
+    }
+    return node_id;
+}
+
 static void add_pb_edges(RRGraphBuilder& rr_graph_builder,
                          t_rr_edge_info_set& rr_edges_to_create,
                          const t_cluster_blk_physical_spec& blk_spec,
@@ -484,8 +506,7 @@ static void add_pb_edges(RRGraphBuilder& rr_graph_builder,
             continue;
         }
 
-        RRNodeId parent_pin_node_id = get_pin_rr_node_id(rr_graph_builder.node_lookup(), physical_type, root_loc, pin_physical_num);
-        VTR_ASSERT(parent_pin_node_id != RRNodeId::INVALID());
+        RRNodeId parent_pin_node_id = get_cluster_pin_rr_node_id(rr_graph_builder, blk_spec, root_loc, pin_physical_num);
 
         // Only add the edges of the mode in use. Edges out of an output pin belong to the parent's interconnect.
         const t_pb* mode_pb = (pb_pin->port->type == OUT_PORT) ? pb->parent_pb : pb;
@@ -680,8 +701,7 @@ static void add_chain_node_fan_in_edges(RRGraphBuilder& rr_graph_builder,
     std::unordered_map<RRNodeId, float> src_node_edge_pair;
 
     // Get the chain's sink node rr node it.
-    RRNodeId sink_rr_node_id = get_pin_rr_node_id(rr_graph_builder.node_lookup(), physical_type, root_loc, sink_pin_num);
-    VTR_ASSERT(sink_rr_node_id != RRNodeId::INVALID());
+    RRNodeId sink_rr_node_id = get_cluster_pin_rr_node_id(rr_graph_builder, blk_spec, root_loc, sink_pin_num);
 
     // None of the incoming/outgoing edges of the chain node, except for the chain sink pins, has been added in the previous functions.
     // Incoming/outgoing edges from the chain sink pins have been added in the previous functions.
@@ -705,11 +725,7 @@ static void add_chain_node_fan_in_edges(RRGraphBuilder& rr_graph_builder,
                                                                   cluster_pins,
                                                                   pin_physical_num,
                                                                   sink_pin_num);
-            RRNodeId rr_node_id = get_pin_rr_node_id(rr_graph_builder.node_lookup(),
-                                                     physical_type,
-                                                     root_loc,
-                                                     pin_physical_num);
-            VTR_ASSERT(rr_node_id != RRNodeId::INVALID());
+            RRNodeId rr_node_id = get_cluster_pin_rr_node_id(rr_graph_builder, blk_spec, root_loc, pin_physical_num);
 
             src_node_edge_pair.insert(std::make_pair(rr_node_id, chain_delay));
 

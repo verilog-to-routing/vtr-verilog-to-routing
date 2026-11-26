@@ -1,0 +1,31 @@
+#
+############################################
+# Configuration file for running experiments
+##############################################
+
+# Flat routing with an RR graph that lacks a tile pin's node. The graph read
+# has no IPIN node for clb pin 0 (I[0]). Building the intra-cluster graph must
+# report that pin with an error (exit code 1) instead of failing an assert.
+
+# Path to directory of circuits to use
+circuits_dir=benchmarks/microbenchmarks
+
+# Path to directory of architectures to use
+archs_dir=arch/timing
+
+# Add circuits to list to sweep
+circuit_list_add=lut_and_reg.blif
+
+# Add architectures to list to sweep
+arch_list_add=k4_N4_90nm.xml
+
+# Parse info and how to parse
+parse_file=vpr_fixed_chan_width.txt
+
+# How to parse QoR info
+qor_parse_file=qor_standard.txt
+
+# Pass requirements
+pass_requirements_file=pass_requirements_fixed_chan_width.txt
+
+script_params_common=-starting_stage vpr -track_memory_usage --route_chan_width 10 --flat_routing on --read_rr_graph ../../../../config/rr_graph_missing_ipin.xml
