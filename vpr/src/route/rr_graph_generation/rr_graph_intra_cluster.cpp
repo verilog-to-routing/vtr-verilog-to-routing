@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <list>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "bus_mux_route_types.h"
 #include "globals.h"
@@ -435,6 +436,25 @@ static void build_cluster_internal_edges(RRGraphBuilder& rr_graph_builder,
                                                          R_minW_pmos,
                                                          root_loc,
                                                          load_rr_graph);
+
+    // Nets the router ignores (e.g. constants) keep the packer's routing inside the cluster, so the
+    // pins on it can't be used by other nets.
+    const AtomNetlist& atom_nlist = g_vpr_ctx.atom().netlist();
+    std::unordered_set<RRNodeId> ignored_net_nodes;
+    for (const auto& [pin, pb_route] : cluster_net_list.block_pb(cluster_blk_id)->pb_route) {
+        if (!pb_route.atom_net_id || !atom_nlist.net_is_ignored(pb_route.atom_net_id)) {
+            continue;
+        }
+        int pin_physical_num = get_pb_pin_physical_num(blk_spec.sub_tile, blk_spec.logical_block, blk_spec.sub_tile_instance, pb_route.pb_graph_pin);
+        int chain_num = nodes_to_collapse.pin_chain_idx[pin_physical_num];
+        if (chain_num != UNDEFINED && !is_pin_on_tile(blk_spec.physical_type, pin_physical_num) && !pb_route.pb_graph_pin->is_primitive_pin()) {
+            pin_physical_num = nodes_to_collapse.chain_sink[chain_num];
+        }
+        ignored_net_nodes.insert(get_pin_rr_node_id(rr_graph_builder.node_lookup(), blk_spec.physical_type, root_loc, pin_physical_num));
+    }
+    std::erase_if(rr_edges_to_create, [&](const t_rr_edge_info& edge) {
+        return ignored_net_nodes.contains(edge.to_node);
+    });
 }
 
 static void add_pb_edges(RRGraphBuilder& rr_graph_builder,

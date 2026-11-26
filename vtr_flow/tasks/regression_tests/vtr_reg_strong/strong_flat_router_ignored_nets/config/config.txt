@@ -1,0 +1,33 @@
+#
+############################################
+# Configuration file for running experiments
+##############################################
+
+# Flat routing with nets the router ignores. The constant nets keep the
+# packer's routing inside their clusters, so the flat graph has no edges into
+# the pins on it and other nets can't be routed onto them. Such a net would
+# otherwise share a LUT input with a constant, and writing the post-synthesis
+# netlist would fail. The strict RR graph check covers the edges left out.
+
+# Path to directory of circuits to use
+circuits_dir=benchmarks/microbenchmarks
+
+# Path to directory of architectures to use
+archs_dir=arch/timing
+
+# Add circuits to list to sweep
+circuit_list_add=many_constant_generators.blif
+
+# Add architectures to list to sweep
+arch_list_add=k6_frac_N10_frac_chain_mem32K_40nm.xml
+
+# Parse info and how to parse
+parse_file=vpr_fixed_chan_width.txt
+
+# How to parse QoR info
+qor_parse_file=qor_standard.txt
+
+# Pass requirements
+pass_requirements_file=pass_requirements_strict_rr_graph.txt
+
+script_params_common=-starting_stage vpr -track_memory_usage --route_chan_width 60 --flat_routing on --gen_post_synthesis_netlist on
