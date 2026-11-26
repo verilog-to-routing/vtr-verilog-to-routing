@@ -220,7 +220,7 @@ static void sync_pb_routes_to_routing(void) {
             int source_pin = rr_graph.node_pin_num(source_inode);
             int sink_pin = rr_graph.node_pin_num(sink_inode);
 
-            /* Look up pb graph pins (tile pin numbers are not block pin numbers on multi-sub-tile tiles) */
+            // Look up pb graph pins (tile pin numbers are not block pin numbers on multi-sub-tile tiles)
             t_logical_block_type_ptr logical_block = cluster_ctx.clb_nlist.block_type(clb);
             const t_pb_graph_pin* sink_pb_graph_pin = get_pb_pin_from_pin_physical_num(physical_tile, logical_block, sink_pin);
             const t_pb_graph_pin* source_pb_graph_pin = get_pb_pin_from_pin_physical_num(physical_tile, logical_block, source_pin);
