@@ -24,6 +24,7 @@ struct t_conn_cost_params {
     float post_target_prune_offset = 0.f;
     float bend_cost = 1.;
     float pres_fac = 1.;
+    float packer_bias = 0.f; ///< Extra cost (in base costs) of a cluster pin the packer routed another net on.
     const t_conn_delay_budget* delay_budget = nullptr;
 
     //TODO: Eventually once delay budgets are working, t_conn_delay_budget

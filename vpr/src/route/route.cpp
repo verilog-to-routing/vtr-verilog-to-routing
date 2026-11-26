@@ -14,6 +14,34 @@
 #include "router_lookahead_report.h"
 #include "vtr_time.h"
 #include "vtr_expr_eval.h"
+#include "physical_types_util.h"
+#include "vpr_utils.h"
+
+/// Records the net the packer routed on each cluster pin, from the clusters' pb_routes (flat routing only).
+static void load_packer_pin_nets() {
+    const DeviceContext& device_ctx = g_vpr_ctx.device();
+    const ClusteringContext& cluster_ctx = g_vpr_ctx.clustering();
+    const AtomNetlist& atom_nlist = g_vpr_ctx.atom().netlist();
+    const vtr::vector_map<ClusterBlockId, t_block_loc>& block_locs = g_vpr_ctx.placement().block_locs();
+    vtr::vector<RRNodeId, ParentNetId>& packer_pin_nets = g_vpr_ctx.mutable_routing().packer_pin_nets;
+
+    packer_pin_nets.assign(device_ctx.rr_graph.num_nodes(), ParentNetId::INVALID());
+    for (ClusterBlockId blk : cluster_ctx.clb_nlist.blocks()) {
+        t_cluster_blk_physical_spec blk_spec = get_cluster_blk_physical_spec(blk);
+        t_pl_loc loc = block_locs[blk].loc;
+        for (const auto& [pin, pb_route] : cluster_ctx.clb_nlist.block_pb(blk)->pb_route) {
+            if (!pb_route.atom_net_id || atom_nlist.net_is_ignored(pb_route.atom_net_id)) {
+                continue;
+            }
+            int pin_physical_num = get_pb_pin_physical_num(blk_spec.sub_tile, blk_spec.logical_block, blk_spec.sub_tile_instance, pb_route.pb_graph_pin);
+            // Pins collapsed into a chain have no node of their own
+            RRNodeId node = get_pin_rr_node_id(device_ctx.rr_graph.node_lookup(), blk_spec.physical_type, {loc.x, loc.y, loc.layer}, pin_physical_num);
+            if (node) {
+                packer_pin_nets[node] = ParentNetId(size_t(pb_route.atom_net_id));
+            }
+        }
+    }
+}
 
 bool route(const Netlist<>& net_list,
            int width_fac,
@@ -78,6 +106,10 @@ bool route(const Netlist<>& net_list,
     init_route_structs(net_list,
                        router_opts.bb_factor,
                        is_flat);
+
+    if (is_flat && router_opts.flat_router_packer_bias > 0.f) {
+        load_packer_pin_nets();
+    }
 
     ClusteredPinAtomPinsLookup netlist_pin_lookup(cluster_ctx.clb_nlist, atom_ctx.netlist());
 

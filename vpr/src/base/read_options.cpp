@@ -3381,6 +3381,15 @@ static void add_routing_options(argparse::ArgumentParser& parser, t_options& arg
         .default_value("on")
         .show_in(argparse::ShowIn::HELP_ONLY);
 
+    route_grp.add_argument(args.flat_router_packer_bias, "--flat_router_packer_bias")
+        .help(
+            "Extra cost, in multiples of a node's base cost, for a net to use a cluster pin that the packer's routing"
+            " inside the cluster gave to another net. Biasing the flat router towards the packer's pin assignment"
+            " helps it converge on clusters whose inputs are all used and whose crossbar is sparse. 0 disables it."
+            " Note that this option only affects routing when the flat router (--flat_routing on) is used.")
+        .default_value("0")
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
     route_grp.add_argument<int>(args.route_verbosity, "--route_verbosity")
         .help("Controls the verbosity of routing's output. Higher values produce more output (useful for debugging routing problems)")
         .default_value("1")

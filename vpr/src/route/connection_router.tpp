@@ -337,6 +337,13 @@ float ConnectionRouter<Heap>::evaluate_timing_driven_backward_costs(RTExploredNo
         // cost.
         cong_cost = 0.;
     }
+    if (cost_params.packer_bias > 0.f && reached_configurably) {
+        // Bias the flat router towards the packer's assignment of the cluster pins
+        ParentNetId packer_net = g_vpr_ctx.routing().packer_pin_nets[to->index];
+        if (packer_net && packer_net != conn_params_->net_id_) {
+            cong_cost += cost_params.packer_bias * get_single_rr_cong_base_cost(to->index);
+        }
+    }
     if (conn_params_->router_opt_choke_points_ && is_flat_ && rr_graph_->node_type(to->index) == e_rr_type::IPIN) {
         auto find_res = conn_params_->connection_choking_spots_.find(to->index);
         if (find_res != conn_params_->connection_choking_spots_.end()) {

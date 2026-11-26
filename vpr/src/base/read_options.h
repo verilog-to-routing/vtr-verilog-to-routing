@@ -262,6 +262,7 @@ struct t_options {
     argparse::ArgValue<int> reorder_rr_graph_nodes_seed;
     argparse::ArgValue<bool> flat_routing;
     argparse::ArgValue<bool> router_opt_choke_points;
+    argparse::ArgValue<float> flat_router_packer_bias;
     argparse::ArgValue<int> route_verbosity;
     argparse::ArgValue<bool> device_model_warnings;
 

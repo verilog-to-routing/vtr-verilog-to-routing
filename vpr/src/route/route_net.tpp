@@ -231,6 +231,7 @@ inline NetResultFlags route_net(ConnectionRouterType& router,
     cost_params.post_target_prune_offset = router_opts.post_target_prune_offset;
     cost_params.bend_cost = router_opts.bend_cost;
     cost_params.pres_fac = pres_fac;
+    cost_params.packer_bias = is_flat ? router_opts.flat_router_packer_bias : 0.f;
     cost_params.delay_budget = nullptr;
 
     // Pre-route to clock source for clock nets (marked as global nets)

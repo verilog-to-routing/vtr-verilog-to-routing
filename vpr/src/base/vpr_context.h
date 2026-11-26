@@ -602,6 +602,9 @@ struct RoutingContext : public Context {
 
     vtr::vector<BusMuxId, t_bus_mux_route_inf> bus_mux_route_inf; ///< Current routing state of each DeviceContext::rr_bus_muxes entry.
 
+    ///@brief Under flat routing with --flat_router_packer_bias, the net the packer routed on each cluster pin's node.
+    vtr::vector<RRNodeId, ParentNetId> packer_pin_nets; // [0..device_ctx.num_rr_nodes-1]
+
     /**
      * @brief Information about whether a node is part of a non-configurable set
      *

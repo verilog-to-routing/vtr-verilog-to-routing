@@ -1893,6 +1893,18 @@ VPR uses a negotiated congestion algorithm (based on Pathfinder) to perform rout
 
     **Default:** ``on``
 
+.. option:: --flat_router_packer_bias <float>
+
+    Extra cost, in multiples of a node's base cost, for a net to use a cluster pin that the packer's routing inside the cluster gave to another net.
+    On clusters whose inputs are all used and whose crossbar is sparse, the flat router has to find an assignment of nets to cluster pins again, and can stall with a few pins overused where the packer had found one.
+    Biasing the router towards the packer's pin assignment helps it converge on such architectures, at some cost in run-time and wirelength.
+    ``0`` disables the bias.
+
+    .. note::
+        This option only affects routing when the flat router (:option:`--flat_routing` on) is used.
+
+    **Default:** ``0``
+
 .. option:: --max_router_iterations <int>
 
     The number of iterations of a Pathfinder-based router that will be executed before a circuit is declared unrouteable (if it hasn’t routed successfully yet) at a given channel width.
