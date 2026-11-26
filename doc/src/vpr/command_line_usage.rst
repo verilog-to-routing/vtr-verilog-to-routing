@@ -1905,6 +1905,19 @@ VPR uses a negotiated congestion algorithm (based on Pathfinder) to perform rout
 
     **Default:** ``0``
 
+.. option:: --flat_router_packer_pin_contest_fac <float>
+
+    How many extra times a net pays the congestion cost above base cost of a cluster pin or intra-cluster node that the packer's routing inside the cluster gave to another net.
+    When two nets contend for such a node, it is resolved in favour of the net the packer routed on it, which steers the flat router towards the packer's pin assignment where clusters with sparse crossbars would otherwise stall.
+    A node that is neither occupied nor has been overused has no congestion premium, so routes through uncontested nodes are unchanged.
+    Higher values converge in fewer iterations, at some cost in wirelength.
+    ``0`` disables it.
+
+    .. note::
+        This option only affects routing when the flat router (:option:`--flat_routing` on) is used.
+
+    **Default:** ``1``
+
 .. option:: --max_router_iterations <int>
 
     The number of iterations of a Pathfinder-based router that will be executed before a circuit is declared unrouteable (if it hasn’t routed successfully yet) at a given channel width.

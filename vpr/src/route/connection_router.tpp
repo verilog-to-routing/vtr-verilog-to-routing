@@ -344,6 +344,17 @@ float ConnectionRouter<Heap>::evaluate_timing_driven_backward_costs(RTExploredNo
             cong_cost += cost_params.packer_bias * get_single_rr_cong_base_cost(to->index);
         }
     }
+    if (cost_params.packer_pin_contest_fac > 0.f && reached_configurably) {
+        // A contested node is resolved in favour of the net the packer routed on it: other nets pay its
+        // congestion premium more. Uncontested nodes have no premium, so their routes are unchanged.
+        float premium = get_single_rr_cong_cost(to->index, cost_params.pres_fac) - get_single_rr_cong_base_cost(to->index);
+        if (premium > 0.f) {
+            ParentNetId packer_net = g_vpr_ctx.routing().packer_pin_nets[to->index];
+            if (packer_net && packer_net != conn_params_->net_id_) {
+                cong_cost += cost_params.packer_pin_contest_fac * premium;
+            }
+        }
+    }
     if (conn_params_->router_opt_choke_points_ && is_flat_ && rr_graph_->node_type(to->index) == e_rr_type::IPIN) {
         auto find_res = conn_params_->connection_choking_spots_.find(to->index);
         if (find_res != conn_params_->connection_choking_spots_.end()) {

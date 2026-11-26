@@ -1426,6 +1426,8 @@ struct t_router_opts {
     bool has_choke_point;
     /// Under flat routing, the extra cost (in base costs) of a cluster pin the packer routed another net on.
     float flat_router_packer_bias;
+    /// Under flat routing, how many extra times a net pays the congestion premium of a node the packer routed another net on.
+    float flat_router_packer_pin_contest_fac;
 
     bool with_timing_analysis;
 

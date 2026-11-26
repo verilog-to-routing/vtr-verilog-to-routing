@@ -107,7 +107,7 @@ bool route(const Netlist<>& net_list,
                        router_opts.bb_factor,
                        is_flat);
 
-    if (is_flat && router_opts.flat_router_packer_bias > 0.f) {
+    if (is_flat && (router_opts.flat_router_packer_bias > 0.f || router_opts.flat_router_packer_pin_contest_fac > 0.f)) {
         load_packer_pin_nets();
     }
 

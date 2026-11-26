@@ -3390,6 +3390,16 @@ static void add_routing_options(argparse::ArgumentParser& parser, t_options& arg
         .default_value("0")
         .show_in(argparse::ShowIn::HELP_ONLY);
 
+    route_grp.add_argument(args.flat_router_packer_pin_contest_fac, "--flat_router_packer_pin_contest_fac")
+        .help(
+            "How many extra times a net pays the congestion cost above base cost of a cluster pin or"
+            " intra-cluster node that the packer's routing inside the cluster gave to another net."
+            " Uncontested nodes have no such cost, so this only changes routes through contested nodes,"
+            " where it resolves the contest in favour of the packer's pin assignment. 0 disables it."
+            " Note that this option only affects routing when the flat router (--flat_routing on) is used.")
+        .default_value("1")
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
     route_grp.add_argument<int>(args.route_verbosity, "--route_verbosity")
         .help("Controls the verbosity of routing's output. Higher values produce more output (useful for debugging routing problems)")
         .default_value("1")

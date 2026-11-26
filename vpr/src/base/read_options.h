@@ -263,6 +263,7 @@ struct t_options {
     argparse::ArgValue<bool> flat_routing;
     argparse::ArgValue<bool> router_opt_choke_points;
     argparse::ArgValue<float> flat_router_packer_bias;
+    argparse::ArgValue<float> flat_router_packer_pin_contest_fac;
     argparse::ArgValue<int> route_verbosity;
     argparse::ArgValue<bool> device_model_warnings;
 
