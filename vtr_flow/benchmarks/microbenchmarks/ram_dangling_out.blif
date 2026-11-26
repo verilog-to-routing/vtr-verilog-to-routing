@@ -1,0 +1,17 @@
+# Two 1-bit slices of a single_port_ram, one of whose data outputs is left
+# unconnected. That net has no sinks once dangling nets are not swept
+# (--sweep_dangling_nets off).
+.model ram_dangling_out
+.inputs clk we a0 a1 a2 a3 a4 a5 a6 a7 a8 d0 d1
+.outputs q0
+
+.subckt single_port_ram clk=clk we=we addr[0]=a0 addr[1]=a1 addr[2]=a2 addr[3]=a3 addr[4]=a4 addr[5]=a5 addr[6]=a6 addr[7]=a7 addr[8]=a8 data=d0 out=q0
+.subckt single_port_ram clk=clk we=we addr[0]=a0 addr[1]=a1 addr[2]=a2 addr[3]=a3 addr[4]=a4 addr[5]=a5 addr[6]=a6 addr[7]=a7 addr[8]=a8 data=d1 out=unused_q1
+
+.end
+
+.model single_port_ram
+.inputs we addr[0] addr[1] addr[2] addr[3] addr[4] addr[5] addr[6] addr[7] addr[8] data clk
+.outputs out
+.blackbox
+.end

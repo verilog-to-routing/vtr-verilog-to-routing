@@ -111,6 +111,8 @@ void dynamic_update_bounding_boxes(const std::vector<ParentNetId>& rerouted_nets
             continue; // Skip if no routing
         if (!route_ctx.net_status.is_routed(net))
             continue;
+        if (route_ctx.route_trees[net]->num_sinks() == 0)
+            continue; // Only a SOURCE, which spans its whole tile
 
         t_bb curr_bb = calc_current_bb(route_ctx.route_trees[net].value());
         t_bb& router_bb = route_ctx.route_bb[net];
