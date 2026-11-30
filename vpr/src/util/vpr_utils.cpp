@@ -1665,6 +1665,7 @@ std::pair<ClusterBlockId, t_pb_graph_pin*> get_rr_node_cluster_blk_id_pb_graph_p
     auto [sub_tile, rel_cap] = get_sub_tile_from_pin_physical_num(physical_tile, pin_physical_num);
     VTR_ASSERT(sub_tile && rel_cap >= 0);
     int sub_tile_num = sub_tile->capacity.low + rel_cap;
+    VTR_ASSERT(sub_tile->capacity.is_in_range(sub_tile_num));
 
     ClusterBlockId blk_id = place_ctx.grid_blocks().block_at_location({x, y, sub_tile_num, layer});
     VTR_ASSERT(blk_id != ClusterBlockId::INVALID());
