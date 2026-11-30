@@ -595,31 +595,31 @@
              [mid-L+1, mid+L-1] gets num/2 on alternating locations (two interleaved tags; for odd num up/right gets the extra wire in the
              first, down/left in the second); mid itself is outside the crossing band, so an extra tag tops it back up to num. -->
         <interposer_cut y="H / 2 - 1">
-          <interdie_wire sg_name="interposer_sg_downward" sg_link="sg_DOWN" offset_start="1" offset_end="17" offset_increment="1" num="3" start="0" end="W / 2 - 19"/>
-          <interdie_wire sg_name="interposer_sg_downward" sg_link="sg_DOWN" offset_start="1" offset_end="17" offset_increment="1" num="1" start="W / 2 - 18" end="W / 2 + 16" incr="2"/>
-          <interdie_wire sg_name="interposer_sg_downward" sg_link="sg_DOWN" offset_start="1" offset_end="17" offset_increment="1" num="2" start="W / 2 - 17" end="W / 2 + 16" incr="2"/>
-          <interdie_wire sg_name="interposer_sg_downward" sg_link="sg_DOWN" offset_start="1" offset_end="17" offset_increment="1" num="1" start="W / 2 - 1" end="W / 2 - 1"/>
-          <interdie_wire sg_name="interposer_sg_downward" sg_link="sg_DOWN" offset_start="1" offset_end="17" offset_increment="1" num="3" start="W / 2 + 17" end="W - 1"/>
+          <interdie_wire sg_name="interposer_sg_downward" sg_link="sg_DOWN" offset_start="1" offset_end="17" offset_increment="1" num="3" along_start="0" along_end="W / 2 - 19"/>
+          <interdie_wire sg_name="interposer_sg_downward" sg_link="sg_DOWN" offset_start="1" offset_end="17" offset_increment="1" num="1" along_start="W / 2 - 18" along_end="W / 2 + 16" along_incr="2"/>
+          <interdie_wire sg_name="interposer_sg_downward" sg_link="sg_DOWN" offset_start="1" offset_end="17" offset_increment="1" num="2" along_start="W / 2 - 17" along_end="W / 2 + 16" along_incr="2"/>
+          <interdie_wire sg_name="interposer_sg_downward" sg_link="sg_DOWN" offset_start="1" offset_end="17" offset_increment="1" num="1" along_start="W / 2 - 1" along_end="W / 2 - 1"/>
+          <interdie_wire sg_name="interposer_sg_downward" sg_link="sg_DOWN" offset_start="1" offset_end="17" offset_increment="1" num="3" along_start="W / 2 + 17" along_end="W - 1"/>
 
-          <interdie_wire sg_name="interposer_sg_upward" sg_link="sg_UP" offset_start="-17" offset_end="-1" offset_increment="1" num="3" start="0" end="W / 2 - 19"/>
-          <interdie_wire sg_name="interposer_sg_upward" sg_link="sg_UP" offset_start="-17" offset_end="-1" offset_increment="1" num="2" start="W / 2 - 18" end="W / 2 + 16" incr="2"/>
-          <interdie_wire sg_name="interposer_sg_upward" sg_link="sg_UP" offset_start="-17" offset_end="-1" offset_increment="1" num="1" start="W / 2 - 17" end="W / 2 + 16" incr="2"/>
-          <interdie_wire sg_name="interposer_sg_upward" sg_link="sg_UP" offset_start="-17" offset_end="-1" offset_increment="1" num="2" start="W / 2 - 1" end="W / 2 - 1"/>
-          <interdie_wire sg_name="interposer_sg_upward" sg_link="sg_UP" offset_start="-17" offset_end="-1" offset_increment="1" num="3" start="W / 2 + 17" end="W - 1"/>
+          <interdie_wire sg_name="interposer_sg_upward" sg_link="sg_UP" offset_start="-17" offset_end="-1" offset_increment="1" num="3" along_start="0" along_end="W / 2 - 19"/>
+          <interdie_wire sg_name="interposer_sg_upward" sg_link="sg_UP" offset_start="-17" offset_end="-1" offset_increment="1" num="2" along_start="W / 2 - 18" along_end="W / 2 + 16" along_incr="2"/>
+          <interdie_wire sg_name="interposer_sg_upward" sg_link="sg_UP" offset_start="-17" offset_end="-1" offset_increment="1" num="1" along_start="W / 2 - 17" along_end="W / 2 + 16" along_incr="2"/>
+          <interdie_wire sg_name="interposer_sg_upward" sg_link="sg_UP" offset_start="-17" offset_end="-1" offset_increment="1" num="2" along_start="W / 2 - 1" along_end="W / 2 - 1"/>
+          <interdie_wire sg_name="interposer_sg_upward" sg_link="sg_UP" offset_start="-17" offset_end="-1" offset_increment="1" num="3" along_start="W / 2 + 17" along_end="W - 1"/>
         </interposer_cut>
 
         <interposer_cut x="W / 2 - 1">
-          <interdie_wire sg_name="interposer_sg_leftward" sg_link="sg_LEFT" offset_start="1" offset_end="17" offset_increment="1" num="3" start="0" end="H / 2 - 19"/>
-          <interdie_wire sg_name="interposer_sg_leftward" sg_link="sg_LEFT" offset_start="1" offset_end="17" offset_increment="1" num="1" start="H / 2 - 18" end="H / 2 + 16" incr="2"/>
-          <interdie_wire sg_name="interposer_sg_leftward" sg_link="sg_LEFT" offset_start="1" offset_end="17" offset_increment="1" num="2" start="H / 2 - 17" end="H / 2 + 16" incr="2"/>
-          <interdie_wire sg_name="interposer_sg_leftward" sg_link="sg_LEFT" offset_start="1" offset_end="17" offset_increment="1" num="1" start="H / 2 - 1" end="H / 2 - 1"/>
-          <interdie_wire sg_name="interposer_sg_leftward" sg_link="sg_LEFT" offset_start="1" offset_end="17" offset_increment="1" num="3" start="H / 2 + 17" end="H - 1"/>
+          <interdie_wire sg_name="interposer_sg_leftward" sg_link="sg_LEFT" offset_start="1" offset_end="17" offset_increment="1" num="3" along_start="0" along_end="H / 2 - 19"/>
+          <interdie_wire sg_name="interposer_sg_leftward" sg_link="sg_LEFT" offset_start="1" offset_end="17" offset_increment="1" num="1" along_start="H / 2 - 18" along_end="H / 2 + 16" along_incr="2"/>
+          <interdie_wire sg_name="interposer_sg_leftward" sg_link="sg_LEFT" offset_start="1" offset_end="17" offset_increment="1" num="2" along_start="H / 2 - 17" along_end="H / 2 + 16" along_incr="2"/>
+          <interdie_wire sg_name="interposer_sg_leftward" sg_link="sg_LEFT" offset_start="1" offset_end="17" offset_increment="1" num="1" along_start="H / 2 - 1" along_end="H / 2 - 1"/>
+          <interdie_wire sg_name="interposer_sg_leftward" sg_link="sg_LEFT" offset_start="1" offset_end="17" offset_increment="1" num="3" along_start="H / 2 + 17" along_end="H - 1"/>
 
-          <interdie_wire sg_name="interposer_sg_rightward" sg_link="sg_RIGHT" offset_start="-17" offset_end="-1" offset_increment="1" num="3" start="0" end="H / 2 - 19"/>
-          <interdie_wire sg_name="interposer_sg_rightward" sg_link="sg_RIGHT" offset_start="-17" offset_end="-1" offset_increment="1" num="2" start="H / 2 - 18" end="H / 2 + 16" incr="2"/>
-          <interdie_wire sg_name="interposer_sg_rightward" sg_link="sg_RIGHT" offset_start="-17" offset_end="-1" offset_increment="1" num="1" start="H / 2 - 17" end="H / 2 + 16" incr="2"/>
-          <interdie_wire sg_name="interposer_sg_rightward" sg_link="sg_RIGHT" offset_start="-17" offset_end="-1" offset_increment="1" num="2" start="H / 2 - 1" end="H / 2 - 1"/>
-          <interdie_wire sg_name="interposer_sg_rightward" sg_link="sg_RIGHT" offset_start="-17" offset_end="-1" offset_increment="1" num="3" start="H / 2 + 17" end="H - 1"/>
+          <interdie_wire sg_name="interposer_sg_rightward" sg_link="sg_RIGHT" offset_start="-17" offset_end="-1" offset_increment="1" num="3" along_start="0" along_end="H / 2 - 19"/>
+          <interdie_wire sg_name="interposer_sg_rightward" sg_link="sg_RIGHT" offset_start="-17" offset_end="-1" offset_increment="1" num="2" along_start="H / 2 - 18" along_end="H / 2 + 16" along_incr="2"/>
+          <interdie_wire sg_name="interposer_sg_rightward" sg_link="sg_RIGHT" offset_start="-17" offset_end="-1" offset_increment="1" num="1" along_start="H / 2 - 17" along_end="H / 2 + 16" along_incr="2"/>
+          <interdie_wire sg_name="interposer_sg_rightward" sg_link="sg_RIGHT" offset_start="-17" offset_end="-1" offset_increment="1" num="2" along_start="H / 2 - 1" along_end="H / 2 - 1"/>
+          <interdie_wire sg_name="interposer_sg_rightward" sg_link="sg_RIGHT" offset_start="-17" offset_end="-1" offset_increment="1" num="3" along_start="H / 2 + 17" along_end="H - 1"/>
         </interposer_cut>
     </auto_layout>
   </layout>

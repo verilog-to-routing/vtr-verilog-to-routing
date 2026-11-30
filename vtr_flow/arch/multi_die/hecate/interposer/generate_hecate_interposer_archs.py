@@ -173,10 +173,10 @@ def _build_interdie_wire(
     wire.set("offset_end", str(offsets[1]))
     wire.set("offset_increment", "1")
     wire.set("num", str(range_num))
-    wire.set("start", start)
-    wire.set("end", end)
+    wire.set("along_start", start)
+    wire.set("along_end", end)
     if incr is not None:
-        wire.set("incr", incr)
+        wire.set("along_incr", incr)
     return wire
 
 

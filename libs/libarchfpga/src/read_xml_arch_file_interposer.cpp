@@ -34,7 +34,7 @@ t_interposer_cut_inf parse_interposer_cut_tag(pugi::xml_node interposer_cut_tag,
 
     for (pugi::xml_node interdie_wire_tag : interposer_cut_tag.children()) {
         const std::vector<std::string> interdie_wire_attributes = {"sg_name", "sg_link", "offset_start", "offset_end", "offset_increment", "num",
-                                                                   "start", "end", "repeat", "incr"};
+                                                                   "along_start", "along_end", "along_repeat", "along_incr"};
         pugiutil::expect_only_attributes(interdie_wire_tag, interdie_wire_attributes, loc_data);
 
         t_interdie_wire_inf interdie_wire;
@@ -71,22 +71,22 @@ t_interposer_cut_inf parse_interposer_cut_tag(pugi::xml_node interposer_cut_tag,
         interdie_wire.parallel_to_cut_loc.repeat_expr = is_vert_cut ? "H" : "W";
         interdie_wire.parallel_to_cut_loc.incr_expr = "1";
 
-        pugi::xml_attribute start_attr = pugiutil::get_attribute(interdie_wire_tag, "start", loc_data, pugiutil::ReqOpt::OPTIONAL);
+        pugi::xml_attribute start_attr = pugiutil::get_attribute(interdie_wire_tag, "along_start", loc_data, pugiutil::ReqOpt::OPTIONAL);
         if (start_attr) {
             interdie_wire.parallel_to_cut_loc.start_expr = start_attr.value();
         }
 
-        pugi::xml_attribute end_attr = pugiutil::get_attribute(interdie_wire_tag, "end", loc_data, pugiutil::ReqOpt::OPTIONAL);
+        pugi::xml_attribute end_attr = pugiutil::get_attribute(interdie_wire_tag, "along_end", loc_data, pugiutil::ReqOpt::OPTIONAL);
         if (end_attr) {
             interdie_wire.parallel_to_cut_loc.end_expr = end_attr.value();
         }
 
-        pugi::xml_attribute repeat_attr = pugiutil::get_attribute(interdie_wire_tag, "repeat", loc_data, pugiutil::ReqOpt::OPTIONAL);
+        pugi::xml_attribute repeat_attr = pugiutil::get_attribute(interdie_wire_tag, "along_repeat", loc_data, pugiutil::ReqOpt::OPTIONAL);
         if (repeat_attr) {
             interdie_wire.parallel_to_cut_loc.repeat_expr = repeat_attr.value();
         }
 
-        pugi::xml_attribute incr_attr = pugiutil::get_attribute(interdie_wire_tag, "incr", loc_data, pugiutil::ReqOpt::OPTIONAL);
+        pugi::xml_attribute incr_attr = pugiutil::get_attribute(interdie_wire_tag, "along_incr", loc_data, pugiutil::ReqOpt::OPTIONAL);
         if (incr_attr) {
             interdie_wire.parallel_to_cut_loc.incr_expr = incr_attr.value();
         }
