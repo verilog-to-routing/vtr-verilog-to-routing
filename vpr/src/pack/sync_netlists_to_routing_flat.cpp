@@ -75,7 +75,10 @@ inline ClusterBlockId get_cluster_block_from_rr_node(RRNodeId inode) {
 
     // The returned capacity is relative to the sub tile
     auto [sub_tile, rel_cap] = get_sub_tile_from_pin_physical_num(physical_tile, source_pin);
+    VTR_ASSERT_SAFE_MSG(sub_tile != nullptr, "Pin is not on any sub tile of the tile");
+    VTR_ASSERT_SAFE_MSG(rel_cap >= 0, "Pin's capacity relative to its sub tile is negative");
     int subtile = sub_tile->capacity.low + rel_cap;
+    VTR_ASSERT_SAFE_MSG(sub_tile->capacity.is_in_range(subtile), "Pin's sub tile number is outside its sub tile's capacity");
 
     // The placer will only place Clusters at the root tile location. Need to
     // offset to the root tile location to get the cluster block at this
