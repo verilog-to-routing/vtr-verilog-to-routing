@@ -224,7 +224,7 @@ PlacementAnnealer::PlacementAnnealer(const t_placer_opts& placer_opts,
                                      PlacerCriticalities* criticalities,
                                      std::optional<PlacerSetupSlacks>& setup_slacks,
                                      SetupTimingInfo* timing_info,
-                                     NetPinTimingInvalidator* pin_timing_invalidator,
+                                     ClusterPinTimingInvalidator* pin_timing_invalidator,
                                      float auto_init_t_scale,
                                      int move_lim)
     : placer_opts_(placer_opts)

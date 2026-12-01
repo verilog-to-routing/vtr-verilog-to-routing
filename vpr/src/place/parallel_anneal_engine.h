@@ -51,6 +51,7 @@
 #include "swap_evaluator.h"
 #include "vtr_random.h"
 #include "vtr_thread_sync.h"
+#include "net_pin_timing_invalidator_fwd.h"
 
 #include <atomic>
 #include <cstdint>
@@ -60,7 +61,6 @@
 #include <thread>
 #include <vector>
 
-class NetPinTimingInvalidator;
 class PlaceDelayModel;
 class PlaceMacros;
 class PlacerCriticalities;
@@ -153,7 +153,7 @@ class ParallelAnnealEngine {
                          float noc_centroid_weight,
                          const PlaceDelayModel* delay_model,
                          const PlacerCriticalities* criticalities,
-                         NetPinTimingInvalidator* pin_timing_invalidator,
+                         ClusterPinTimingInvalidator* pin_timing_invalidator,
                          SwapEvaluator& master_evaluator,
                          t_pl_blocks_to_be_moved& master_blocks_affected);
 
@@ -311,7 +311,7 @@ class ParallelAnnealEngine {
     NetCostHandler& master_net_cost_handler_;
     const PlaceDelayModel* delay_model_;
     const PlacerCriticalities* criticalities_;
-    NetPinTimingInvalidator* pin_timing_invalidator_;
+    ClusterPinTimingInvalidator* pin_timing_invalidator_;
     SwapEvaluator& master_evaluator_;
     /// The annealer's scratch move record, used to commit winners on the master.
     t_pl_blocks_to_be_moved& master_blocks_affected_;

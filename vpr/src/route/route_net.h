@@ -77,7 +77,7 @@ inline void update_net_delay_from_isink(float* net_delay,
                                         const RoutingNetlist& net_list,
                                         RoutingNetId inet,
                                         TimingInfo* timing_info,
-                                        NetPinTimingInvalidator* pin_timing_invalidator) {
+                                        RoutingPinTimingInvalidator* pin_timing_invalidator) {
     float new_delay = tree.find_by_isink(isink)->Tdel;
 
     if (pin_timing_invalidator && new_delay != net_delay[isink]) {
@@ -96,7 +96,7 @@ void update_net_delays_from_route_tree(float* net_delay,
                                        const RoutingNetlist& net_list,
                                        RoutingNetId inet,
                                        TimingInfo* timing_info,
-                                       NetPinTimingInvalidator* pin_timing_invalidator);
+                                       RoutingPinTimingInvalidator* pin_timing_invalidator);
 
 /** Change the base costs of rr_nodes globally according to # of fanouts
  * TODO: is this even thread safe? */

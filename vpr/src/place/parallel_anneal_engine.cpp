@@ -56,7 +56,7 @@ ParallelAnnealEngine::ParallelAnnealEngine(int num_workers,
                                            float noc_centroid_weight,
                                            const PlaceDelayModel* delay_model,
                                            const PlacerCriticalities* criticalities,
-                                           NetPinTimingInvalidator* pin_timing_invalidator,
+                                           ClusterPinTimingInvalidator* pin_timing_invalidator,
                                            SwapEvaluator& master_evaluator,
                                            t_pl_blocks_to_be_moved& master_blocks_affected)
     : num_workers_(num_workers)

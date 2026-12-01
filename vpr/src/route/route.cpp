@@ -199,7 +199,7 @@ bool route(const RoutingNetlist& net_list,
         print_router_criticality_histogram(net_list, *timing_info, netlist_pin_lookup);
     }
 
-    std::unique_ptr<NetPinTimingInvalidator> pin_timing_invalidator;
+    std::unique_ptr<RoutingPinTimingInvalidator> pin_timing_invalidator;
     pin_timing_invalidator = make_net_pin_timing_invalidator(
         router_opts.timing_update_type,
         net_list,

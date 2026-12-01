@@ -225,7 +225,7 @@ void update_net_delays_from_route_tree(float* net_delay,
                                        const RoutingNetlist& net_list,
                                        RoutingNetId inet,
                                        TimingInfo* timing_info,
-                                       NetPinTimingInvalidator* pin_timing_invalidator) {
+                                       RoutingPinTimingInvalidator* pin_timing_invalidator) {
     auto& route_ctx = g_vpr_ctx.routing();
     const RouteTree& tree = route_ctx.route_trees[inet].value();
     auto& is_isink_reached = tree.get_is_isink_reached();

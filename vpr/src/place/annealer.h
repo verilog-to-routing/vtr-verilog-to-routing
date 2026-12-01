@@ -7,6 +7,7 @@
 #include "manual_move_generator.h"
 #include "swap_evaluator.h"
 #include "vtr_random.h"
+#include "net_pin_timing_invalidator_fwd.h"
 
 #include <memory>
 #include <optional>
@@ -20,7 +21,6 @@ enum class e_agent_state;
 
 class NocCostHandler;
 class InterposerCostHandler;
-class NetPinTimingInvalidator;
 class ParallelAnnealEngine;
 class PlacerSetupSlacks;
 
@@ -197,7 +197,7 @@ class PlacementAnnealer {
                       PlacerCriticalities* criticalities,
                       std::optional<PlacerSetupSlacks>& setup_slacks,
                       SetupTimingInfo* timing_info,
-                      NetPinTimingInvalidator* pin_timing_invalidator,
+                      ClusterPinTimingInvalidator* pin_timing_invalidator,
                       float auto_init_t_scale,
                       int move_lim);
 
@@ -324,7 +324,7 @@ class PlacementAnnealer {
     /// Empty unless the anneal or quench algorithm is slack-driven.
     std::optional<PlacerSetupSlacks>& setup_slacks_;
     SetupTimingInfo* timing_info_;
-    NetPinTimingInvalidator* pin_timing_invalidator_;
+    ClusterPinTimingInvalidator* pin_timing_invalidator_;
     std::unique_ptr<FILE, decltype(&vtr::fclose)> move_stats_file_;
     int outer_crit_iter_count_;
 

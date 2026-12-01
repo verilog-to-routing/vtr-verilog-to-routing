@@ -6,12 +6,13 @@
 
 #include <optional>
 
+#include "net_pin_timing_invalidator_fwd.h"
+
 class PlacerState;
 struct t_pl_blocks_to_be_moved;
 struct PlaceCritParams;
 class PlacerCriticalities;
 class PlacerSetupSlacks;
-class NetPinTimingInvalidator;
 class PlaceDelayModel;
 class SetupTimingInfo;
 class t_placer_costs;
@@ -21,7 +22,7 @@ void initialize_timing_info(const PlaceCritParams& crit_params,
                             const PlaceDelayModel* delay_model,
                             PlacerCriticalities* criticalities,
                             std::optional<PlacerSetupSlacks>& setup_slacks,
-                            NetPinTimingInvalidator* pin_timing_invalidator,
+                            ClusterPinTimingInvalidator* pin_timing_invalidator,
                             SetupTimingInfo* timing_info,
                             t_placer_costs* costs,
                             PlacerState& placer_state);
@@ -31,7 +32,7 @@ void perform_full_timing_update(const PlaceCritParams& crit_params,
                                 const PlaceDelayModel* delay_model,
                                 PlacerCriticalities* criticalities,
                                 std::optional<PlacerSetupSlacks>& setup_slacks,
-                                NetPinTimingInvalidator* pin_timing_invalidator,
+                                ClusterPinTimingInvalidator* pin_timing_invalidator,
                                 SetupTimingInfo* timing_info,
                                 t_placer_costs* costs,
                                 PlacerState& placer_state);
@@ -41,11 +42,11 @@ void update_timing_classes(const PlaceCritParams& crit_params,
                            SetupTimingInfo* timing_info,
                            PlacerCriticalities* criticalities,
                            std::optional<PlacerSetupSlacks>& setup_slacks,
-                           NetPinTimingInvalidator* pin_timing_invalidator);
+                           ClusterPinTimingInvalidator* pin_timing_invalidator);
 
 ///@brief Invalidates the timing of the connections affected by the specified block moves.
 void invalidate_affected_connections(const t_pl_blocks_to_be_moved& blocks_affected,
-                                     NetPinTimingInvalidator* pin_timing_invalidator);
+                                     ClusterPinTimingInvalidator* pin_timing_invalidator);
 
 ///@brief Updates the timing driven (td) costs.
 void update_timing_cost(const PlaceDelayModel* delay_model,

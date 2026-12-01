@@ -18,7 +18,7 @@ class SerialNetlistRouter : public NetlistRouter {
         NetPinsMatrix<float>& net_delay,
         const ClusteredPinAtomPinsLookup& netlist_pin_lookup,
         std::shared_ptr<SetupHoldTimingInfo> timing_info,
-        NetPinTimingInvalidator* pin_timing_invalidator,
+        RoutingPinTimingInvalidator* pin_timing_invalidator,
         route_budgets& budgeting_inf,
         const RoutingPredictor& routing_predictor,
         const vtr::vector<RoutingNetId, t_net_choke_points>& choking_spots,
@@ -86,7 +86,7 @@ class SerialNetlistRouter : public NetlistRouter {
     NetPinsMatrix<float>& _net_delay;
     const ClusteredPinAtomPinsLookup& _netlist_pin_lookup;
     std::shared_ptr<SetupHoldTimingInfo> _timing_info;
-    NetPinTimingInvalidator* _pin_timing_invalidator;
+    RoutingPinTimingInvalidator* _pin_timing_invalidator;
     route_budgets& _budgeting_inf;
     const RoutingPredictor& _routing_predictor;
     const vtr::vector<RoutingNetId, t_net_choke_points>& _choking_spots; ///< Choke points indexed by net ID.
