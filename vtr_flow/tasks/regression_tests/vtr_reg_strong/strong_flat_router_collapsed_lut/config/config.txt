@@ -1,0 +1,33 @@
+#
+############################################
+# Configuration file for running experiments
+##############################################
+
+# Flat RR graph edges into collapsed pin chains. In k4_N4_90nm_lut_only.xml each
+# LUT output only drives its BLE output, so the flat RR graph collapses the two
+# into a chain and adds the edges into it from the LUT output's fan-in. The strict
+# RR graph check covers that these are the edges of the mode each LUT is in only:
+# a LUT holding logic gets no in -> out edges from its "wire" mode.
+
+# Path to directory of circuits to use
+circuits_dir=benchmarks
+
+# Path to directory of architectures to use
+archs_dir=arch/reg_test_archs
+
+# Add circuits to list to sweep
+circuit_list_add=blif/4/ex5p.blif
+
+# Add architectures to list to sweep
+arch_list_add=k4_N4_90nm_lut_only.xml
+
+# Parse info and how to parse
+parse_file=vpr_fixed_chan_width.txt
+
+# How to parse QoR info
+qor_parse_file=qor_standard.txt
+
+# Pass requirements
+pass_requirements_file=pass_requirements_strict_rr_graph.txt
+
+script_params_common=-starting_stage vpr -track_memory_usage --route_chan_width 40 --flat_routing on
