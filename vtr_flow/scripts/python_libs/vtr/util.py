@@ -186,20 +186,20 @@ class CommandRunner:
         memory_tracking = _resolve_memory_tracking_cmd() if self._track_memory else None
         if memory_tracking is not None:
             if self._valgrind:
-                cmd = (
-                    memory_tracking
-                    + [
-                        "valgrind",
-                        "--leak-check=full",
-                        "--suppressions=" + str(paths.valgrind_supp),
-                        "--error-exitcode=1",
-                        "--errors-for-leak-kinds=none",
-                        "--track-origins=yes",
-                        "--log-file=valgrind.log",
-                        "--error-limit=no",
-                    ]
-                    + cmd
-                )
+                valgrind_args = [
+                    "valgrind",
+                    "--leak-check=full",
+                    "--suppressions=" + str(paths.valgrind_supp),
+                    "--error-exitcode=1",
+                    "--track-origins=yes",
+                    "--log-file=valgrind.log",
+                    "--error-limit=no",
+                ]
+                # Memory leaks are errors only for VPR: the external tools of the
+                # flow (e.g. Yosys) do not free all of their memory before exiting.
+                if PurePath(orig_cmd[0]).name != "vpr":
+                    valgrind_args.append("--errors-for-leak-kinds=none")
+                cmd = memory_tracking + valgrind_args + cmd
             else:
                 cmd = memory_tracking + cmd
 
