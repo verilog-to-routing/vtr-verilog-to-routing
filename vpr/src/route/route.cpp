@@ -15,6 +15,8 @@
 #include "vtr_time.h"
 #include "vtr_expr_eval.h"
 
+#include <algorithm>
+
 bool route(const Netlist<>& net_list,
            int width_fac,
            const t_router_opts& router_opts,
@@ -212,6 +214,15 @@ bool route(const Netlist<>& net_list,
         atom_ctx.lookup(),
         timing_info,
         is_flat);
+
+    // The connection routers expand intra-cluster IPINs outside the target's tile only if they are on a route-through
+    if (is_flat) {
+        vtr::ScopedStartFinishTimer timer("Finding route-through IPINs");
+        route_ctx.route_through_ipins = find_route_through_ipins(g_vpr_ctx.device().rr_graph);
+        VTR_LOG("Route-through IPINs: %zu\n", (size_t)std::count(route_ctx.route_through_ipins.begin(), route_ctx.route_through_ipins.end(), true));
+    } else {
+        route_ctx.route_through_ipins.clear();
+    }
 
     std::unique_ptr<NetlistRouter> netlist_router = make_netlist_router(
         net_list,

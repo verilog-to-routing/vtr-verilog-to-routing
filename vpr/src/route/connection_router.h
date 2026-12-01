@@ -57,6 +57,7 @@ class ConnectionRouter : public ConnectionRouterInterface {
         , rr_node_route_inf_(rr_node_route_inf)
         , is_flat_(is_flat)
         , has_bus_muxes_(is_flat && !g_vpr_ctx.device().rr_bus_muxes.empty())
+        , route_through_ipins_(g_vpr_ctx.routing().route_through_ipins)
         , route_verbosity_(route_verbosity)
         , router_stats_(nullptr)
         , router_debug_(false)
@@ -337,6 +338,19 @@ class ConnectionRouter : public ConnectionRouterInterface {
                                 const t_bb& net_bb);
 
     /**
+     * @brief Under flat routing, whether node is an IPIN inside the net's source cluster on a route-through
+     * out of that cluster (see find_route_through_ipins()).
+     * @note These are the only intra-cluster IPINs outside the target's tile that the router expands or seeds from.
+     */
+    bool is_source_route_through_ipin_(RRNodeId node) const;
+
+    /**
+     * @brief Under flat routing, whether a route tree node is worth seeding the heap with when routing to target_node:
+     * any node but an IPIN, an IPIN of the target's tile, or an IPIN on a route-through out of the source cluster.
+     */
+    bool relevant_node_to_target_(RRNodeId node_to_add, RRNodeId target_node) const;
+
+    /**
      * @brief Builds RCV's net-level route tree node set from the whole route tree,
      * if it hasn't been built for this net yet.
      * RCV's loop check needs every node of the net's route tree, including
@@ -391,6 +405,9 @@ class ConnectionRouter : public ConnectionRouterInterface {
 
     /** Does the routed architecture have bus-based muxes to negotiate (flat routing only)? */
     bool has_bus_muxes_;
+
+    /** Under flat routing, the intra-cluster IPINs on a route-through out of their cluster (RoutingContext::route_through_ipins) */
+    const vtr::vector<RRNodeId, bool>& route_through_ipins_;
 
     /** The verbosity of log messages in the router. */
     int route_verbosity_;

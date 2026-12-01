@@ -19,6 +19,9 @@
 #include "stats.h"
 #include "timing_util.h"
 #include "vpr_types.h"
+#include "vpr_utils.h"
+
+#include <limits>
 
 #ifdef VPR_USE_TBB
 #include <tbb/combinable.h>
@@ -496,6 +499,85 @@ size_t calculate_wirelength_available() {
         }
     }
     return available_wirelength;
+}
+
+vtr::vector<RRNodeId, bool> find_route_through_ipins(const RRGraphView& rr_graph) {
+    size_t num_nodes = rr_graph.num_nodes();
+
+    // Pins inside a cluster, and the tile OPINs a path through them leaves the cluster on
+    vtr::vector<RRNodeId, bool> is_intra_cluster_pin(num_nodes, false);
+    vtr::vector<RRNodeId, bool> is_tile_opin(num_nodes, false);
+    for (RRNodeId node : rr_graph.nodes()) {
+        e_rr_type node_type = rr_graph.node_type(node);
+        if (node_type != e_rr_type::IPIN && node_type != e_rr_type::OPIN) {
+            continue;
+        }
+        if (is_inter_cluster_node(rr_graph, node)) {
+            is_tile_opin[node] = (node_type == e_rr_type::OPIN);
+        } else {
+            is_intra_cluster_pin[node] = true;
+        }
+    }
+
+    // The fan-in of each node from intra-cluster pins, in compressed sparse row form
+    std::vector<uint32_t> fan_in_start(num_nodes + 1, 0);
+    for (RRNodeId node : rr_graph.nodes()) {
+        if (!is_intra_cluster_pin[node]) {
+            continue;
+        }
+        for (t_edge_size iedge : rr_graph.edges(node)) {
+            RRNodeId sink = rr_graph.edge_sink_node(node, iedge);
+            if (is_intra_cluster_pin[sink] || is_tile_opin[sink]) {
+                fan_in_start[size_t(sink) + 1]++;
+            }
+        }
+    }
+    size_t num_fan_in = 0;
+    for (size_t i = 0; i < num_nodes; i++) {
+        num_fan_in += fan_in_start[i + 1];
+        VTR_ASSERT(num_fan_in <= std::numeric_limits<uint32_t>::max());
+        fan_in_start[i + 1] = num_fan_in;
+    }
+    std::vector<RRNodeId> fan_in(fan_in_start[num_nodes]);
+    std::vector<uint32_t> fan_in_fill(fan_in_start.begin(), fan_in_start.end() - 1);
+    for (RRNodeId node : rr_graph.nodes()) {
+        if (!is_intra_cluster_pin[node]) {
+            continue;
+        }
+        for (t_edge_size iedge : rr_graph.edges(node)) {
+            RRNodeId sink = rr_graph.edge_sink_node(node, iedge);
+            if (is_intra_cluster_pin[sink] || is_tile_opin[sink]) {
+                fan_in[fan_in_fill[size_t(sink)]++] = node;
+            }
+        }
+    }
+
+    // Walk back from the tile OPINs through intra-cluster pins
+    vtr::vector<RRNodeId, bool> reaches_tile_opin(num_nodes, false);
+    std::vector<RRNodeId> to_visit;
+    for (RRNodeId node : rr_graph.nodes()) {
+        if (is_tile_opin[node]) {
+            reaches_tile_opin[node] = true;
+            to_visit.push_back(node);
+        }
+    }
+    while (!to_visit.empty()) {
+        RRNodeId node = to_visit.back();
+        to_visit.pop_back();
+        for (uint32_t i = fan_in_start[size_t(node)]; i < fan_in_start[size_t(node) + 1]; i++) {
+            RRNodeId driver = fan_in[i];
+            if (!reaches_tile_opin[driver]) {
+                reaches_tile_opin[driver] = true;
+                to_visit.push_back(driver);
+            }
+        }
+    }
+
+    // Keep the intra-cluster IPINs
+    for (RRNodeId node : rr_graph.nodes()) {
+        reaches_tile_opin[node] = reaches_tile_opin[node] && is_intra_cluster_pin[node] && rr_graph.node_type(node) == e_rr_type::IPIN;
+    }
+    return reaches_tile_opin;
 }
 
 WirelengthInfo calculate_wirelength_info(const Netlist<>& net_list, size_t available_wirelength) {

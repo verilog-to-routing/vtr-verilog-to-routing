@@ -602,6 +602,8 @@ struct RoutingContext : public Context {
 
     vtr::vector<BusMuxId, t_bus_mux_route_inf> bus_mux_route_inf; ///< Current routing state of each DeviceContext::rr_bus_muxes entry.
 
+    vtr::vector<RRNodeId, bool> route_through_ipins; ///< Under flat routing, whether each node is an intra-cluster IPIN on a route-through out of its cluster (see find_route_through_ipins()).
+
     /**
      * @brief Information about whether a node is part of a non-configurable set
      *
