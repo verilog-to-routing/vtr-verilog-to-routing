@@ -29,7 +29,6 @@
 #include "global_placer.h"
 #include "globals.h"
 #include "load_flat_place.h"
-#include "netlist_fwd.h"
 #include "partial_legalizer.h"
 #include "partial_placement.h"
 #include "physical_types.h"
@@ -207,6 +206,7 @@ static PartialPlacement run_global_placer(const t_ap_opts& ap_opts,
                                           const AtomNetlist& atom_nlist,
                                           const APNetlist& ap_netlist,
                                           const Prepacker& prepacker,
+                                          const RamMapper& ram_mapper,
                                           PreClusterTimingManager& pre_cluster_timing_manager,
                                           std::shared_ptr<PlaceDelayModel> place_delay_model,
                                           const DeviceContext& device_ctx) {
@@ -241,6 +241,8 @@ static PartialPlacement run_global_placer(const t_ap_opts& ap_opts,
                                                                          ap_opts.partial_legalizer_type,
                                                                          ap_netlist,
                                                                          prepacker,
+                                                                         ram_mapper,
+                                                                         ap_opts.ap_ram_group_density,
                                                                          atom_nlist,
                                                                          device_ctx.grid,
                                                                          device_ctx.logical_block_types,
@@ -339,7 +341,6 @@ void run_analytical_placement_flow(t_vpr_setup& vpr_setup) {
         place_delay_model = PlacementDelayModelCreator::create_delay_model(vpr_setup.PlacerOpts,
                                                                            vpr_setup.RouterOpts,
                                                                            vpr_setup.CRROpts,
-                                                                           (const Netlist<>&)atom_nlist,
                                                                            vpr_setup.RoutingArch,
                                                                            vpr_setup.Segments,
                                                                            device_ctx.arch->Chans,
@@ -356,6 +357,7 @@ void run_analytical_placement_flow(t_vpr_setup& vpr_setup) {
                                                      atom_nlist,
                                                      ap_netlist,
                                                      prepacker,
+                                                     ram_mapper,
                                                      pre_cluster_timing_manager,
                                                      place_delay_model,
                                                      device_ctx);
