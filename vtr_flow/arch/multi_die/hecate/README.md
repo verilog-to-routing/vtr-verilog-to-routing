@@ -24,22 +24,15 @@ cd 3d
 python generate_hecate_3d_sb_archs.py
 ```
 
-### Interposer CSV and Generation Script
+### Interposer Connectivity Data and Generation Script
 
-The interposer architecture variants are generated from `interposer/int_connectivity.csv` and the template architecture
-`interposer/hecate_25d_L17_int_10um_bump_fanin_12.xml`. Each CSV row describes one interposer wire family and bump-pitch
-configuration:
-* `arch_id`: output architecture identifier, used in the generated filename
-  `hecate_25d_[arch_id]_fanin_[FANIN].xml`.
-* `wire_name`: interposer wire length label. The script extracts the number from this value, for example `L17` becomes a
-  segment length of 17 tiles.
-* `mux_name`: mux model name to assign to the `int_wire` segment in the generated XML.
-* `num`: number of inter-die wires to instantiate at each interposer cut for that bump pitch.
+`interposer/generate_hecate_interposer_archs.py` generates both fixed-length and variable-length 2.5D interposer variants across three die configurations from the base templates:
+* `interposer/hecate_25d_L18_int_10um_bump_unidir_fanin_32.xml` (2 dies, 1 cut -> `hecate_25D/`, `hecate_varlen_25D/`)
+* `interposer/hecate_25d_L18_int_10um_bump_unidir_1x4_fanin_32.xml` (1x4 dies, 3 cuts -> `hecate_25D_1x4/`, `hecate_varlen_25D_1x4/`)
+* `interposer/hecate_25d_L18_int_10um_bump_unidir_2x2_fanin_32.xml` (2x2 dies, 2 cuts -> `hecate_25D_2x2/`, `hecate_varlen_25D_2x2/`)
 
-`interposer/generate_hecate_interposer_archs.py` reads each CSV row, reloads the template XML, and updates the interposer
-segment length, mux name, scatter-gather offsets, and legal inter-die wire ranges. For every CSV row it also sweeps a fixed
-set of gather/scatter connection counts, producing one architecture per fan-in setting. This is how the compact CSV table
-expands into the full set of generated `hecate_25d_*_fanin_*.xml` architecture files.
+* **Fixed-length variants** sweep interposer wire lengths (`L2` through `L34`, step 2), bump pitches (`10um` -> `num=3`, `5um` -> `num=12`), directionalities (`unidir`, `bidir`), and gather/scatter fan-in/fan-out sizes (`4`, `8`, `16`, `32`, `64`).
+* **Variable-length variants** read per-`Max_L*` delay tables from `interposer/int_varlen_connectivity.json` (`Max_L12` through `Max_L34`, step 2) and sweep the same bump pitches, directionalities, and fan-in/fan-out sizes, combining multiple centered wire lengths (`L2` through `Max_L*`) across each cut with per-length drivers, segments, and scatter-gather links. An example pre-generated variable-length architecture is included at `interposer/hecate_25d_Max_L28_unidir_10um_fanin_64.xml`.
 
 ## 1. FPGA Fabric
 
@@ -54,14 +47,26 @@ The 2.5D architectures explore various interposer configurations:
 * **Bonding Technology:** 10µm microbump (µbump) and 5µm hybrid-bonding pitch.
 * **Inter-die Routing:** Routing-based inter-die routing architecture, similar to Xilinx 7-Series.
 * **Architecture Variations:** The architectures differ in:
-  * **Interposer Segment Length:** Higher length increases connectivity, while lower length reduces delay.
+  * **Interposer Segment Length (Fixed vs. Variable Length):** Fixed-length architectures use a single segment length across the cut, whereas variable-length architectures combine multiple wire lengths centered on the cut to balance short-distance delay and long-distance reach (see below).
   * **Interposer Wire Driver:** Variations in fan-in and fan-out.
-  * **Bump Pitch:** Lower pitch results in more interposer wires per CLB.
+  * **Bump Pitch:** Lower pitch results in more interposer wires per CLB (`10um` -> `num=3`, `5um` -> `num=12`).
+* **Fixed-Length vs. Variable-Length Interposer Connectivity:**
+  * **Fixed-Length (`L[WIRE_LENGTH]`):** Every interposer wire crossing a cut has the same length `L`. Using `<interdie_wire>` tags, wires are staggered at every integer offset from `-(L - 1)` to `-1` (upward/rightward) and `+1` to `+(L - 1)` (downward/leftward) from the cut, with `num` wires instantiated per offset. Each cut therefore spans `L - 1` tiles on each side and instantiates `(L - 1) * num` wires per tile along the cut in each direction, giving every tile in that band `2 * num` scatter-gather endpoints (`num` outgoing gathers and `num` incoming scatters).
+  * **Variable-Length (`Max_L[MAX_WIRE_LENGTH]`):** Instead of a uniform wire length, each cut combines all even interposer wire lengths from `L2` up to `Max_L` in steps of 2 (`L2, L4, ..., Max_L`, with `Max_L` ranging from `12` to `34`). Each length `L` has its own segment (`int_wire_L<L>`), scatter-gather link (`sg_<DIR>_L<L>`), and SPICE-modeled driver (`L<L>_int_driver_<PITCH>_bump`), and is instantiated symmetrically across the cut via a dedicated `<interdie_wire>` tag at a single offset:
+    * Upward/rightward wires (`sg_UP_L<L>`, `sg_RIGHT_L<L>`) start at `offset_start = offset_end = -L/2` and travel `+L` tiles to end at `+L/2` on the opposite die.
+    * Downward/leftward wires (`sg_DOWN_L<L>`, `sg_LEFT_L<L>`) start at `offset_start = offset_end = +L/2` and travel `-L` tiles to end at `-L/2` on the opposite die.
+    * As a result, a tile at distance `d` tiles from the cut (`1 <= d <= Max_L / 2`) connects across the cut using wires of length `L = 2d` (`L2` at distance `1`, `L4` at distance `2`, ..., `Max_L` at distance `Max_L / 2`). Signals near the cut benefit from shorter, lower-delay interposer wires, while tiles farther from the cut use longer wires to reach deeper into the neighboring die.
+    * Each cut spans `Max_L / 2` tiles on each side and instantiates `(Max_L / 2) * num` wires per tile along the cut in each direction (`num` per length), maintaining the same `2 * num` scatter-gather endpoints per tile as the fixed-length architectures (in `2x2` configurations, `<interdie_wire>` tags are segmented along the crossing cut's `±Max_L / 2` overlap band so overlapping regions also maintain `2 * num` endpoints per tile).
+    * See `interposer/hecate_25d_Max_L28_unidir_10um_fanin_64.xml` for a complete 2-die example (`L2` through `L28` at offsets `±1` through `±14`, `num=3` for 10µm pitch).
 * **Architecture Naming Scheme:**
-  - hecate_25d_L[WIRE_LENGTH]_int_[BUMP_PITCH]um_bump_fanin_[FANIN].xml
-  - [WIRE_LENGTH]: length of interposer segments in tiles
-  - [BUMP_PITCH]: pitch of microbumps in um
-  - [FANIN]: fan-in of interposer wire drivers
+  - Fixed-length: `hecate_25d_L[WIRE_LENGTH]_int_[BUMP_PITCH]um_bump_[unidir|bidir][_1x4|_2x2]_fanin_[FANIN].xml`
+  - Variable-length: `hecate_25d_Max_L[MAX_WIRE_LENGTH]_[unidir|bidir]_[BUMP_PITCH]um[_1x4|_2x2]_fanin_[FANIN].xml`
+  - `[WIRE_LENGTH]`: length of fixed interposer segments in tiles (`2`–`34`, step 2)
+  - `[MAX_WIRE_LENGTH]`: maximum interposer segment length in tiles for variable-length architectures (`12`–`34`, step 2; includes all even lengths from `L2` up to `Max_L`)
+  - `[BUMP_PITCH]`: pitch of microbumps in um (`10` or `5`)
+  - `[unidir|bidir]`: directionality of interposer links
+  - `[_1x4|_2x2]`: optional die configuration tag (omitted for 2-die)
+  - `[FANIN]`: fan-in of interposer wire drivers (`4`, `8`, `16`, `32`, or `64`)
 * **Delay Models:** Delay values have been extracted using SPICE simulations (ASAP-7 7nm node for the active die and 45nm for the interposer based on the ITRS 2005 interconnect report).
 
 ## 3. 3D Architectures
