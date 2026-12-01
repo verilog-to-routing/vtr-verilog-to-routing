@@ -1,19 +1,57 @@
 #pragma once
 /**
  * @file
- * @brief Bus-based muxes (<mux bus="true">) and their routing state.
+ * @brief Routing state and control-congestion handling for bus-based multiplexers.
  *
- * All bits of a bus mux share one select, so they must all use the same input
- * set. The pb graph lowers the mux into independent single-pin edges, so the
- * flat router needs extra state to preserve this constraint.
+ * A bus multiplexer (`bus="true"`) uses a single select signal to route an
+ * entire multi-bit bus at once, meaning all routed output bits must draw from
+ * the same input set. However, lowering the pb graph into the routing-resource
+ * (RR) graph splits the mux into independent single-pin edges. This module
+ * tracks the state required by the flat router to enforce the shared-select
+ * constraint across those individual edges.
  *
- * Similar to Pathfinder congestion, a bit using a different input set from the
- * other routed bits is treated as "control congested". Its present cost grows
- * with the number of bits it would move onto another input set.
+ * @section bus_mux_terms Terminology
+ * Given the following 8-bit, 3-to-1 bus multiplexer:
+ * @code{.xml}
+ * <mux name="m" input="X.a[7:0] X.b[7:0] X.c[7:0]" output="Y.in[7:0]" bus="true"/>
+ * @endcode
+ * - **Input set** (`t_pb_graph_edge::driver_set`): One candidate input bus
+ *   (`X.a`, `X.b`, or `X.c`). The example contains 3 input sets.
+ * - **Output bit**: An individual output pin (`Y.in[0]` through `Y.in[7]`).
+ *   The example contains 8 output bits.
+ * - **Bus-mux edge**: A single-pin RR edge connecting one bit of an input set
+ *   to its corresponding output bit (e.g., `X.a[0]` to `Y.in[0]`). The example
+ *   contains 3 * 8 = 24 bus-mux edges, with 3 candidate edges per output bit.
  *
- * Each bus-mux edge (one input set driving one output bit) also has a history
- * cost. This cost increases on occupied edges while the mux uses multiple input
- * sets and decays toward 1 when at most one input set is in use.
+ * Only output bits and bus-mux edges present in the RR graph are tracked.
+ *
+ * @section bus_mux_congestion Control Congestion and Cost Formulation
+ * A bus multiplexer is **control congested** whenever its routed output bits
+ * use more than one input set. A legal routing contains no control-congested
+ * multiplexers. Similar to Pathfinder wire congestion, control congestion is
+ * resolved iteratively using present and historical cost terms:
+ *
+ * - **Occupancy and present cost**: `t_bus_mux_route_inf::set_occ` tracks the
+ *   number of routed output bits currently using each input set. The present
+ *   cost of a bus-mux edge scales with the combined occupancy of all *other*
+ *   input sets—representing the number of bits that must reroute for the mux
+ *   to converge on that edge's input set.
+ * - **Historical cost (`t_bus_mux_route_inf::edge_acc_cost`)**: Present cost
+ *   alone can stall when a majority of bits occupy one input set (keeping its
+ *   present cost low) while a minority of bits on another set cannot reroute.
+ *   Each bus-mux edge therefore maintains a multiplicative history factor.
+ *   While a mux is control congested, `edge_acc_cost` increases every routing
+ *   iteration on occupied edges and remains unchanged on unoccupied edges. This
+ *   progressively penalizes bits for remaining on their current edges until the
+ *   movable bits switch input sets.
+ * - **Per-edge granularity**: History must be tracked per edge rather than per
+ *   input set. A set-level history penalty would also penalize unoccupied edges
+ *   belonging to the majority input set, raising the cost for minority bits
+ *   attempting to switch onto that set.
+ * - **History decay**: Once a mux uses at most one input set, `edge_acc_cost`
+ *   decays back toward 1.0. Unlike RR-node history, which reflects persistent
+ *   physical routing demand, bus-mux history reflects a transient select
+ *   conflict and must decay so it does not bias future input-set selection.
  */
 #include <algorithm>
 #include <string>
@@ -47,9 +85,10 @@ struct t_rr_bus_mux {
     const t_interconnect* interconnect = nullptr;
     /// @brief pb_graph_node whose mode contains the mux.
     const t_pb_graph_node* owner = nullptr;
-    /// @brief Number of input sets (data lines).
+    /// @brief Number of input buses the mux can select from.
     int num_sets = 0;
-    /// @brief Number of output bits present in the routing resource graph.
+
+    /// @brief Number of mux output bits present in the RR graph.
     int num_bits = 0;
 
     /// @brief Describe the mux and its owner, e.g. "'a2a' in one_mult_27x27[0]".

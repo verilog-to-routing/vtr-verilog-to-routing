@@ -61,17 +61,19 @@ void pathfinder_update_bus_mux_occupancy(vtr::vector<BusMuxId, t_bus_mux_route_i
 
 void pathfinder_update_bus_mux_acc_cost(vtr::vector<BusMuxId, t_bus_mux_route_inf>& bus_mux_route_inf,
                                         float acc_fac) {
-    // Fraction of history cost above 1 retained when at most one input set is in use.
+    // Fraction of the history cost above 1 retained after each iteration when the mux uses at most one input set
     constexpr float AGREED_MUX_ACC_COST_DECAY = 0.5f;
 
     for (t_bus_mux_route_inf& mux_inf : bus_mux_route_inf) {
         if (mux_inf.is_control_congested()) {
+            // Raise the cost of the edges in use relative to the unused edges of the same bits.
             for (size_t iedge = 0; iedge < mux_inf.edge_occ.size(); iedge++) {
                 if (mux_inf.edge_occ[iedge] > 0) {
                     mux_inf.edge_acc_cost[iedge] += acc_fac;
                 }
             }
         } else {
+            // No conflict over the input selection is left, so its history fades toward 1.
             for (float& edge_acc_cost : mux_inf.edge_acc_cost) {
                 edge_acc_cost = 1.f + (edge_acc_cost - 1.f) * AGREED_MUX_ACC_COST_DECAY;
             }
