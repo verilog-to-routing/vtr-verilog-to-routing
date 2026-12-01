@@ -7,6 +7,7 @@
 #include <optional>
 
 class PlacerState;
+struct t_pl_blocks_to_be_moved;
 struct PlaceCritParams;
 class PlacerCriticalities;
 class PlacerSetupSlacks;
@@ -41,6 +42,10 @@ void update_timing_classes(const PlaceCritParams& crit_params,
                            PlacerCriticalities* criticalities,
                            std::optional<PlacerSetupSlacks>& setup_slacks,
                            NetPinTimingInvalidator* pin_timing_invalidator);
+
+///@brief Invalidates the timing of the connections affected by the specified block moves.
+void invalidate_affected_connections(const t_pl_blocks_to_be_moved& blocks_affected,
+                                     NetPinTimingInvalidator* pin_timing_invalidator);
 
 ///@brief Updates the timing driven (td) costs.
 void update_timing_cost(const PlaceDelayModel* delay_model,

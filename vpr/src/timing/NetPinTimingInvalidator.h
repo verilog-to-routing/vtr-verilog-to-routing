@@ -8,7 +8,6 @@
 #include "tatum/TimingGraphFwd.hpp"
 #include "timing_info.h"
 #include "vtr_range.h"
-#include "move_transactions.h"
 
 #ifdef VPR_USE_TBB
 #include <tbb/concurrent_unordered_set.h>
@@ -36,22 +35,6 @@ class NetPinTimingInvalidator {
     void invalidate_connection(RoutingPinId pin) { invalidate_pin_connection_(size_t(pin)); }
 
     virtual void reset() = 0;
-
-    /**
-     * @brief Invalidates the connections affected by the specified block moves.
-     *
-     * All the connections recorded in blocks_affected.affected_pins have a proposed
-     * delay that differs from their committed connection_delay.
-     *
-     * Invalidate all the timing graph edges associated with these connections via
-     * the NetPinTimingInvalidator class.
-     */
-    void invalidate_affected_connections(const t_pl_blocks_to_be_moved& blocks_affected) {
-        // Invalidate timing graph edges affected by the move
-        for (ClusterPinId pin : blocks_affected.affected_pins) {
-            invalidate_connection(pin);
-        }
-    }
 
   protected:
     /** Invalidates all timing edges associated with the connection driving a pin. The pin is given by its

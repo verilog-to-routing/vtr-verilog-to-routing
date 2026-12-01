@@ -6,6 +6,7 @@
 #include "place_timing_update.h"
 
 #include "NetPinTimingInvalidator.h"
+#include "move_transactions.h"
 #include "PlacerCriticalities.h"
 #include "PlacerSetupSlacks.h"
 #include "placer_state.h"
@@ -161,6 +162,23 @@ void update_timing_classes(const PlaceCritParams& crit_params,
 
     // Clear invalidation state.
     pin_timing_invalidator->reset();
+}
+
+/**
+ * @brief Invalidates the connections affected by the specified block moves.
+ *
+ * All the connections recorded in blocks_affected.affected_pins have a proposed
+ * delay that differs from their committed connection_delay.
+ *
+ * Invalidate all the timing graph edges associated with these connections via
+ * the NetPinTimingInvalidator class.
+ */
+void invalidate_affected_connections(const t_pl_blocks_to_be_moved& blocks_affected,
+                                     NetPinTimingInvalidator* pin_timing_invalidator) {
+    // Invalidate timing graph edges affected by the move
+    for (ClusterPinId pin : blocks_affected.affected_pins) {
+        pin_timing_invalidator->invalidate_connection(pin);
+    }
 }
 
 /**
