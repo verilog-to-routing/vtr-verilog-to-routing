@@ -1,9 +1,20 @@
 /*********************************** Top-level Summary *************************************
  * This is VPR's main graphics application program. The program interacts with ezgl/graphics.hpp,
- * which provides an API for displaying graphics on both X11 and Win32. The most important
- * subroutine in this file is draw_main_canvas_persistent(), which is a callback function that will be called
- * whenever the screen needs to be updated. Then, draw_main_canvas_persistent() will decide what
- * drawing subroutines to call depending on whether PLACEMENT or ROUTING is shown on screen.
+ * which provides an API for displaying graphics on both X11 and Win32.
+ * VPR supplies two draw callbacks to ezgl. The persistent callback builds the
+ * main scene for the stage shown on screen, such as the device layout and routed
+ * connections. The immediate callback draws content that can be refreshed
+ * independently of that scene.
+ *
+ * A full redraw runs both callbacks, starting with the persistent callback.
+ * After a pan or zoom, ezgl's GPU-backed RHI renderer can use a camera-only
+ * redraw if VPR confirms that the existing scene geometry is still valid.
+ * RHI draws the cached geometry from the new view, replays the saved drawing
+ * commands for the persistent overlay, and reruns the immediate callback to
+ * paint a separate layer above the scene. This lets VPR update part of the
+ * drawing while saving the work of rebuilding the main scene. The QPainter
+ * backends rebuild the frame on view changes and run both callbacks.
+ *
  * The initial_setup_X() functions link the menu button signals to the corresponding drawing functions.
  * As a note, looks into draw_global.c for understanding the data structures associated with drawing->
  *
@@ -98,10 +109,23 @@ static float get_router_expansion_cost(const t_rr_node_route_inf& node_inf,
                                        e_draw_router_expansion_cost draw_router_expansion_cost);
 static void draw_router_expansion_costs(ezgl::renderer* g);
 
+/**
+ * @brief Draw the persistent scene for the current graphics stage on a full redraw.
+ *
+ * Geometry from this callback represents the fundamental device layout and routed connections.
+ * RHI can keep the geometry in GPU buffers and reuse it when draw_can_reuse_geometry() agrees so,
+ * and hence the name persistent. A change to what the scene contains, such as a new level of block internal details,
+ * forces a full redraw.
+ */
 static void draw_main_canvas_persistent(ezgl::renderer* g);
 
 /**
- * @brief Draws immediate elements on the main canvas.
+ * @brief Draw content that can be refreshed independently of the persistent scene.
+ *
+ * Use this callback for small drawing updates that are inexpensive to compute but could trigger
+ * frequent full redraws if put in draw_main_canvas_persistent(), such as critical path labels
+ * that change dynamically with zoom level. ezgl runs it after the persistent callback on a full redraw.
+ * Specifically, RHI also runs it on a camera-only redraw and paints its output above the persistent scene.
  */
 static void draw_main_canvas_immediate(ezgl::renderer* g);
 
