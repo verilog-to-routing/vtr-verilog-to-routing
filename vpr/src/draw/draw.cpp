@@ -346,6 +346,14 @@ static void set_final_graphics_stage(const t_vpr_setup& vpr_setup) {
 }
 
 static void draw_main_canvas_immediate(ezgl::renderer* g) {
+    // Currently, the drawing of critical paths is the first and only application
+    // of this immediate callback.
+    // There are two main reasons why it fits here: first, critical path labels change dynamically
+    // with zoom level, and drawing them here avoids frequently rebuilding the GPU buffers even when
+    // the majority of the main scene does not change. Second, since the user can interact with the UI
+    // to change the number of critical paths drawn, it would be bad for RHI to rebuild the buffers
+    // every time it changes.
+
 #ifndef NO_SERVER
     if (g_vpr_ctx.server().gate_io.is_running())
         return;
