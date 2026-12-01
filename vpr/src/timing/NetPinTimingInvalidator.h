@@ -50,41 +50,49 @@ class NetPinTimingInvalidator {
 //of invalidating it multiple times)
 class IncrNetPinTimingInvalidator : public NetPinTimingInvalidator {
   public:
-    /// @brief Builds the invalidator of the pins of the clustered netlist.
-    IncrNetPinTimingInvalidator(const ClusteredNetlist& clb_nlist,
-                                const ClusteredPinAtomPinsLookup& clb_atom_pin_lookup,
+    /**
+     * @brief Builds the invalidator of the pins of a netlist.
+     *
+     *  @param pins
+     *      All the pins of the netlist, in the order of their IDs.
+     *  @param pin_atom_pins
+     *      A function which returns the atom pins connected to a pin of the netlist.
+     *  @param atom_nlist
+     *      The atom netlist.
+     *  @param atom_lookup
+     *      The lookup between the atom pins and the nodes of the timing graph.
+     *  @param timing_info
+     *      The timing info whose delays are invalidated.
+     */
+    template<typename PinRange, typename PinAtomPinsFn>
+    IncrNetPinTimingInvalidator(PinRange pins,
+                                PinAtomPinsFn pin_atom_pins,
                                 const AtomNetlist& atom_nlist,
                                 const AtomLookup& atom_lookup,
                                 std::shared_ptr<TimingInfo> timing_info)
         : timing_info_(std::move(timing_info)) {
-        size_t num_pins = clb_nlist.pins().size();
-        reserve_pins_(num_pins);
-        for (ClusterPinId clb_pin : clb_nlist.pins()) {
-            VTR_ASSERT_SAFE(size_t(clb_pin) == pin_first_edge_.size());
-            add_pin_(clb_atom_pin_lookup.connected_atom_pins(clb_pin), atom_nlist, atom_lookup);
-        }
-        finish_pins_(num_pins);
-    }
+        size_t num_pins = pins.size();
+        pin_first_edge_.reserve(num_pins + 1); //Exact
+        timing_edges_.reserve(num_pins + 1);   //Lower bound
+        for (auto pin : pins) {
+            VTR_ASSERT_SAFE(size_t(pin) == pin_first_edge_.size());
+            pin_first_edge_.push_back(timing_edges_.size());
+            for (const AtomPinId atom_pin : pin_atom_pins(pin)) {
+                tatum::EdgeId tedge = atom_pin_to_timing_edge(*timing_info_->timing_graph(), atom_nlist, atom_lookup, atom_pin);
 
-    /// @brief Builds the invalidator of the pins of a routing netlist.
-    IncrNetPinTimingInvalidator(const RoutingNetlist& net_list,
-                                const ClusteredPinAtomPinsLookup& clb_atom_pin_lookup,
-                                const AtomNetlist& atom_nlist,
-                                const AtomLookup& atom_lookup,
-                                std::shared_ptr<TimingInfo> timing_info)
-        : timing_info_(std::move(timing_info)) {
-        size_t num_pins = net_list.pins().size();
-        reserve_pins_(num_pins);
-        for (RoutingPinId pin_id : net_list.pins()) {
-            VTR_ASSERT_SAFE(size_t(pin_id) == pin_first_edge_.size());
-            if (net_list.is_flat()) {
-                std::array<AtomPinId, 1> atom_pins = {net_list.atom_pin(pin_id)};
-                add_pin_(atom_pins, atom_nlist, atom_lookup);
-            } else {
-                add_pin_(clb_atom_pin_lookup.connected_atom_pins(net_list.cluster_pin(pin_id)), atom_nlist, atom_lookup);
+                if (!tedge) {
+                    continue;
+                }
+
+                timing_edges_.push_back(tedge);
             }
         }
-        finish_pins_(num_pins);
+
+        //Sentinels
+        timing_edges_.push_back(tatum::EdgeId::INVALID());
+        pin_first_edge_.push_back(timing_edges_.size());
+
+        VTR_ASSERT(pin_first_edge_.size() == num_pins + 1);
     }
 
     /** Resets invalidation state for this class
@@ -110,38 +118,6 @@ class IncrNetPinTimingInvalidator : public NetPinTimingInvalidator {
         }
 
         invalidated_pins_.insert(pin_index);
-    }
-
-    /// @brief Allocates the space to record the timing edges of the given number of pins
-    void reserve_pins_(size_t num_pins) {
-        pin_first_edge_.reserve(num_pins + 1); //Exact
-        timing_edges_.reserve(num_pins + 1);   //Lower bound
-    }
-
-    /// @brief Records the timing edges of the next pin, which is connected to the given atom pins
-    template<typename AtomPinRange>
-    void add_pin_(const AtomPinRange& atom_pins,
-                  const AtomNetlist& atom_nlist,
-                  const AtomLookup& atom_lookup) {
-        pin_first_edge_.push_back(timing_edges_.size());
-        for (const AtomPinId atom_pin : atom_pins) {
-            tatum::EdgeId tedge = atom_pin_to_timing_edge(*timing_info_->timing_graph(), atom_nlist, atom_lookup, atom_pin);
-
-            if (!tedge) {
-                continue;
-            }
-
-            timing_edges_.push_back(tedge);
-        }
-    }
-
-    /// @brief Closes the list of timing edges once all the pins have been added
-    void finish_pins_(size_t num_pins) {
-        //Sentinels
-        timing_edges_.push_back(tatum::EdgeId::INVALID());
-        pin_first_edge_.push_back(timing_edges_.size());
-
-        VTR_ASSERT(pin_first_edge_.size() == num_pins + 1);
     }
 
   private:
@@ -212,8 +188,13 @@ inline std::unique_ptr<NetPinTimingInvalidator> make_net_pin_timing_invalidator(
         return std::make_unique<NoopNetPinTimingInvalidator>();
     } else {
         VTR_ASSERT(update_type == e_timing_update_type::INCREMENTAL);
-        return std::make_unique<IncrNetPinTimingInvalidator>(clb_nlist, clb_atom_pin_lookup, atom_nlist,
-                                                             atom_lookup, timing_info);
+
+        // A pin of the clustered netlist is connected to the atom pins given by the lookup
+        auto pin_atom_pins = [&](ClusterPinId pin) {
+            return clb_atom_pin_lookup.connected_atom_pins(pin);
+        };
+        return std::make_unique<IncrNetPinTimingInvalidator>(clb_nlist.pins(), pin_atom_pins,
+                                                             atom_nlist, atom_lookup, timing_info);
     }
 }
 
@@ -230,7 +211,21 @@ inline std::unique_ptr<NetPinTimingInvalidator> make_net_pin_timing_invalidator(
         return std::make_unique<NoopNetPinTimingInvalidator>();
     } else {
         VTR_ASSERT(update_type == e_timing_update_type::INCREMENTAL);
-        return std::make_unique<IncrNetPinTimingInvalidator>(net_list, clb_atom_pin_lookup, atom_nlist,
-                                                             atom_lookup, timing_info);
+
+        if (net_list.is_flat()) {
+            // A pin of a flat routing netlist is an atom pin
+            auto pin_atom_pins = [&](RoutingPinId pin) {
+                return std::array<AtomPinId, 1>{net_list.atom_pin(pin)};
+            };
+            return std::make_unique<IncrNetPinTimingInvalidator>(net_list.pins(), pin_atom_pins,
+                                                                 atom_nlist, atom_lookup, timing_info);
+        } else {
+            // A pin of a non-flat routing netlist is a pin of the clustered netlist
+            auto pin_atom_pins = [&](RoutingPinId pin) {
+                return clb_atom_pin_lookup.connected_atom_pins(net_list.cluster_pin(pin));
+            };
+            return std::make_unique<IncrNetPinTimingInvalidator>(net_list.pins(), pin_atom_pins,
+                                                                 atom_nlist, atom_lookup, timing_info);
+        }
     }
 }
