@@ -137,16 +137,18 @@ std::vector<tatum::DelayComponent> VprTimingGraphResolver::interconnect_delay_br
 
     std::vector<tatum::DelayComponent> components;
 
-    // We assume that the delay calculator has already cached all of the relevant delays,
-    // we just retrieve the cached values. This assumption greatly simplifies the calculation
-    // process and avoids us duplicating the complex delay calculation logic from the delay
-    // calculator.
+    // To avoid duplicating the delay calculation logic, we reuse the values
+    // cached by the delay calculator for each timing edge:
+    // - For an intra-cluster edge: the delay through the cluster.
+    // - For an inter-cluster edge: the clustered net pins and intra-cluster
+    //   delays at the source and sink clusters.
     //
-    // However note that this does couple this code tightly with the delay calculator implementation.
+    // We explicitly trigger the delay calculation below to populate the cache.
+    // Note that this creates a dependency on the delay calculator's implementation.
 
-    // The pins of the clustered net which carries the edge between two clusters. They are not
-    // valid (and not used) if the edge is inside a cluster or if the routing is flat (the delay
-    // calculator caches nothing with flat routing).
+    // The clustered net pins associated with an inter-cluster timing edge.
+    // These pins are only valid for inter-cluster edges when flat routing
+    // is disabled, since the delay calculator does not cache them with flat routing.
     ClusterPinId src_pin = ClusterPinId::INVALID();
     ClusterPinId sink_pin = ClusterPinId::INVALID();
     if (!is_flat_) {
