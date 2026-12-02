@@ -20,8 +20,6 @@
 #include "compressed_grid.h"
 #include "place_macro.h"
 #include <algorithm>
-#include <random>
-
 
 /**
  * @brief Creates a placement location from grid coordinates.
@@ -94,6 +92,7 @@ static void collect_window_blocks(const t_compressed_block_grid& compressed_grid
                                   int start_cx,
                                   int start_cy,
                                   int layer_num,
+                                  int window_size,
                                   std::vector<ClusterBlockId>& blocks,
                                   std::vector<t_pl_loc>& locs) {
     blocks.clear();
@@ -165,7 +164,8 @@ WindowedBiMatchingDetailedPlacer::WindowedBiMatchingDetailedPlacer(
     : placer_state_(/*placement_is_timing_driven=*/false, /*placement_uses_setup_slacks=*/false)
     , net_cost_handler_(placer_state_,
                         e_place_algorithm::BOUNDING_BOX_PLACE,
-                        placer_opts.congestion_chan_util_threshold) {
+                        placer_opts.congestion_chan_util_threshold)
+    , rng_(placer_opts.seed) {
     BlkLocRegistry& blk_loc_registry = placer_state_.mutable_blk_loc_registry();
     blk_loc_registry = curr_clustered_placement;
 
@@ -202,7 +202,7 @@ bool WindowedBiMatchingDetailedPlacer::exhaustive_window(
     std::vector<ClusterBlockId> shuffled_blocks = blocks;
     // shuffle block ordering once per window
     static std::mt19937 rng(rng_seed_);
-    std::shuffle(shuffled_blocks.begin(), shuffled_blocks.end(), rng);
+    vtr::shuffle(shuffled_blocks.begin(), shuffled_blcoks.end(), rng_);
 
     // list of all locations within window
     std::vector<int> perm;
@@ -386,7 +386,7 @@ void WindowedBiMatchingDetailedPlacer::optimize_placement() {
         const int num_rows =
             static_cast<int>(compressed_grid.get_num_rows(layer_num));
 
-        if (num_columns < _ || num_rows < window_size_) {
+        if (num_columns < window_size_ || num_rows < window_size_) {
             continue;
         }
 
@@ -406,6 +406,7 @@ void WindowedBiMatchingDetailedPlacer::optimize_placement() {
                                       start_cx,
                                       start_cy,
                                       layer_num,
+                                      window_size_,
                                       blocks,
                                       locs);
 

@@ -9,6 +9,7 @@
 #include "detailed_placer.h"
 #include "net_cost_handler.h"
 #include "placer_state.h"
+#include "vtr_random.h"
 
 /**
  * @brief Detailed placer that optimizes legalized placements using local bipartite matching.
@@ -31,8 +32,8 @@ class WindowedBiMatchingDetailedPlacer : public DetailedPlacer {
     static constexpr int window_size_ = 2;
     /// @brief Maximum number of permutations that are explored per window
     size_t max_perms_ = 524288;
-    /// @brief Seed for per-window shuffle
-    int rng_seed_ = 32768;
+    /// @brief RNG used to shuffle window starting permutation, seed is an argument
+    vtr::RngContainer rng_;
     /// @brief Device layer processed by placer, forced to 0 temporarily
     int placement_layer_ = 0;
   
