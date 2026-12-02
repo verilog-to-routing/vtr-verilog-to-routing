@@ -17,9 +17,21 @@ from lxml import etree
 # pylint: disable=c-extension-no-member
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# Supported interposer link directionalities (sg_pattern/@type).
 VALID_DIRECTIONALITIES = ("unidir", "bidir")
+
+# Die-stacking bump pitch -> interdie_wire/@num per switchblock location. Each value is
+# half of the total interposer connections per tile allowed by the bump pitch (one half
+# for outgoing/gather wires and one half for incoming/scatter wires): 10um microbump pitch
+# allows 6 total (num=3 per direction) and 5um hybrid-bonding pitch allows 24 total (num=12).
 BUMP_PITCH_TO_NUM = {"10um": "3", "5um": "12"}
+
+# Gather/scatter connection counts (wireconn/@num_conns) swept for fixed-length variants
+# (variable-length variants read fan_in_values from int_varlen_connectivity.json).
 DEFAULT_FAN_IN_SIZES = ("4", "8", "16", "32", "64")
+
+# Interposer segment lengths (in tiles) swept when generating fixed-length variants.
 FIXED_WIRE_LENGTHS = (2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34)
 
 # Scatter-gather pattern name -> (sg_link prefix, offset attribute, offset sign).
