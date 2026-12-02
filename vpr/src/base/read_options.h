@@ -23,7 +23,6 @@ struct t_options {
     argparse::ArgValue<std::string> SDCFile;
     argparse::ArgValue<std::string> options_file; ///< YAML file of additional command-line options (--options_file).
 
-    argparse::ArgValue<e_arch_format> arch_format;
     argparse::ArgValue<e_circuit_format> circuit_format;
 
     argparse::ArgValue<std::string> out_file_prefix;
@@ -121,6 +120,7 @@ struct t_options {
     argparse::ArgValue<int> ap_verbosity;
     argparse::ArgValue<float> ap_timing_tradeoff;
     argparse::ArgValue<int> ap_high_fanout_threshold;
+    argparse::ArgValue<bool> ap_ram_group_density;
     argparse::ArgValue<bool> ap_generate_mass_report;
 
     // Clustering options
