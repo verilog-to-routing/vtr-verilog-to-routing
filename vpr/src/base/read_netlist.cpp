@@ -1014,16 +1014,9 @@ static void load_external_nets_and_cb(ClusteredNetlist& clb_nlist,
                     VTR_ASSERT(j == clb_nlist.pin_logical_index(*(clb_nlist.net_pins(clb_net_id).begin() + count[clb_net_id])));
                     VTR_ASSERT(j == clb_nlist.net_pin_logical_index(clb_net_id, count[clb_net_id]));
 
-                    // nets connecting to global pins are marked as global nets
-                    if (tile_type->is_pin_global[physical_pin]) {
-                        clb_nlist.set_net_is_global(clb_net_id, true);
-                    }
-
-                    if (tile_type->is_ignored_pin[physical_pin]) {
-                        clb_nlist.set_net_is_ignored(clb_net_id, true);
-                    }
-                    /* Error check performed later to ensure no mixing of ignored and non ignored signals */
-
+                    // The connection to an ignored pin is not routed. The flags of the nets are set below.
+                    ClusterPinId pin_id = clb_nlist.block_pin(blk_id, j);
+                    clb_nlist.set_pin_is_ignored(pin_id, tile_type->is_ignored_pin[physical_pin]);
                 } else {
                     VTR_ASSERT(e_pin_type::DRIVER == get_pin_type_from_pin_physical_num(tile_type, physical_pin));
                     VTR_ASSERT(j == clb_nlist.pin_logical_index(*(clb_nlist.net_pins(clb_net_id).begin())));
@@ -1033,30 +1026,48 @@ static void load_external_nets_and_cb(ClusteredNetlist& clb_nlist,
         }
     }
 
-    /* Error check global and non global signals */
     // The number of unique net names seen is the number of names in the net names
     // set, minus the "open" nets.
     int num_unique_net_names = seen_net_names.size() - 1;
     VTR_ASSERT(static_cast<int>(clb_nlist.nets().size()) == num_unique_net_names);
+
+    /* Mark the ignored and the global nets from the flags of their sink pins */
     int num_mixed_global_nets = 0;
     for (ClusterNetId net_id : clb_nlist.nets()) {
-        bool is_ignored_net = clb_nlist.net_is_ignored(net_id);
+        bool has_ignored_sink = false;
+        bool has_routed_sink = false;
+        bool has_routed_global_sink = false;
         for (ClusterPinId pin_id : clb_nlist.net_sinks(net_id)) {
+            if (clb_nlist.pin_is_ignored(pin_id)) {
+                has_ignored_sink = true;
+                continue;
+            }
+            has_routed_sink = true;
+
             t_logical_block_type_ptr block_type = clb_nlist.block_type(clb_nlist.pin_block(pin_id));
             t_physical_tile_type_ptr tile_type = pick_physical_type(block_type);
-            int logical_pin = clb_nlist.pin_logical_index(pin_id);
-            int physical_pin = get_physical_pin(tile_type, block_type, logical_pin);
-
-            if (tile_type->is_ignored_pin[physical_pin] != is_ignored_net) {
-                ++num_mixed_global_nets;
-                // The net reaches an ignored (global) pin, so the whole net is
-                // treated as global and left unrouted; its non-global sinks get
-                // ideal (zero) delay instead of a routed connection.
-                VTR_LOGV_WARN(verbosity > 2,
-                              "Net '%s' connects both routed pins and ignored (global) pins; it will be treated as global and left unrouted, with ideal delay on its non-global sinks.\n",
-                              clb_nlist.net_name(net_id).c_str());
-                break;
+            int physical_pin = get_physical_pin(tile_type, block_type, clb_nlist.pin_logical_index(pin_id));
+            if (tile_type->is_pin_global[physical_pin]) {
+                has_routed_global_sink = true;
             }
+        }
+
+        // A net with an ignored sink is not routed
+        bool is_ignored_net = has_ignored_sink;
+        if (is_ignored_net) {
+            clb_nlist.set_net_is_ignored(net_id, true);
+        }
+        // An ignored pin is a global pin, so a net which reaches one is global
+        clb_nlist.set_net_is_global(net_id, is_ignored_net || has_routed_global_sink);
+
+        if (has_ignored_sink && has_routed_sink) {
+            ++num_mixed_global_nets;
+            // The net reaches an ignored (global) pin, so the whole net is
+            // treated as global and left unrouted; its non-global sinks get
+            // ideal (zero) delay instead of a routed connection.
+            VTR_LOGV_WARN(verbosity > 2,
+                          "Net '%s' connects both routed pins and ignored (global) pins; it will be treated as global and left unrouted, with ideal delay on its non-global sinks.\n",
+                          clb_nlist.net_name(net_id).c_str());
         }
     }
 
