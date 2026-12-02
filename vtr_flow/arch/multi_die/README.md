@@ -44,3 +44,8 @@ This directory contains architecture files for 3D and 2.5D FPGAs. The architectu
    - Contains architecture files for the Hecate architecture family.
    - Based on a 7nm FPGA fabric, Hecate is a family of 2.5D and 3D architectures that use various die stacking technologies and inter-die routing architectures.
    - See the readme file `hecate/README.md` for more information.
+
+5. **titan_interposer:**
+   - Contains 2.5D interposer architecture families extending the Titan Stratix IV (40nm) and Stratix 10 (14nm) FPGA captures with routing-based inter-die connectivity modeled similarly to Hecate 2.5D.
+   - Includes standalone 2-die base templates (`stratixiv_25d_L20_int_40um_bump_unidir_fanin_64.xml` and `stratix10_25d_L14_int_16um_bump_unidir_fanin_64.xml`) and a generator script (`generate_titan_interposer_archs.py`) for sweeping fixed-length and variable-length variants across 2-die, 1x4, and 2x2 die configurations.
+   - See the readme file `titan_interposer/README.md` for more information.
