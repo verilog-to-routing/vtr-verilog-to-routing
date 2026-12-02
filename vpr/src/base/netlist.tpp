@@ -577,8 +577,35 @@ bool Netlist<BlockId, PortId, PinId, NetId>::verify() const {
 
     //Verify logical consistency
     valid &= verify_block_invariants();
+    valid &= verify_ignored_pins();
 
     return valid;
+}
+
+template<typename BlockId, typename PortId, typename PinId, typename NetId>
+bool Netlist<BlockId, PortId, PinId, NetId>::verify_ignored_pins() const {
+    for (NetId net_id : nets()) {
+        pin_range sinks = net_sinks(net_id);
+        if (sinks.empty()) {
+            continue;
+        }
+
+        if (net_is_ignored(net_id)) {
+            for (PinId sink : sinks) {
+                if (!pin_is_ignored(sink)) {
+                    VPR_FATAL_ERROR(VPR_ERROR_NETLIST,
+                                    "Net '%s' is ignored, but the connection to its sink pin '%s' is not.\n",
+                                    net_name(net_id).c_str(), pin_name(sink).c_str());
+                }
+            }
+        } else if (std::ranges::all_of(sinks, [this](PinId sink) { return pin_is_ignored(sink); })) {
+            VPR_FATAL_ERROR(VPR_ERROR_NETLIST,
+                            "Net '%s' is not ignored, but the connections to all its sink pins are.\n",
+                            net_name(net_id).c_str());
+        }
+    }
+
+    return true;
 }
 
 //Checks that the sizes of internal data structures

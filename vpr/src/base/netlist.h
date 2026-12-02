@@ -1079,6 +1079,11 @@ class Netlist {
     ///@brief Verify that block invariants hold (i.e. logical consistency)
     bool verify_block_invariants() const;
 
+    /**
+     * @brief Verify that the ignored flags of the nets agree with those of their sink pins
+     */
+    bool verify_ignored_pins() const;
+
     ///@brief Verify that fast-lookups are consistent with internal data structures
     bool verify_lookups() const;
 
