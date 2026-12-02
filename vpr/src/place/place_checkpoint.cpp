@@ -56,7 +56,7 @@ void restore_best_placement(PlacerState& placer_state,
                             std::unique_ptr<PlacerCriticalities>& placer_criticalities,
                             std::optional<PlacerSetupSlacks>& placer_setup_slacks,
                             std::shared_ptr<PlaceDelayModel>& place_delay_model,
-                            std::unique_ptr<NetPinTimingInvalidator>& pin_timing_invalidator,
+                            std::unique_ptr<ClusterPinTimingInvalidator>& pin_timing_invalidator,
                             PlaceCritParams crit_params,
                             std::optional<NocCostHandler>& noc_cost_handler,
                             std::optional<InterposerCostHandler>& interposer_cost_handler) {

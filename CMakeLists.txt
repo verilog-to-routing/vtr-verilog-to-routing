@@ -275,7 +275,7 @@ if(VTR_ENABLE_SANITIZE)
         set(SANITIZE_FLAGS "-g -fsanitize=address -fsanitize=undefined")
     else()
         # Linux/GCC: use gold linker and static libasan
-        set(SANITIZE_FLAGS "-g -fsanitize=address -fsanitize=leak -fuse-ld=gold -static-libasan")
+        set(SANITIZE_FLAGS "-g -fsanitize=address -fsanitize=leak -fsanitize=undefined -fuse-ld=gold -static-libasan")
     endif()
     message(STATUS "SANITIZE_FLAGS: ${SANITIZE_FLAGS}")
 endif()
