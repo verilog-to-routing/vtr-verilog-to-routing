@@ -1,9 +1,9 @@
 #include "parallel_anneal_engine.h"
 
-#include "NetPinTimingInvalidator.h"
 #include "RL_agent_util.h"
 #include "globals.h"
 #include "move_utils.h"
+#include "place_timing_update.h"
 #include "place_util.h"
 #include "placer_state.h"
 #include "vpr_types.h"
@@ -56,7 +56,7 @@ ParallelAnnealEngine::ParallelAnnealEngine(int num_workers,
                                            float noc_centroid_weight,
                                            const PlaceDelayModel* delay_model,
                                            const PlacerCriticalities* criticalities,
-                                           NetPinTimingInvalidator* pin_timing_invalidator,
+                                           ClusterPinTimingInvalidator* pin_timing_invalidator,
                                            SwapEvaluator& master_evaluator,
                                            t_pl_blocks_to_be_moved& master_blocks_affected)
     : num_workers_(num_workers)
@@ -294,7 +294,7 @@ void ParallelAnnealEngine::commit_winner_on_master_(const t_speculative_swap& wi
         // The invalidator reads affected_pins from the master, so copy the
         // winner's pins over first.
         master_blocks_affected_.affected_pins = winner.commit_record.affected_pins;
-        pin_timing_invalidator_->invalidate_affected_connections(master_blocks_affected_);
+        invalidate_affected_connections(master_blocks_affected_, pin_timing_invalidator_);
     }
 
     master_evaluator_.apply_commit_record(master_blocks_affected_, winner.commit_record);

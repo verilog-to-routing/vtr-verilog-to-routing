@@ -43,7 +43,7 @@
  *        which yields them as RoutingPinIds.
  *
  * It points into the pin storage of the source netlist and converts each pin ID when it is
- * read, so the pins of a net are not copied. Exactly one of its two pointers is set, which
+ * read, so the pins of a net are not copied. Only one of its two pointers is used, which
  * one depends on the netlist which is routed; the branch on it goes the same way for the
  * whole run.
  */
@@ -59,20 +59,21 @@ class RoutingPinIterator {
 
     /// @brief Iterates over pins of the atom netlist, starting at the given one.
     explicit RoutingPinIterator(const AtomPinId* atom_pin)
-        : atom_pin_(atom_pin) {}
+        : atom_pin_(atom_pin)
+        , is_flat_(true) {}
 
     /// @brief Iterates over pins of the clustered netlist, starting at the given one.
     explicit RoutingPinIterator(const ClusterPinId* clb_pin)
         : clb_pin_(clb_pin) {}
 
     RoutingPinId operator*() const {
-        return atom_pin_ ? RoutingPinId(size_t(*atom_pin_)) : RoutingPinId(size_t(*clb_pin_));
+        return is_flat_ ? RoutingPinId(size_t(*atom_pin_)) : RoutingPinId(size_t(*clb_pin_));
     }
 
     RoutingPinId operator[](difference_type n) const { return *(*this + n); }
 
     RoutingPinIterator& operator+=(difference_type n) {
-        if (atom_pin_) {
+        if (is_flat_) {
             atom_pin_ += n;
         } else {
             clb_pin_ += n;
@@ -101,7 +102,7 @@ class RoutingPinIterator {
     friend RoutingPinIterator operator-(RoutingPinIterator it, difference_type n) { return it -= n; }
 
     friend difference_type operator-(const RoutingPinIterator& a, const RoutingPinIterator& b) {
-        return a.atom_pin_ ? a.atom_pin_ - b.atom_pin_ : a.clb_pin_ - b.clb_pin_;
+        return a.is_flat_ ? a.atom_pin_ - b.atom_pin_ : a.clb_pin_ - b.clb_pin_;
     }
 
     friend bool operator==(const RoutingPinIterator& a, const RoutingPinIterator& b) {
@@ -115,6 +116,7 @@ class RoutingPinIterator {
   private:
     const AtomPinId* atom_pin_ = nullptr;   ///< The current pin, if the atom netlist is routed
     const ClusterPinId* clb_pin_ = nullptr; ///< The current pin, if the clustered netlist is routed
+    bool is_flat_ = false;                  ///< True if the atom netlist is routed (atom_pin_ is used)
 };
 
 class RoutingNetlist {
