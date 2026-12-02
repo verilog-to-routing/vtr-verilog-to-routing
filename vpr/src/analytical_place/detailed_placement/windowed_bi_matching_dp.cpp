@@ -22,8 +22,6 @@
 #include <algorithm>
 #include <random>
 
-// Variable to alter (square) window size
-static constexpr int window_size = 2;
 
 /**
  * @brief Creates a placement location from grid coordinates.
@@ -101,7 +99,7 @@ static void collect_window_blocks(const t_compressed_block_grid& compressed_grid
     blocks.clear();
     locs.clear();
 
-    // each of the 3 compressed grid columns
+    // each of the compressed grid columns
     for (int cx = start_cx; cx < start_cx + window_size; cx++) {
         const auto& column_block_map =
             compressed_grid.get_column_block_map(cx, layer_num);
@@ -203,7 +201,7 @@ bool WindowedBiMatchingDetailedPlacer::exhaustive_window(
 
     std::vector<ClusterBlockId> shuffled_blocks = blocks;
     // shuffle block ordering once per window
-    static std::mt19937 rng(32768);
+    static std::mt19937 rng(rng_seed_);
     std::shuffle(shuffled_blocks.begin(), shuffled_blocks.end(), rng);
 
     // list of all locations within window
@@ -218,16 +216,14 @@ bool WindowedBiMatchingDetailedPlacer::exhaustive_window(
 
     // capping number of permutations explored
     size_t num_perms_explored = 0;
-    // 2^19
-    const size_t max_perms = 524288;
-
+    
     bool more_perms = true;
     while (more_perms) {
         // checking if cap has been reached
-        if (num_perms_explored >= max_perms) {
+        if (num_perms_explored >= max_perms_) {
             VTR_LOG_WARN("Permutation cap reached: explored=%zu cap=%zu window_blocks=%zu\n",
                          num_perms_explored,
-                         max_perms,
+                         max_perms_,
                          blocks.size());
             break;
         }
@@ -344,7 +340,8 @@ void WindowedBiMatchingDetailedPlacer::optimize_placement() {
         placer_state_.mutable_blk_loc_registry();
 
     const DeviceGrid& grid = g_vpr_ctx.device().grid;
-
+    const double initial_vpr_bb_cost =
+    net_cost_handler_.comp_bb_cong_cost(e_cost_methods::NORMAL).first.bb_cost;
     const double initial_bb_wirelength_estimate =
         net_cost_handler_.get_total_wirelength_estimate();
 
@@ -389,13 +386,13 @@ void WindowedBiMatchingDetailedPlacer::optimize_placement() {
         const int num_rows =
             static_cast<int>(compressed_grid.get_num_rows(layer_num));
 
-        if (num_columns < window_size || num_rows < window_size) {
+        if (num_columns < _ || num_rows < window_size_) {
             continue;
         }
 
         // sliding window
-        for (int start_cx = 0; start_cx + window_size <= num_columns; start_cx++) {
-            for (int start_cy = 0; start_cy + window_size <= num_rows; start_cy++) {
+        for (int start_cx = 0; start_cx + window_size_ <= num_columns; start_cx++) {
+            for (int start_cy = 0; start_cy + window_size_ <= num_rows; start_cy++) {
                 std::vector<ClusterBlockId> blocks;
                 std::vector<t_pl_loc> locs;
 
@@ -432,6 +429,8 @@ void WindowedBiMatchingDetailedPlacer::optimize_placement() {
         }
     }
 
+    const double final_vpr_bb_cost =
+    net_cost_handler_.comp_bb_cong_cost(e_cost_methods::NORMAL).first.bb_cost;
     const double final_bb_wirelength_estimate =
         net_cost_handler_.get_total_wirelength_estimate();
 
@@ -452,13 +451,18 @@ void WindowedBiMatchingDetailedPlacer::optimize_placement() {
                   num_placement_errors);
     }
     VTR_LOG("Windowed BiMatching DP stats\n");
+
+    VTR_LOG("--Initial VPR BB cost: %g\n",
+            initial_vpr_bb_cost);
+    VTR_LOG("--Final VPR BB cost: %g\n",
+            final_vpr_bb_cost);
+    VTR_LOG("--VPR BB cost delta: %g\n",
+            final_vpr_bb_cost - initial_vpr_bb_cost);
+
     VTR_LOG("--Initial wirelength estimate: %g\n",
             initial_bb_wirelength_estimate);
     VTR_LOG("--Final wirelength estimate: %g\n",
             final_bb_wirelength_estimate);
-    VTR_LOG("--BB wirelength estimate delta: %g\n",
+    VTR_LOG("--Wirelength estimate delta: %g\n",
             final_bb_wirelength_estimate - initial_bb_wirelength_estimate);
-    VTR_LOG("--Location moves/swaps committed: %d\n", num_committed_moves);
-    VTR_LOG("--max window size: %zu\n", max_window_size);
-    VTR_LOG("--num committed: %d\n", num_committed_moves);
 }

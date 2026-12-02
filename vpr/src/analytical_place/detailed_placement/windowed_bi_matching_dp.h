@@ -27,18 +27,18 @@ class WindowedBiMatchingDetailedPlacer : public DetailedPlacer {
   private:
     PlacerState placer_state_;
     NetCostHandler net_cost_handler_;
-    int compressed_window_radius_ = 2; ///< Radius of the compressed-grid search window.
-    int placement_layer_ = 0;          ///< Device layer processed by placer, forced to 0 temporarily
-    int placement_sub_tile_ = 0;       ///< Sub-tile processed by placer, forced to 0 temporarily
-
+    /// @brief Side length of window size that is swept across compressed grid
+    static constexpr int window_size_ = 2;
+    /// @brief Maximum number of permutations that are explored per window
+    size_t max_perms_ = 524288;
+    /// @brief Seed for per-window shuffle
+    int rng_seed_ = 32768;
+    /// @brief Device layer processed by placer, forced to 0 temporarily
+    int placement_layer_ = 0;
+  
     /**
-     * @brief Attempts to commit an improving move/swap between two placement locations.
+     * @brief Permutes within a window up to the max_perms, keeps perm with lowest cost
      */
-    bool try_swap_locations(BlkLocRegistry& blk_loc_registry,
-                            const DeviceGrid& grid,
-                            t_pl_loc loc_a,
-                            t_pl_loc loc_b);
-
     bool exhaustive_window(BlkLocRegistry& blk_loc_registry,
                            const std::vector<ClusterBlockId>& blocks,
                            const std::vector<t_pl_loc>& locs);
