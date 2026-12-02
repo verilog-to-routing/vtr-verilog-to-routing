@@ -59,13 +59,15 @@ def main() -> None:
             fixedlen_json_path,
             die_cfg,
             hecate_spec,
-            output_dir=os.path.join(SCRIPT_DIR, f"hecate_25D{dir_suffix}"),
+            output_dir=os.path.join(SCRIPT_DIR, f"interposer_autogen_hecate_25D{dir_suffix}"),
         )
         generate_varlen_interposer_archs(
             varlen_json_path,
             die_cfg,
             hecate_spec,
-            output_dir=os.path.join(SCRIPT_DIR, f"hecate_varlen_25D{dir_suffix}"),
+            output_dir=os.path.join(
+                SCRIPT_DIR, f"interposer_autogen_hecate_varlen_25D{dir_suffix}"
+            ),
         )
 
 

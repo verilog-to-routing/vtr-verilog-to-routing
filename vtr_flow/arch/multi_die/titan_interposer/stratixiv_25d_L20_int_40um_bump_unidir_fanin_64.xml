@@ -1,7 +1,53 @@
-<!-- Stratix IV architecture capture modified to become a 2.5D architecture using interposers. 
-     Delay values in this architecture are not realistic and were set to be 4x the value of a normal wire
-     Copied from the base Stratix IV architecture at Feb 9th 2026 -->
+<?xml version='1.0' encoding='UTF-8'?>
+<!--
+    Stratix IV 2.5D Interposer FPGA Architecture (Template)
 
+    This file extends the 40nm Stratix IV Titan architecture capture into a 2.5D
+    multi-die FPGA with routing-based interposer connectivity (modeled via
+    scatter-gather patterns, similar to Hecate 2.5D). It can be
+    used directly as a standalone 2-die fixed-length architecture (L20, 40um
+    microbump pitch, unidirectional, fan-in/fan-out 64) and also serves as the
+    base template for generate_titan_interposer_archs.py to generate fixed-length
+    (L2 to L34) and variable-length (Max_L12 to Max_L34) variants across 2-die,
+    1x4, and 2x2 die configurations on auto_layout.
+
+    LAB Area and Bump Pitch Scaling (interdie_wire/@num):
+    - Stratix IV LAB area is estimated at ~8,100 um^2 by scaling the 60nm
+      Stratix III LAB area (22,100 um^2, reported in "Quantifying the Gap Between
+      FPGA and Custom CMOS to Aid Microarchitectural Design" by Henry Wong,
+      Vaughn Betz, and Jonathan Rose) down to 40nm.
+    - Microbump count per LAB is derived from LAB area / (pitch^2) and split
+      evenly between outgoing (gather) and incoming (scatter) inter-die wires
+      (interdie_wire/@num specifies the count per direction per tile):
+        * 40um pitch (1,600 um^2/bump): 8,100 / 1,600 = 5.06 -> 4 symmetric
+          bumps/LAB (num=2 per direction: 2 outgoing + 2 incoming).
+        * 25um pitch (625 um^2/bump): 8,100 / 625 = 12.96 -> 12 symmetric
+          bumps/LAB (num=6 per direction: 6 outgoing + 6 incoming).
+
+    Interposer Delay Model (Caveat):
+    - Interposer wire driver delays are taken from the Hecate 2.5D SPICE tables
+      (hecate/interposer/int_fixedlen_connectivity.json and
+      int_varlen_connectivity.json), originally modeled for a 45nm passive
+      interposer (ITRS 2005) with a 7nm active die at 10um and 5um pitches.
+    - Delay values for bump pitches larger than 10um (40um and 25um here) reuse
+      the 10um delay numbers and do not account for larger bump parasitic
+      capacitance or 40nm active-die driver differences, so interposer delays
+      may be slightly optimistic/unrealistic.
+
+    Inter-die Routing and Cut Structure:
+    - Interposer cuts are defined on auto_layout only (fixed layouts have no cuts).
+    - In this fixed-length 2-die template (L=20, cut at y = H / 2 - 1), upward
+      wires start at offsets -19..-1 and downward wires at +1..+19, giving
+      2 * (L - 1) * num = 76 total interposer wires/tile across the cut (~25.3%
+      of a 300-track channel).
+    - Scatter-gather patterns gather from all switchpoints (0..3) of intra-die L4
+      wires on all four sides (rltb) and scatter to switchpoint 0 of L4 wires on
+      all four sides (rltb).
+    - In 2x2 generated variants, intersecting horizontal and vertical cuts are
+      segmented into five ranges along each cut so tiles in the crossing cut's
+      overlap band receive half of num from each cut, keeping total endpoints per
+      tile at 2 * num.
+-->
 <architecture>
   <models>
     <!-- LAB Primitives -->
@@ -4623,7 +4669,7 @@
           <loc yoffset="1" side="top">DSP.data_in[287:215] DSP.control_in[13:9]  DSP.scan_a_in[13:9]  DSP.clk[2] DSP.data_out_bot[35:0]  DSP.scan_a_out[12:10] DSP.signal_out[3:3]</loc>
           <loc yoffset="0" side="top">DSP.data_in[214:144] DSP.control_in[20:16] DSP.scan_a_in[17:14] DSP.clk[3] DSP.data_out_bot[71:36] DSP.scan_a_out[17:13] DSP.signal_out[5:4]</loc>
           <loc yoffset="1" side="bottom"/>
-          <loc yoffset="0" side="bottom"></loc>
+          <loc yoffset="0" side="bottom"/>
         </pinlocations>
       </sub_tile>
     </tile>
@@ -4803,12 +4849,10 @@
       <col type="M144K" startx="33" starty="2" repeatx="43" priority="100"/>
       <col type="EMPTY" startx="33" repeatx="43" starty="1" priority="99"/>
 
-      <interposer_cut y="H/2">
-        <interdie_wire sg_name="interposer_sg_upward" sg_link="L4_UP" offset_start="-3" offset_end="-1" offset_increment="1" num="W/20"/>
-        <interdie_wire sg_name="interposer_sg_downward" sg_link="L4_DOWN" offset_start="1" offset_end="3" offset_increment="1" num="W/20"/>
-      </interposer_cut>
-      
-    </auto_layout>
+      <interposer_cut y="H / 2 - 1">
+      <interdie_wire sg_name="interposer_sg_upward" sg_link="sg_UP" offset_start="-19" offset_end="-1" offset_increment="1" num="2"/>
+      <interdie_wire sg_name="interposer_sg_downward" sg_link="sg_DOWN" offset_start="1" offset_end="19" offset_increment="1" num="2"/>
+    </interposer_cut></auto_layout>
     <fixed_layout name="titan_medium_1x2" width="225" height="167">
       <!-- Stratix IV IO blocks connect to both horizontal and vertical
              routing channels. We approximate this by placing them one unit
@@ -4875,12 +4919,7 @@
       <col type="M144K" startx="33" starty="2" repeatx="43" priority="100"/>
       <col type="EMPTY" startx="33" repeatx="43" starty="1" priority="99"/>
 
-      <interposer_cut y="H/2">
-        <interdie_wire sg_name="interposer_sg_upward" sg_link="L4_UP" offset_start="-3" offset_end="-1" offset_increment="1" num="W/20"/>
-        <interdie_wire sg_name="interposer_sg_downward" sg_link="L4_DOWN" offset_start="1" offset_end="3" offset_increment="1" num="W/20"/>
-      </interposer_cut>
-
-    </fixed_layout>
+      </fixed_layout>
     <fixed_layout name="titan_medium_1x4" width="225" height="167">
       <!-- Stratix IV IO blocks connect to both horizontal and vertical
              routing channels. We approximate this by placing them one unit
@@ -4947,22 +4986,7 @@
       <col type="M144K" startx="33" starty="2" repeatx="43" priority="100"/>
       <col type="EMPTY" startx="33" repeatx="43" starty="1" priority="99"/>
       
-      <interposer_cut y="H/4">
-        <interdie_wire sg_name="interposer_sg_upward" sg_link="L4_UP" offset_start="-3" offset_end="-1" offset_increment="1" num="W/20"/>
-        <interdie_wire sg_name="interposer_sg_downward" sg_link="L4_DOWN" offset_start="1" offset_end="3" offset_increment="1" num="W/20"/>
-      </interposer_cut>
-
-      <interposer_cut y="H/2">
-        <interdie_wire sg_name="interposer_sg_upward" sg_link="L4_UP" offset_start="-3" offset_end="-1" offset_increment="1" num="W/20"/>
-        <interdie_wire sg_name="interposer_sg_downward" sg_link="L4_DOWN" offset_start="1" offset_end="3" offset_increment="1" num="W/20"/>
-      </interposer_cut>
-
-      <interposer_cut y="3*H/4">
-        <interdie_wire sg_name="interposer_sg_upward" sg_link="L4_UP" offset_start="-3" offset_end="-1" offset_increment="1" num="W/20"/>
-        <interdie_wire sg_name="interposer_sg_downward" sg_link="L4_DOWN" offset_start="1" offset_end="3" offset_increment="1" num="W/20"/>
-      </interposer_cut>
-
-    </fixed_layout>
+      </fixed_layout>
 
     <fixed_layout name="titan_extra_small_1x4" width="50" height="37">
       <!-- Stratix IV IO blocks connect to both horizontal and vertical
@@ -5030,22 +5054,7 @@
       <col type="M144K" startx="33" starty="2" repeatx="43" priority="100"/>
       <col type="EMPTY" startx="33" repeatx="43" starty="1" priority="99"/>
       
-      <interposer_cut y="H/4">
-        <interdie_wire sg_name="interposer_sg_upward" sg_link="L4_UP" offset_start="-3" offset_end="-1" offset_increment="1" num="W/20"/>
-        <interdie_wire sg_name="interposer_sg_downward" sg_link="L4_DOWN" offset_start="1" offset_end="3" offset_increment="1" num="W/20"/>
-      </interposer_cut>
-
-      <interposer_cut y="H/2">
-        <interdie_wire sg_name="interposer_sg_upward" sg_link="L4_UP" offset_start="-3" offset_end="-1" offset_increment="1" num="W/20"/>
-        <interdie_wire sg_name="interposer_sg_downward" sg_link="L4_DOWN" offset_start="1" offset_end="3" offset_increment="1" num="W/20"/>
-      </interposer_cut>
-
-      <interposer_cut y="3*H/4">
-        <interdie_wire sg_name="interposer_sg_upward" sg_link="L4_UP" offset_start="-3" offset_end="-1" offset_increment="1" num="W/20"/>
-        <interdie_wire sg_name="interposer_sg_downward" sg_link="L4_DOWN" offset_start="1" offset_end="3" offset_increment="1" num="W/20"/>
-      </interposer_cut>
-
-    </fixed_layout>
+      </fixed_layout>
   </layout>
   <device>
     <sizing R_minW_nmos="8926" R_minW_pmos="16067"/>
@@ -5099,13 +5108,19 @@
               while keeping the switch delay a reasonable (see comment in <segmentlist>) portion of the overall delay.
        -->
     <switch type="mux" name="seg4_driver" R="450" Cin="0.60e-15" Cout="4.82e-15" Tdel="59e-12" mux_trans_size="2.630740" buf_size="27.645901"/>
-    <switch type="mux" name="seg4_driver_interposer" R="450" Cin="0.60e-15" Cout="4.82e-15" Tdel="354e-12" mux_trans_size="2.630740" buf_size="27.645901"/>
     <!-- KEM: Since the L16 wires are 4x as long as the L4s, it is not unreasonable to have the L16 drivers be at least 3x as
          powerful. -->
     <switch type="mux" name="seg16_driver" R="150" Cin="1.80e-15" Cout="14.5e-15" Tdel="87e-12" mux_trans_size="2.630740" buf_size="27.645901"/>
-    <switch type="mux" name="seg16_driver_interposer" R="150" Cin="1.80e-15" Cout="14.5e-15" Tdel="522e-12" mux_trans_size="2.630740" buf_size="27.645901"/>
     <!--switch ipin_cblock resistance set to yeild for 4x minimum drive strength buffer-->
     <switch type="mux" name="ipin_cblock" R="2231.5" Cout="0." Cin="1.47e-15" Tdel="0e0" mux_trans_size="1.222260" buf_size="auto"/>
+    <!-- Interposer wire driver (reuses Hecate 10um SPICE delays for >10um bumps; see header comment) -->
+    <switch type="mux" name="L20_int_driver_40um_bump_unidir" R="0.0" Cout="0.0" Cin="0.0" mux_trans_size="0" buf_size="0">
+      <Tdel num_inputs="64" delay="289.8e-12"/>
+      <Tdel num_inputs="32" delay="270.8e-12"/>
+      <Tdel num_inputs="16" delay="261.6e-12"/>
+      <Tdel num_inputs="8" delay="252.4e-12"/>
+      <Tdel num_inputs="4" delay="215.8e-12"/>
+    </switch>
   </switchlist>
   <segmentlist>
     <!-- KEM: Oct 15, 2013
@@ -5216,15 +5231,12 @@
       <!-- For the same reasons, long wires do not connect to block pins in Stratix IV -->
       <cb type="pattern">0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0</cb>
     </segment>
-
-    <segment name="L4_interposer" freq="0" length="4" type="unidir" Rmetal="201.7" Cmetal="18.0e-15">
-      <mux name="seg4_driver_interposer"/>
+    <!-- Interposer wire segment (freq=0: instantiated only via interposer_cut/scatter_gather_list) -->
+    <segment name="int_wire" freq="0" length="20" type="unidir" Rmetal="0.0" Cmetal="0.0">
+      <mux name="L20_int_driver_40um_bump_unidir"/>
+      <sb type="pattern">0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0</sb>
+      <cb type="pattern">0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0</cb>
     </segment>
-
-    <segment name="L16_interposer" freq="0" length="16" type="unidir" Rmetal="50.42" Cmetal="20.7e-15">
-      <mux name="seg16_driver_interposer"/>
-    </segment>
-
   </segmentlist>
   <directlist>
     <!--Carry chain propogates downward between LAB blocks-->
@@ -48363,48 +48375,34 @@
   </switchblocklist>
 
   <scatter_gather_list>
-      <sg_pattern name="interposer_sg_downward" type="unidir">
-        <gather>
-          <wireconn num_conns="30" side="rlt">
-            <from type="L4" switchpoint="0, 1, 2, 3"/>
-            <from type="L16" switchpoint="0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15"/>
-          </wireconn>
-        </gather>
-
-        <scatter>
-          <wireconn num_conns="30" to_type="L4" to_switchpoint="0" side="rlb">
-            <to type="L4" switchpoint="0"/>
-            <to type="L16" switchpoint="0"/>
-          </wireconn>
-        </scatter>
-
-        <sg_link_list>
-          <sg_link name="L4_DOWN" y_offset="-4" mux="seg4_driver_interposer" seg_type="L4_interposer"/>
-          <sg_link name="L16_DOWN" y_offset="-16" mux="seg16_driver_interposer" seg_type="L16_interposer"/>
-        </sg_link_list>
-      </sg_pattern>
-
-      <sg_pattern name="interposer_sg_upward" type="unidir">
-        <gather>
-          <wireconn num_conns="30" side="rlb">
-            <from type="L4" switchpoint="0, 1, 2, 3"/>
-            <from type="L16" switchpoint="0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15"/>
-          </wireconn>
-        </gather>
-
-        <scatter>
-          <wireconn num_conns="30" to_type="L4" to_switchpoint="0" side="rlt"> 
-            <to type="L4" switchpoint="0"/>
-            <to type="L16" switchpoint="0"/>
-          </wireconn>
-        </scatter>
-
-        <sg_link_list>
-          <sg_link name="L4_UP" y_offset="4" mux="seg4_driver_interposer" seg_type="L4_interposer"/>
-          <sg_link name="L16_UP" y_offset="16" mux="seg16_driver_interposer" seg_type="L16_interposer"/>
-        </sg_link_list>
-        
-      </sg_pattern>
-  </scatter_gather_list>
-
-</architecture>
+    <sg_pattern name="interposer_sg_upward" type="unidir">
+      <gather>
+        <wireconn num_conns="64" side="rltb">
+          <from type="L4" switchpoint="0, 1, 2, 3"/>
+        </wireconn>
+      </gather>
+      <scatter>
+        <wireconn num_conns="64" side="rltb">
+          <to type="L4" switchpoint="0"/>
+        </wireconn>
+      </scatter>
+      <sg_link_list>
+        <sg_link name="sg_UP" y_offset="20" seg_type="int_wire"/>
+      </sg_link_list>
+    </sg_pattern>
+    <sg_pattern name="interposer_sg_downward" type="unidir">
+      <gather>
+        <wireconn num_conns="64" side="rltb">
+          <from type="L4" switchpoint="0, 1, 2, 3"/>
+        </wireconn>
+      </gather>
+      <scatter>
+        <wireconn num_conns="64" side="rltb">
+          <to type="L4" switchpoint="0"/>
+        </wireconn>
+      </scatter>
+      <sg_link_list>
+        <sg_link name="sg_DOWN" y_offset="-20" seg_type="int_wire"/>
+      </sg_link_list>
+    </sg_pattern>
+  </scatter_gather_list></architecture>
