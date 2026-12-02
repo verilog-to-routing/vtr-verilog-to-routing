@@ -38,6 +38,18 @@ t_bb calc_current_bb(const RouteTree& tree);
 /** Get available wirelength for the current RR graph */
 size_t calculate_wirelength_available();
 
+/**
+ * @brief Finds the intra-cluster IPINs of a flat RR graph that lie on a route-through out of their cluster.
+ *
+ * Such an IPIN can reach an OPIN on its tile through intra-cluster pins only. As the flat graph only has the
+ * edges of the modes in use, these are the inputs of the pbs the packer configured to pass a signal through
+ * (e.g. a LUT in wire mode) and the pins leading to them. The input of a pb that holds logic is not one.
+ *
+ * @param rr_graph The flat RR graph.
+ * @return For each RR node, whether it is such an IPIN.
+ */
+vtr::vector<RRNodeId, bool> find_route_through_ipins(const RRGraphView& rr_graph);
+
 /** Calculate wirelength for the current routing and populate a WirelengthInfo */
 WirelengthInfo calculate_wirelength_info(const Netlist<>& net_list, size_t available_wirelength);
 

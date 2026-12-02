@@ -10,12 +10,6 @@
 #include "vpr_context.h"
 #include "vpr_utils.h"
 
-/** Used for the flat router. The node isn't relevant to the target if
- * it is an intra-block node outside of our target block */
-inline bool relevant_node_to_target(const RRGraphView* rr_graph,
-                                    RRNodeId node_to_add,
-                                    RRNodeId target_node);
-
 template<typename Heap>
 std::tuple<bool, bool, RTExploredNode> ConnectionRouter<Heap>::timing_driven_route_connection_from_route_tree(
     const RouteTreeNode& rt_root,
@@ -424,7 +418,7 @@ void ConnectionRouter<Heap>::add_route_tree_to_heap(
 
     for (const RouteTreeNode& child_node : rt_node.child_nodes()) {
         if (is_flat_) {
-            if (relevant_node_to_target(rr_graph_, child_node.inode, target_node)) {
+            if (relevant_node_to_target_(child_node.inode, target_node)) {
                 add_route_tree_to_heap(child_node, target_node, cost_params, net_bb);
             }
         } else {
@@ -520,7 +514,7 @@ t_bb ConnectionRouter<Heap>::add_high_fanout_route_tree_to_heap(
 
                 // Flat router: don't go into clusters other than the target one
                 if (is_flat_) {
-                    if (!relevant_node_to_target(rr_graph_, rr_node_to_add, target_node))
+                    if (!relevant_node_to_target_(rr_node_to_add, target_node))
                         continue;
                 }
 
@@ -590,10 +584,21 @@ t_bb ConnectionRouter<Heap>::add_high_fanout_route_tree_to_heap(
 
 /** Used for the flat router. The node isn't relevant to the target if
  * it is an intra-block node outside of our target block */
-inline bool relevant_node_to_target(const RRGraphView* rr_graph,
-                                    RRNodeId node_to_add,
-                                    RRNodeId target_node) {
-    VTR_ASSERT_SAFE(rr_graph->node_type(target_node) == e_rr_type::SINK);
-    e_rr_type node_to_add_type = rr_graph->node_type(node_to_add);
-    return node_to_add_type != e_rr_type::IPIN || node_in_same_physical_tile(node_to_add, target_node);
+template<typename Heap>
+bool ConnectionRouter<Heap>::is_source_route_through_ipin_(RRNodeId node) const {
+    if (!is_flat_ || size_t(node) >= route_through_ipins_.size() || !route_through_ipins_[node]) {
+        return false;
+    }
+    // A route-through in another cluster could only be reached through that cluster's tile IPINs,
+    // which lead to the target's tile only, so this check is for clarity rather than pruning.
+    RRNodeId source_node = g_vpr_ctx.routing().net_rr_terminals[conn_params_->net_id_][0];
+    return node_in_same_physical_tile(node, source_node);
+}
+
+template<typename Heap>
+bool ConnectionRouter<Heap>::relevant_node_to_target_(RRNodeId node_to_add, RRNodeId target_node) const {
+    VTR_ASSERT_SAFE(rr_graph_->node_type(target_node) == e_rr_type::SINK);
+    return rr_graph_->node_type(node_to_add) != e_rr_type::IPIN
+           || node_in_same_physical_tile(node_to_add, target_node)
+           || is_source_route_through_ipin_(node_to_add);
 }

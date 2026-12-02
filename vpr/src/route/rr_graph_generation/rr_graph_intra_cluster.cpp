@@ -92,6 +92,7 @@ static int add_edges_for_collapsed_nodes(RRGraphBuilder& rr_graph_builder,
                                          t_rr_edge_info_set& rr_edges_to_create,
                                          const t_cluster_blk_physical_spec& blk_spec,
                                          const std::vector<int>& cluster_pins,
+                                         const std::unordered_map<const t_pb_graph_node*, int>& pb_modes,
                                          const t_cluster_pin_chain& nodes_to_collapse,
                                          float R_minW_nmos,
                                          float R_minW_pmos,
@@ -120,6 +121,18 @@ static std::pair<bool, int> find_create_intra_cluster_sw(RRGraphBuilder& rr_grap
 
 static std::unordered_set<int> get_chain_pins(const std::vector<t_pin_chain_node>& chain);
 
+/**
+ * @brief Whether an edge into a pin is part of the mode in use of the pb whose interconnect it belongs to.
+ * @details An edge into a pb's output pin belongs to that pb's interconnect, one into its input pin to its
+ * parent's. An edge whose pb is not in pb_modes is kept.
+ * @param pb_modes The mode in use of each pb of the cluster.
+ * @param to_pin The pin the edge goes into.
+ * @param pb_edge The edge.
+ */
+static bool is_edge_of_mode_in_use(const std::unordered_map<const t_pb_graph_node*, int>& pb_modes,
+                                   const t_pb_graph_pin* to_pin,
+                                   const t_pb_graph_edge* pb_edge);
+
 /// This function is used to add the fan-in edges of the given chain node to the chain's sink with the modified delay
 static void add_chain_node_fan_in_edges(RRGraphBuilder& rr_graph_builder,
                                         t_rr_edge_info_set& rr_edges_to_create,
@@ -127,6 +140,7 @@ static void add_chain_node_fan_in_edges(RRGraphBuilder& rr_graph_builder,
                                         const t_cluster_blk_physical_spec& blk_spec,
                                         const t_cluster_pin_chain& nodes_to_collapse,
                                         const std::unordered_set<int>& cluster_pins,
+                                        const std::unordered_map<const t_pb_graph_node*, int>& pb_modes,
                                         const std::unordered_set<int>& chain_pins,
                                         float R_minW_nmos,
                                         float R_minW_pmos,
@@ -408,9 +422,13 @@ static void build_cluster_internal_edges(RRGraphBuilder& rr_graph_builder,
     std::list<const t_pb*> pb_q;
     pb_q.push_back(pb);
 
+    // The mode each pb of the cluster is in, to add only the edges of the modes in use
+    std::unordered_map<const t_pb_graph_node*, int> pb_modes;
+
     while (!pb_q.empty()) {
         pb = pb_q.front();
         pb_q.pop_front();
+        pb_modes[pb->pb_graph_node] = pb->mode;
 
         add_pb_edges(rr_graph_builder,
                      rr_edges_to_create,
@@ -430,6 +448,7 @@ static void build_cluster_internal_edges(RRGraphBuilder& rr_graph_builder,
                                                          rr_edges_to_create,
                                                          blk_spec,
                                                          cluster_pins,
+                                                         pb_modes,
                                                          nodes_to_collapse,
                                                          R_minW_nmos,
                                                          R_minW_pmos,
@@ -467,7 +486,12 @@ static void add_pb_edges(RRGraphBuilder& rr_graph_builder,
         RRNodeId parent_pin_node_id = get_pin_rr_node_id(rr_graph_builder.node_lookup(), physical_type, root_loc, pin_physical_num);
         VTR_ASSERT(parent_pin_node_id != RRNodeId::INVALID());
 
+        // Only add the edges of the mode in use. Edges out of an output pin belong to the parent's interconnect.
+        const t_pb* mode_pb = (pb_pin->port->type == OUT_PORT) ? pb->parent_pb : pb;
         for (const t_pb_graph_edge* pb_edge : pb_pin->output_edges) {
+            if (mode_pb != nullptr && pb_edge->interconnect->parent_mode_index != mode_pb->mode) {
+                continue;
+            }
             const t_pb_graph_pin* conn_pb_pin = pb_edge->output_pin();
             int conn_pin_physical_num = get_pb_pin_physical_num(blk_spec.sub_tile, blk_spec.logical_block, blk_spec.sub_tile_instance, conn_pb_pin);
             // The pin belongs to a chain - incoming edges to this pin will be added later unless it is the sink of the chain
@@ -510,6 +534,7 @@ static int add_edges_for_collapsed_nodes(RRGraphBuilder& rr_graph_builder,
                                          t_rr_edge_info_set& rr_edges_to_create,
                                          const t_cluster_blk_physical_spec& blk_spec,
                                          const std::vector<int>& cluster_pins,
+                                         const std::unordered_map<const t_pb_graph_node*, int>& pb_modes,
                                          const t_cluster_pin_chain& nodes_to_collapse,
                                          float R_minW_nmos,
                                          float R_minW_pmos,
@@ -533,6 +558,7 @@ static int add_edges_for_collapsed_nodes(RRGraphBuilder& rr_graph_builder,
                                         blk_spec,
                                         nodes_to_collapse,
                                         cluster_pins_set,
+                                        pb_modes,
                                         chain_pins,
                                         R_minW_nmos,
                                         R_minW_pmos,
@@ -625,12 +651,24 @@ static std::unordered_set<int> get_chain_pins(const std::vector<t_pin_chain_node
     return chain_pins;
 }
 
+static bool is_edge_of_mode_in_use(const std::unordered_map<const t_pb_graph_node*, int>& pb_modes,
+                                   const t_pb_graph_pin* to_pin,
+                                   const t_pb_graph_edge* pb_edge) {
+    const t_pb_graph_node* owner = (to_pin->port->type == OUT_PORT) ? to_pin->parent_node : to_pin->parent_node->parent_pb_graph_node;
+    if (owner == nullptr) {
+        return true;
+    }
+    auto mode_it = pb_modes.find(owner);
+    return mode_it == pb_modes.end() || pb_edge->interconnect->parent_mode_index == mode_it->second;
+}
+
 static void add_chain_node_fan_in_edges(RRGraphBuilder& rr_graph_builder,
                                         t_rr_edge_info_set& rr_edges_to_create,
                                         int& num_collapsed_pins,
                                         const t_cluster_blk_physical_spec& blk_spec,
                                         const t_cluster_pin_chain& nodes_to_collapse,
                                         const std::unordered_set<int>& cluster_pins,
+                                        const std::unordered_map<const t_pb_graph_node*, int>& pb_modes,
                                         const std::unordered_set<int>& chain_pins,
                                         float R_minW_nmos,
                                         float R_minW_pmos,
@@ -692,6 +730,9 @@ static void add_chain_node_fan_in_edges(RRGraphBuilder& rr_graph_builder,
             num_collapsed_pins++;
             const t_pb_graph_pin* pb_pin = get_pb_pin_from_pin_physical_num(physical_type, blk_spec.logical_block, pin_physical_num);
             for (const t_pb_graph_edge* pb_edge : pb_pin->input_edges) {
+                if (!is_edge_of_mode_in_use(pb_modes, pb_pin, pb_edge)) {
+                    continue;
+                }
                 int src_pin = get_pb_pin_physical_num(blk_spec.sub_tile, blk_spec.logical_block, blk_spec.sub_tile_instance, pb_edge->input_pin());
                 if (!cluster_pins.contains(src_pin)) {
                     continue;
