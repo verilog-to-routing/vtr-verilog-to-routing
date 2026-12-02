@@ -27,13 +27,6 @@ VALID_DIRECTIONALITIES = ("unidir", "bidir")
 # allows 6 total (num=3 per direction) and 5um hybrid-bonding pitch allows 24 total (num=12).
 BUMP_PITCH_TO_NUM = {"10um": "3", "5um": "12"}
 
-# Gather/scatter connection counts (wireconn/@num_conns) swept for fixed-length variants
-# (variable-length variants read fan_in_values from int_varlen_connectivity.json).
-DEFAULT_FAN_IN_SIZES = ("4", "8", "16", "32", "64")
-
-# Interposer segment lengths (in tiles) swept when generating fixed-length variants.
-FIXED_WIRE_LENGTHS = (2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34)
-
 # Scatter-gather pattern name -> (sg_link prefix, offset attribute, offset sign).
 # Up/down patterns cross horizontal cuts; left/right patterns cross vertical cuts.
 SG_PATTERN_DIRECTIONS = {
@@ -55,17 +48,7 @@ VERT_CUT_DIRECTIONS = (
 
 
 class ArchGenConfig(NamedTuple):
-    """Shared settings for generating fixed-length variants from one template."""
-
-    base_tree: Any
-    output_dir: str
-    connection_sizes: Sequence[Tuple[str, str]]
-    name_tag: str = ""
-    segmented_cuts: bool = False
-
-
-class VarlenGenConfig(NamedTuple):
-    """Shared settings for generating variable-length variants from one template."""
+    """Shared settings for generating interposer variants from one template."""
 
     base_tree: Any
     output_dir: str
@@ -104,6 +87,59 @@ def _load_template_tree(template_path: str) -> Any:
     """Parse an architecture XML template while preserving comments."""
     parser = etree.XMLParser(remove_comments=False)
     return etree.parse(template_path, parser)
+
+
+def _load_connectivity_data(json_file: str, template_path: str) -> Tuple[Mapping[str, Any], Any]:
+    """Validate and load a connectivity JSON file and its XML template."""
+    if not os.path.exists(template_path):
+        raise FileNotFoundError(f"Template '{template_path}' not found.")
+    if not os.path.exists(json_file):
+        raise FileNotFoundError(f"JSON file '{json_file}' not found.")
+
+    with open(json_file, mode="r", encoding="utf-8") as f:
+        data = json.load(f)
+    return data, _load_template_tree(template_path)
+
+
+def _replace_int_driver_switches(
+    xml_root: Any,
+    switch_delays: Sequence[Tuple[str, Sequence[float]]],
+    directionality: str,
+    fan_in_values: Sequence[str],
+) -> None:
+    """Replace ``int_driver`` switches in ``<switchlist>`` with ``switch_delays``."""
+    _validate_directionality(directionality)
+    switchlists = xml_root.xpath(".//switchlist")
+    if not switchlists:
+        raise ValueError("Missing <switchlist> tag in template XML.")
+    switchlist = switchlists[0]
+
+    for switch in switchlist.xpath("./switch[contains(@name, 'int_driver')]"):
+        switchlist.remove(switch)
+
+    for switch_name, delays in switch_delays:
+        if len(delays) != len(fan_in_values):
+            raise ValueError(
+                f"Expected {len(fan_in_values)} delays for '{switch_name}', got {len(delays)}."
+            )
+        switch = etree.SubElement(
+            switchlist,
+            "switch",
+            {
+                "type": "mux",
+                "name": switch_name,
+                "R": "0.0",
+                "Cout": "0.0",
+                "Cin": "0.0",
+                "mux_trans_size": "0",
+                "buf_size": "0",
+            },
+        )
+        for fan_in, delay in zip(fan_in_values, delays):
+            num_inputs = str(int(fan_in) * 2) if directionality == "bidir" else fan_in
+            etree.SubElement(switch, "Tdel", {"num_inputs": num_inputs, "delay": f"{delay}e-12"})
+
+    etree.indent(switchlist, space="  ", level=1)
 
 
 def _set_sg_wireconn_conns(
@@ -195,6 +231,30 @@ def _build_interdie_wire(
 # ---------------------------------------------------------------------------
 # Fixed-length interposer architecture generation
 # ---------------------------------------------------------------------------
+
+
+def configure_interposer_switch(
+    xml_root: Any,
+    mux_name: str,
+    delays: Sequence[float],
+    directionality: str,
+    fan_in_values: Sequence[str],
+) -> None:
+    """Replace ``int_driver`` switches with the single fixed-length driver switch.
+
+    Args:
+        xml_root: Root element of the parsed architecture XML tree.
+        mux_name: Switch name to create (e.g. ``"L18_int_driver_10um_bump_unidir"``).
+        delays: Delay values in picoseconds aligned with ``fan_in_values``.
+        directionality: ``"unidir"`` or ``"bidir"`` (``bidir`` doubles
+            ``num_inputs``).
+        fan_in_values: Fan-in labels matching the order of ``delays``.
+
+    Raises:
+        ValueError: If ``directionality`` is invalid, ``switchlist`` is
+            missing, or ``delays`` does not match ``fan_in_values``.
+    """
+    _replace_int_driver_switches(xml_root, [(mux_name, delays)], directionality, fan_in_values)
 
 
 def configure_interposer_segment(xml_root: Any, segment_length: int, mux_name: str) -> None:
@@ -464,100 +524,108 @@ def write_arch(
 
 
 def _generate_fixed_variant(
-    segment_length: int,
+    wire_name: str,
+    wire_data: Mapping[str, Any],
     bump_name: str,
     directionality: str,
     config: ArchGenConfig,
 ) -> None:
-    """Generate all fan-in variants for one ``(segment_length, bump_name, directionality)``."""
-    wire_name = f"L{segment_length}"
+    """Generate all fan-in variants for one ``(wire_name, bump_name, directionality)``."""
+    segment_length = _parse_segment_length(wire_name)
+    delays = wire_data[bump_name][directionality]
     csv_num = BUMP_PITCH_TO_NUM[bump_name]
     arch_id = f"{wire_name}_int_{bump_name}_bump_{directionality}"
     mux_name = f"{wire_name}_int_driver_{bump_name}_bump_{directionality}"
 
-    for gather_n_val, scatter_n_val in config.connection_sizes:
-        xml_tree = copy.deepcopy(config.base_tree)
-        xml_root = xml_tree.getroot()
-
-        configure_interposer_segment(xml_root, segment_length, mux_name)
-        configure_scatter_gather_patterns(
-            xml_root, segment_length, gather_n_val, scatter_n_val, directionality
+    # Switch, segment, and interdie_wires are shared across fan-in values.
+    group_tree = copy.deepcopy(config.base_tree)
+    group_root = group_tree.getroot()
+    configure_interposer_switch(
+        group_root, mux_name, delays, directionality, config.fan_in_values
+    )
+    configure_interposer_segment(group_root, segment_length, mux_name)
+    if config.segmented_cuts:
+        configure_segmented_interdie_wires(
+            group_root, ".//layout/auto_layout/", segment_length, csv_num
         )
-        if config.segmented_cuts:
-            configure_segmented_interdie_wires(
-                xml_root, ".//layout/auto_layout/", segment_length, csv_num
-            )
-        else:
-            configure_interdie_wires(xml_root, ".//layout/auto_layout/", segment_length, csv_num)
-        write_arch(xml_tree, config.output_dir, arch_id, gather_n_val, config.name_tag)
+    else:
+        configure_interdie_wires(group_root, ".//layout/auto_layout/", segment_length, csv_num)
+
+    for fan_in in config.fan_in_values:
+        xml_tree = copy.deepcopy(group_tree)
+        configure_scatter_gather_patterns(
+            xml_tree.getroot(), segment_length, fan_in, fan_in, directionality
+        )
+        write_arch(xml_tree, config.output_dir, arch_id, fan_in, config.name_tag)
 
 
-def generate_archs_for_length(segment_length: int, config: ArchGenConfig) -> None:
+def generate_archs_for_length(
+    wire_name: str, wire_data: Mapping[str, Any], config: ArchGenConfig
+) -> None:
     """Generate all fixed-length architecture variants for one segment length.
 
     Sweeps all bump pitches in ``BUMP_PITCH_TO_NUM``, directionalities in
     ``VALID_DIRECTIONALITIES``, and gather/scatter sizes in
-    ``config.connection_sizes``.
+    ``config.fan_in_values``.
 
     Args:
-        segment_length: Interposer segment length in tiles (must be >= 2).
+        wire_name: Wire length key from the JSON file (e.g. ``"L18"``).
+        wire_data: Mapping of bump pitch -> directionality -> delay list (ps).
         config: Shared generation settings (parsed template tree, output
-            directory, connection sizes, optional filename tag, and whether to
+            directory, fan-in values, optional filename tag, and whether to
             use five-range segmented cuts).
 
     Raises:
-        ValueError: If ``segment_length < 2``.
+        ValueError: If ``wire_name`` cannot be parsed or its length is < 2.
     """
-    if segment_length < 2:
-        raise ValueError(f"Interposer segment length must be >= 2 (got {segment_length}).")
+    _parse_segment_length(wire_name)
 
     for bump_name in BUMP_PITCH_TO_NUM:
         for directionality in VALID_DIRECTIONALITIES:
-            _generate_fixed_variant(segment_length, bump_name, directionality, config)
+            _generate_fixed_variant(wire_name, wire_data, bump_name, directionality, config)
 
 
 def generate_hecate_interposer_archs(
+    json_file: str,
     template_path: str,
     output_dir: str = "hecate_25D",
-    wire_lengths: Sequence[int] = FIXED_WIRE_LENGTHS,
     name_tag: str = "",
     segmented_cuts: bool = False,
 ) -> None:
     """Generate fixed-length Hecate interposer architecture XML variants.
 
-    Sweeps ``wire_lengths``, bump pitches, directionalities, and gather/scatter
+    Reads a JSON description of per-length driver delay tables and sweeps
+    wire lengths, bump pitches, directionalities, and gather/scatter
     fan-in/fan-out sizes against a base Hecate architecture template.
 
     Args:
+        json_file: Path to the JSON file containing ``fan_in_values`` and
+            ``arches`` delay tables.
         template_path: Path to the base Hecate architecture XML template.
         output_dir: Directory where generated architecture XML files should be
             written. Created if it does not already exist.
-        wire_lengths: Sequence of interposer segment lengths (each >= 2).
-        name_tag: Optional filename tag (e.g. ``"1x4"``) for generated files.
+        name_tag: Optional filename tag (e.g. ``"1x4"`` or ``"2x2"``) for
+            generated files.
         segmented_cuts: If True, interdie wires vary along each cut in five
             ranges (see ``configure_segmented_interdie_wires``). Used for the
             2x2 system.
 
     Raises:
-        FileNotFoundError: If ``template_path`` does not exist.
+        FileNotFoundError: If ``template_path`` or ``json_file`` does not exist.
     """
-    if not os.path.exists(template_path):
-        raise FileNotFoundError(f"Template '{template_path}' not found.")
+    data, base_tree = _load_connectivity_data(json_file, template_path)
 
     os.makedirs(output_dir, exist_ok=True)
-    base_tree = _load_template_tree(template_path)
-    connection_sizes = list(zip(DEFAULT_FAN_IN_SIZES, DEFAULT_FAN_IN_SIZES))
-
     config = ArchGenConfig(
         base_tree=base_tree,
         output_dir=output_dir,
-        connection_sizes=connection_sizes,
+        fan_in_values=data["fan_in_values"],
         name_tag=name_tag,
         segmented_cuts=segmented_cuts,
     )
 
-    for segment_length in wire_lengths:
-        generate_archs_for_length(segment_length, config)
+    for wire_name, wire_data in data["arches"].items():
+        generate_archs_for_length(wire_name, wire_data, config)
 
 
 # ---------------------------------------------------------------------------
@@ -687,36 +755,10 @@ def configure_varlen_switches(
         ValueError: If ``directionality`` is invalid, ``switchlist`` is
             missing, or a delay list length does not match ``fan_in_values``.
     """
-    _validate_directionality(directionality)
-    switchlists = xml_root.xpath(".//switchlist")
-    if not switchlists:
-        raise ValueError("Missing <switchlist> tag in template XML.")
-    switchlist = switchlists[0]
-
-    for switch in switchlist.xpath("./switch[contains(@name, 'int_driver')]"):
-        switchlist.remove(switch)
-
-    for length, delays in length_delays:
-        if len(delays) != len(fan_in_values):
-            raise ValueError(
-                f"Expected {len(fan_in_values)} delays for L{length}, got {len(delays)}."
-            )
-        switch = etree.SubElement(
-            switchlist,
-            "switch",
-            {
-                "type": "mux",
-                "name": f"L{length}_int_driver_{wire_um}_bump",
-                "R": "0.0",
-                "Cout": "0.0",
-                "Cin": "0.0",
-                "mux_trans_size": "0",
-                "buf_size": "0",
-            },
-        )
-        for fan_in, delay in zip(fan_in_values, delays):
-            num_inputs = str(int(fan_in) * 2) if directionality == "bidir" else fan_in
-            etree.SubElement(switch, "Tdel", {"num_inputs": num_inputs, "delay": f"{delay}e-12"})
+    switch_delays = [
+        (f"L{length}_int_driver_{wire_um}_bump", delays) for length, delays in length_delays
+    ]
+    _replace_int_driver_switches(xml_root, switch_delays, directionality, fan_in_values)
 
 
 def configure_varlen_segments(xml_root: Any, lengths: Sequence[int], wire_um: str) -> None:
@@ -810,7 +852,7 @@ def configure_varlen_scatter_gather(
 
 
 def _generate_varlen_group(
-    max_length: str, layers: Mapping[str, Any], config: VarlenGenConfig
+    max_length: str, layers: Mapping[str, Any], config: ArchGenConfig
 ) -> None:
     """Generate all variable-length variants for one ``Max_L*`` group."""
     tag = f"_{config.name_tag}" if config.name_tag else ""
@@ -869,17 +911,11 @@ def generate_varlen_hecate_interposer_archs(
     Raises:
         FileNotFoundError: If ``template_path`` or ``json_file`` does not exist.
     """
-    if not os.path.exists(template_path):
-        raise FileNotFoundError(f"Template '{template_path}' not found.")
-    if not os.path.exists(json_file):
-        raise FileNotFoundError(f"JSON file '{json_file}' not found.")
-
-    with open(json_file, mode="r", encoding="utf-8") as f:
-        data = json.load(f)
+    data, base_tree = _load_connectivity_data(json_file, template_path)
 
     os.makedirs(output_dir, exist_ok=True)
-    config = VarlenGenConfig(
-        base_tree=_load_template_tree(template_path),
+    config = ArchGenConfig(
+        base_tree=base_tree,
         output_dir=output_dir,
         fan_in_values=data["fan_in_values"],
         name_tag=name_tag,
@@ -891,6 +927,7 @@ def generate_varlen_hecate_interposer_archs(
 
 
 if __name__ == "__main__":
+    fixedlen_json_path = os.path.join(SCRIPT_DIR, "int_fixedlen_connectivity.json")
     varlen_json_path = os.path.join(SCRIPT_DIR, "int_varlen_connectivity.json")
 
     die_configs = (
@@ -904,6 +941,7 @@ if __name__ == "__main__":
         dir_suffix = f"_{die_tag}" if die_tag else ""
 
         generate_hecate_interposer_archs(
+            fixedlen_json_path,
             tmpl_path,
             output_dir=os.path.join(SCRIPT_DIR, f"hecate_25D{dir_suffix}"),
             name_tag=die_tag,
