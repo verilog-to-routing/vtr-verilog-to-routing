@@ -103,7 +103,7 @@ class Placer {
     t_placement_checkpoint placement_checkpoint_;
     /**
      * @brief Holds a setup timing analysis engine.
-     * Other placement timing objects like PlacerSetupSlacks, PlacerCriticalities, and NetPinTimingInvalidator
+     * Other placement timing objects like PlacerSetupSlacks, PlacerCriticalities, and ClusterPinTimingInvalidator
      * have a pointer to timing_info. A shared pointer is used to manage the lifetime of the object.
      */
     std::shared_ptr<SetupTimingInfo> timing_info_;
@@ -115,7 +115,7 @@ class Placer {
     /// Stores criticalities of the clustered netlist connections.
     std::unique_ptr<PlacerCriticalities> placer_criticalities_;
     /// Used to invalidate timing edges corresponding to the pins of moved blocks.
-    std::unique_ptr<NetPinTimingInvalidator> pin_timing_invalidator_;
+    std::unique_ptr<ClusterPinTimingInvalidator> pin_timing_invalidator_;
     /// Stores information about the critical path. This is usually updated after that timing info is updated.
     tatum::TimingPathInfo critical_path_;
 
@@ -155,7 +155,7 @@ class Placer {
      *    respectively. These objects hold pointers to timing_info_.
      *    `PlacerSetupSlacks` is only constructed for slack-driven placement.
      *
-     * 4. Creates a `NetPinTimingInvalidator` object to mark timing edges
+     * 4. Creates a `ClusterPinTimingInvalidator` object to mark timing edges
      *    corresponding to the pins of moved blocks as invalid. This object
      *    holds a pointer to timing_info_.
      *
