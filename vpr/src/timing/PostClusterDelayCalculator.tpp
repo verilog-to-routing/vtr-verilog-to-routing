@@ -402,8 +402,8 @@ inline tatum::Time PostClusterDelayCalculator::atom_net_delay(const tatum::Timin
 inline float PostClusterDelayCalculator::inter_cluster_delay(const ParentNetId net_id, const int src_net_pin_index, const int sink_net_pin_index, DelayType delay_type) const {
     VTR_ASSERT(src_net_pin_index == 0);
 
-    bool use_max_delay = (routing_delay_type(delay_type) == DelayType::MAX);
-    VTR_ASSERT(use_max_delay || routing_delay_type(delay_type) == DelayType::MIN);
+    bool use_max_delay = (delay_type == DelayType::MAX);
+    VTR_ASSERT(use_max_delay || delay_type == DelayType::MIN);
 
     if (clb_net_delay_max_ != nullptr) {
         // The delays are those of the connections of the clustered netlist, so the net is a clustered net
@@ -413,16 +413,6 @@ inline float PostClusterDelayCalculator::inter_cluster_delay(const ParentNetId n
 
     const NetPinsMatrix<float>& net_delay = use_max_delay ? *net_delay_max_ : *net_delay_min_;
     return net_delay[net_id][sink_net_pin_index];
-}
-
-inline DelayType PostClusterDelayCalculator::routing_delay_type(DelayType delay_type) const {
-    //TODO: With flat routing, the min delays of the routing inside clusters are not
-    //      correct yet (see issue #3946), so the max net delay is also used for hold
-    //      analysis.
-    if (is_flat_) {
-        return DelayType::MAX;
-    }
-    return delay_type;
 }
 
 inline tatum::Time PostClusterDelayCalculator::get_cached_delay(tatum::EdgeId edge, DelayType delay_type) const {

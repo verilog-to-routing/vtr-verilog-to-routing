@@ -75,9 +75,6 @@ class PostClusterDelayCalculator : public tatum::DelayCalculator {
 
     float inter_cluster_delay(ParentNetId net_id, const int driver_net_pin_index, const int sink_net_pin_index, DelayType delay_type) const;
 
-    //Returns the delay type of the net delay used for an edge of the given delay type
-    DelayType routing_delay_type(DelayType delay_type) const;
-
     tatum::Time get_cached_delay(tatum::EdgeId edge, DelayType delay_type) const;
     void set_cached_delay(tatum::EdgeId edge, DelayType delay_type, tatum::Time delay) const;
 
