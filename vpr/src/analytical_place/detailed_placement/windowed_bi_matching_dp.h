@@ -36,7 +36,7 @@ class WindowedBiMatchingDetailedPlacer : public DetailedPlacer {
     vtr::RngContainer rng_;
     /// @brief Device layer processed by placer, forced to 0 temporarily
     int placement_layer_ = 0;
-  
+
     /**
      * @brief Permutes within a window up to the max_perms, keeps perm with lowest cost
      */

@@ -13,6 +13,7 @@
 #include "move_transactions.h"
 #include "place_and_route.h"
 #include "physical_types_util.h"
+#include "vtr_assert.h"
 #include "vtr_log.h"
 #include "vtr_time.h"
 #include "verify_placement.h"
@@ -186,147 +187,124 @@ static t_pl_loc make_pl_loc(int x, int y, int sub_tile, int layer) {
     return loc;
 }
 
+/**
+ * @brief Returns min(max_perms, num_blocks!)
+ *
+ * Factorial built one factor at a time until it reaches max_perms
+ */
+static size_t num_perms_to_explore(size_t num_blocks, size_t max_perms) {
+    size_t num_perms = 1;
+    for (size_t i = 2; i <= num_blocks; i++) {
+        num_perms *= i;
+        if (num_perms >= max_perms) {
+            return max_perms;
+        }
+    }
+    return num_perms;
+}
 bool WindowedBiMatchingDetailedPlacer::exhaustive_window(
     BlkLocRegistry& blk_loc_registry,
     const std::vector<ClusterBlockId>& blocks,
     const std::vector<t_pl_loc>& locs) {
-    //nothing to arrange
-    if (blocks.size() <= 1) {
-        return false;
+
+    //TODO: once empty locations are considered, windows with just 1 block could still be improved
+    VTR_ASSERT_MSG(blocks.size() > 1, "exhaustive window needs more than 1 blocks");
+
+    VTR_ASSERT_MSG(blocks.size() == locs.size(), "each block in window needs exactly 1 location");
+
+    // permutation vector to ID blocks. starting off with {0, 1, 2, ..., N-1}
+    std::vector<size_t> perm(blocks.size());
+    for (size_t i = 0; i < perm.size(); i++) {
+        perm[i] = i;
     }
 
-    if (blocks.size() != locs.size()) {
-        return false;
-    }
+    // starting off with current placement as baseline to beat
+    std::vector<size_t> best_perm = perm;
+    // 0 = keep current placement
+    double best_cost_change = 0.0;
 
-    std::vector<ClusterBlockId> shuffled_blocks = blocks;
-    // shuffle block ordering once per window
-    static std::mt19937 rng(rng_seed_);
-    vtr::shuffle(shuffled_blocks.begin(), shuffled_blcoks.end(), rng_);
+    // making initial permutation a random one
+    vtr::shuffle(perm.begin(), perm.end(), rng_);
 
-    // list of all locations within window
-    std::vector<int> perm;
-    for (size_t i = 0; i < blocks.size(); i++) {
-        perm.push_back(static_cast<int>(i));
-    }
+    const size_t num_perms = num_perms_to_explore(blocks.size(), max_perms_);
 
-    // track best result
-    double best_delta = 0;
-    std::vector<int> best_perm = perm;
+    t_pl_blocks_to_be_moved blocks_affected(blocks.size());
 
-    // capping number of permutations explored
-    size_t num_perms_explored = 0;
-    
-    bool more_perms = true;
-    while (more_perms) {
-        // checking if cap has been reached
-        if (num_perms_explored >= max_perms_) {
-            VTR_LOG_WARN("Permutation cap reached: explored=%zu cap=%zu window_blocks=%zu\n",
-                         num_perms_explored,
-                         max_perms_,
-                         blocks.size());
-            break;
-        }
-        num_perms_explored++;
-
-        // exploring possible moves
-
-        //TODO: with empty locations?
-        t_pl_blocks_to_be_moved blocks_affected(blocks.size());
+    // For up to num_perms iterations, each iteration is temporarily applied and
+    // its cost is evaluated against the original placement.
+    // Only the best candidate is committed (after the loop) to avoid the expense of committing
+    for (size_t i = 0; i < num_perms; i++) {
+        // Propose moving blocks[i] to locs[perm[i]]
         bool valid_perm = true;
-
-        for (size_t i = 0; i < blocks.size(); i++) {
-            ClusterBlockId block_id = shuffled_blocks[i];
-            t_pl_loc target_loc = locs[perm[i]];
-            //record proposed moves
+        for (size_t j = 0; j < blocks.size(); j++) {
             e_block_move_result result =
-                blocks_affected.record_block_move(block_id,
-                                                  target_loc,
+                blocks_affected.record_block_move(blocks[j],
+                                                  locs[perm[j]],
                                                   blk_loc_registry);
-
             if (result != e_block_move_result::VALID) {
                 valid_perm = false;
                 break;
             }
         }
 
-        //i f invalid, going to next permutation
-        if (!valid_perm) {
-            blocks_affected.clear_move_blocks();
-            more_perms = std::next_permutation(perm.begin(), perm.end());
-            continue;
-        }
-        if (!floorplan_legal(blocks_affected)) {
-            blocks_affected.clear_move_blocks();
-            more_perms = std::next_permutation(perm.begin(), perm.end());
-            continue;
-        }
+        if (valid_perm) {
+            // TODO: support floorplan constraints
+            VTR_ASSERT_MSG(floorplan_legal(blocks_affected),
+                           "Windowed BiMatching DP does not support floorplan constraints");
+            // Temporarily apply move, evaluate change
+            blk_loc_registry.apply_move_blocks(blocks_affected);
 
-        // temporariliy apply move
-        blk_loc_registry.apply_move_blocks(blocks_affected);
+            t_net_cost_terms cost_terms_delta;
+            double timing_delta_cost = 0.;
+            net_cost_handler_.find_affected_nets_and_update_costs(nullptr,
+                                                                  nullptr,
+                                                                  blocks_affected,
+                                                                  cost_terms_delta,
+                                                                  timing_delta_cost);
 
-        t_net_cost_terms cost_terms_delta;
-        double timing_delta_cost = 0.;
+            // keep track of best permutation
+            if (cost_terms_delta.bb_cost < best_cost_change) {
+                best_cost_change = cost_terms_delta.bb_cost;
+                best_perm = perm;
+            }
 
-        net_cost_handler_.find_affected_nets_and_update_costs(
-            nullptr,
-            nullptr,
-            blocks_affected,
-            cost_terms_delta,
-            timing_delta_cost);
-
-        // updating if we found a new best permutation
-        if (cost_terms_delta.bb_cost < best_delta) {
-            best_delta = cost_terms_delta.bb_cost;
-            best_perm = perm;
+            // Undo temporary move
+            net_cost_handler_.reset_move_nets();
+            blk_loc_registry.revert_move_blocks(blocks_affected);
         }
 
-        net_cost_handler_.reset_move_nets();
-        blk_loc_registry.revert_move_blocks(blocks_affected);
         blocks_affected.clear_move_blocks();
 
-        more_perms = std::next_permutation(perm.begin(), perm.end());
+        // find next permutation (on ID vector). std::next_permutation will wrap around after reaching last perutation
+        std::next_permutation(perm.begin(), perm.end());
     }
 
-    // if no wirelength decrease, can just return
-    if (best_delta >= 0.) {
+    // Returning if no permutation beat initial placement
+    if (best_cost_change >= 0.0) {
         return false;
     }
-
-    // applying best permutation found in window
-    t_pl_blocks_to_be_moved blocks_affected(blocks.size());
+    // Applying best permutation otherwise
     for (size_t i = 0; i < blocks.size(); i++) {
-        e_block_move_result result =
-            blocks_affected.record_block_move(shuffled_blocks[i],
-                                              locs[best_perm[i]],
-                                              blk_loc_registry);
-
-        if (result != e_block_move_result::VALID) {
-            blocks_affected.clear_move_blocks();
-            return false;
-        }
-    }
-
-    if (!floorplan_legal(blocks_affected)) {
-        blocks_affected.clear_move_blocks();
-        return false;
+        e_block_move_result result = blocks_affected.record_block_move(blocks[i],
+                                                                       locs[best_perm[i]],
+                                                                       blk_loc_registry);
     }
     blk_loc_registry.apply_move_blocks(blocks_affected);
 
+    // Recomputing net costs and updating net_cost_handler_
     t_net_cost_terms cost_terms_delta;
     double timing_delta_cost = 0.;
-    net_cost_handler_.find_affected_nets_and_update_costs(
-        nullptr,
-        nullptr,
-        blocks_affected,
-        cost_terms_delta,
-        timing_delta_cost);
+    net_cost_handler_.find_affected_nets_and_update_costs(nullptr,
+                                                          nullptr,
+                                                          blocks_affected,
+                                                          cost_terms_delta,
+                                                          timing_delta_cost);
 
-    //update cost
     net_cost_handler_.update_move_nets();
     blk_loc_registry.commit_move_blocks(blocks_affected);
     blocks_affected.clear_move_blocks();
 
+    // Return true if a better placement than the initial is found
     return true;
 }
 
@@ -341,7 +319,7 @@ void WindowedBiMatchingDetailedPlacer::optimize_placement() {
 
     const DeviceGrid& grid = g_vpr_ctx.device().grid;
     const double initial_vpr_bb_cost =
-    net_cost_handler_.comp_bb_cong_cost(e_cost_methods::NORMAL).first.bb_cost;
+        net_cost_handler_.comp_bb_cong_cost(e_cost_methods::NORMAL).first.bb_cost;
     const double initial_bb_wirelength_estimate =
         net_cost_handler_.get_total_wirelength_estimate();
 
@@ -431,7 +409,7 @@ void WindowedBiMatchingDetailedPlacer::optimize_placement() {
     }
 
     const double final_vpr_bb_cost =
-    net_cost_handler_.comp_bb_cong_cost(e_cost_methods::NORMAL).first.bb_cost;
+        net_cost_handler_.comp_bb_cong_cost(e_cost_methods::NORMAL).first.bb_cost;
     const double final_bb_wirelength_estimate =
         net_cost_handler_.get_total_wirelength_estimate();
 
