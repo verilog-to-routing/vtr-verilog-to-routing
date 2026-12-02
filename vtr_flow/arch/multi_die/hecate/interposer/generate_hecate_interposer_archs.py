@@ -21,12 +21,6 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 # Supported interposer link directionalities (sg_pattern/@type).
 VALID_DIRECTIONALITIES = ("unidir", "bidir")
 
-# Die-stacking bump pitch -> interdie_wire/@num per switchblock location. Each value is
-# half of the total interposer connections per tile allowed by the bump pitch (one half
-# for outgoing/gather wires and one half for incoming/scatter wires): 10um microbump pitch
-# allows 6 total (num=3 per direction) and 5um hybrid-bonding pitch allows 24 total (num=12).
-BUMP_PITCH_TO_NUM = {"10um": "3", "5um": "12"}
-
 # Scatter-gather pattern name -> (sg_link prefix, offset attribute, offset sign).
 # Up/down patterns cross horizontal cuts; left/right patterns cross vertical cuts.
 SG_PATTERN_DIRECTIONS = {
@@ -47,12 +41,50 @@ VERT_CUT_DIRECTIONS = (
 )
 
 
+class DieConfig(NamedTuple):
+    """Template XML and cut settings for one die configuration.
+
+    Attributes:
+        template_path: Path to the base Hecate 2.5D architecture XML template.
+        name_tag: Optional die-grid tag inserted into output filenames and
+            directories (e.g. ``""`` for 2-die, ``"1x4"``, or ``"2x2"``).
+        segmented_cuts: Whether interposer cuts intersect and must vary wire
+            density along each cut. When ``False`` (non-intersecting parallel
+            cuts, e.g. 2-die and 1x4), each ``<interdie_wire>`` runs uniformly
+            along the entire cut with ``num`` wires per direction per tile.
+            When ``True`` (crossing horizontal and vertical cuts, e.g. 2x2),
+            each ``<interdie_wire>`` is split into five ``along_start`` /
+            ``along_end`` / ``along_incr`` ranges so that tiles inside the
+            overlap band of the crossing cut receive half of ``num`` from each
+            cut, keeping the total scatter-gather endpoints per tile at
+            ``2 * num`` (matching the bump-pitch budget) rather than doubling
+            to ``4 * num``. See ``configure_segmented_interdie_wires``.
+    """
+
+    template_path: str
+    name_tag: str = ""
+    segmented_cuts: bool = False
+
+
 class ArchGenConfig(NamedTuple):
-    """Shared settings for generating interposer variants from one template."""
+    """Shared settings for generating interposer variants from one template.
+
+    Attributes:
+        base_tree: Parsed XML tree of the template architecture.
+        output_dir: Directory where generated XML files are written.
+        fan_in_values: Gather/scatter connection counts (``wireconn/@num_conns``).
+        bump_pitch_to_num: Mapping of bump pitch (e.g. ``"10um"``) to
+            ``interdie_wire/@num`` per switchblock location.
+        name_tag: Optional die-grid tag inserted into output filenames.
+        segmented_cuts: If ``True``, split ``<interdie_wire>`` tags into five
+            ranges along each cut to halve wire density where orthogonal cuts'
+            bands overlap (used for 2x2; see ``DieConfig.segmented_cuts``).
+    """
 
     base_tree: Any
     output_dir: str
     fan_in_values: Sequence[str]
+    bump_pitch_to_num: Mapping[str, str]
     name_tag: str = ""
     segmented_cuts: bool = False
 
@@ -533,7 +565,7 @@ def _generate_fixed_variant(
     """Generate all fan-in variants for one ``(wire_name, bump_name, directionality)``."""
     segment_length = _parse_segment_length(wire_name)
     delays = wire_data[bump_name][directionality]
-    csv_num = BUMP_PITCH_TO_NUM[bump_name]
+    csv_num = config.bump_pitch_to_num[bump_name]
     arch_id = f"{wire_name}_int_{bump_name}_bump_{directionality}"
     mux_name = f"{wire_name}_int_driver_{bump_name}_bump_{directionality}"
 
@@ -564,33 +596,32 @@ def generate_archs_for_length(
 ) -> None:
     """Generate all fixed-length architecture variants for one segment length.
 
-    Sweeps all bump pitches in ``BUMP_PITCH_TO_NUM``, directionalities in
-    ``VALID_DIRECTIONALITIES``, and gather/scatter sizes in
+    Sweeps all bump pitches in ``config.bump_pitch_to_num``, directionalities
+    in ``VALID_DIRECTIONALITIES``, and gather/scatter sizes in
     ``config.fan_in_values``.
 
     Args:
         wire_name: Wire length key from the JSON file (e.g. ``"L18"``).
         wire_data: Mapping of bump pitch -> directionality -> delay list (ps).
         config: Shared generation settings (parsed template tree, output
-            directory, fan-in values, optional filename tag, and whether to
-            use five-range segmented cuts).
+            directory, fan-in values, bump-pitch wire counts, optional filename
+            tag, and whether to use five-range segmented cuts).
 
     Raises:
         ValueError: If ``wire_name`` cannot be parsed or its length is < 2.
     """
     _parse_segment_length(wire_name)
 
-    for bump_name in BUMP_PITCH_TO_NUM:
+    for bump_name in config.bump_pitch_to_num:
         for directionality in VALID_DIRECTIONALITIES:
             _generate_fixed_variant(wire_name, wire_data, bump_name, directionality, config)
 
 
 def generate_hecate_interposer_archs(
     json_file: str,
-    template_path: str,
+    die_config: DieConfig,
+    bump_pitch_to_num: Mapping[str, str],
     output_dir: str = "hecate_25D",
-    name_tag: str = "",
-    segmented_cuts: bool = False,
 ) -> None:
     """Generate fixed-length Hecate interposer architecture XML variants.
 
@@ -601,27 +632,27 @@ def generate_hecate_interposer_archs(
     Args:
         json_file: Path to the JSON file containing ``fan_in_values`` and
             ``arches`` delay tables.
-        template_path: Path to the base Hecate architecture XML template.
+        die_config: Base template path and cut settings for one die
+            configuration (2-die, 1x4, or 2x2).
+        bump_pitch_to_num: Mapping of bump pitch (e.g. ``"10um"``) to
+            ``interdie_wire/@num`` per switchblock location.
         output_dir: Directory where generated architecture XML files should be
             written. Created if it does not already exist.
-        name_tag: Optional filename tag (e.g. ``"1x4"`` or ``"2x2"``) for
-            generated files.
-        segmented_cuts: If True, interdie wires vary along each cut in five
-            ranges (see ``configure_segmented_interdie_wires``). Used for the
-            2x2 system.
 
     Raises:
-        FileNotFoundError: If ``template_path`` or ``json_file`` does not exist.
+        FileNotFoundError: If ``die_config.template_path`` or ``json_file``
+            does not exist.
     """
-    data, base_tree = _load_connectivity_data(json_file, template_path)
+    data, base_tree = _load_connectivity_data(json_file, die_config.template_path)
 
     os.makedirs(output_dir, exist_ok=True)
     config = ArchGenConfig(
         base_tree=base_tree,
         output_dir=output_dir,
         fan_in_values=data["fan_in_values"],
-        name_tag=name_tag,
-        segmented_cuts=segmented_cuts,
+        bump_pitch_to_num=bump_pitch_to_num,
+        name_tag=die_config.name_tag,
+        segmented_cuts=die_config.segmented_cuts,
     )
 
     for wire_name, wire_data in data["arches"].items():
@@ -688,7 +719,7 @@ def configure_varlen_interdie_wires(
     xml_root: Any,
     layout_xpath: str,
     lengths: Sequence[int],
-    wire_um: str,
+    num: str,
     segmented_cuts: bool = False,
 ) -> None:
     """Replace ``interdie_wire`` tags under every cut with centered variable-length wires.
@@ -704,17 +735,15 @@ def configure_varlen_interdie_wires(
         layout_xpath: XPath selecting the layout element, e.g.
             ``".//layout/auto_layout"``.
         lengths: Interposer wire segment lengths (non-empty, each even and >= 2).
-        wire_um: Bump pitch (``"10um"`` or ``"5um"``), determining ``num``.
-        segmented_cuts: If True, segment wires along each crossing cut (2x2).
+        num: Number of inter-die wires instantiated per switchblock location.
+        segmented_cuts: If True, split each wire into five ranges along the cut
+            so tiles in the crossing cut's overlap band get half as many wires
+            per cut and keep ``2 * num`` total endpoints per tile (used for 2x2).
 
     Raises:
-        ValueError: If ``wire_um`` is invalid, ``lengths`` is empty or contains
-            an odd value, or no ``interposer_cut`` exists under ``layout_xpath``.
+        ValueError: If ``lengths`` is empty or contains an odd value, or no
+            ``interposer_cut`` exists under ``layout_xpath``.
     """
-    if wire_um not in BUMP_PITCH_TO_NUM:
-        raise ValueError(
-            f"Invalid wire_um '{wire_um}'; expected one of {tuple(BUMP_PITCH_TO_NUM)}."
-        )
     if not lengths:
         raise ValueError("Variable-length wire list cannot be empty.")
     for length in lengths:
@@ -726,7 +755,6 @@ def configure_varlen_interdie_wires(
     if not cuts:
         raise ValueError(f"No <interposer_cut> tags found under '{layout_xpath}'.")
 
-    num = BUMP_PITCH_TO_NUM[wire_um]
     for cut in cuts:
         for wire in cut.findall("interdie_wire"):
             cut.remove(wire)
@@ -857,7 +885,7 @@ def _generate_varlen_group(
     """Generate all variable-length variants for one ``Max_L*`` group."""
     tag = f"_{config.name_tag}" if config.name_tag else ""
     for directionality in VALID_DIRECTIONALITIES:
-        for wire_um in BUMP_PITCH_TO_NUM:
+        for wire_um, num in config.bump_pitch_to_num.items():
             length_delays = [
                 (_parse_segment_length(l_key), wire_data[wire_um][directionality])
                 for l_key, wire_data in layers.items()
@@ -868,7 +896,7 @@ def _generate_varlen_group(
             group_tree = copy.deepcopy(config.base_tree)
             group_root = group_tree.getroot()
             configure_varlen_interdie_wires(
-                group_root, ".//layout/auto_layout", lengths, wire_um, config.segmented_cuts
+                group_root, ".//layout/auto_layout", lengths, num, config.segmented_cuts
             )
             configure_varlen_switches(
                 group_root, length_delays, wire_um, directionality, config.fan_in_values
@@ -888,10 +916,9 @@ def _generate_varlen_group(
 
 def generate_varlen_hecate_interposer_archs(
     json_file: str,
-    template_path: str,
+    die_config: DieConfig,
+    bump_pitch_to_num: Mapping[str, str],
     output_dir: str = "hecate_varlen_25D",
-    name_tag: str = "",
-    segmented_cuts: bool = False,
 ) -> None:
     """Generate variable-length Hecate interposer architecture XML variants.
 
@@ -902,24 +929,27 @@ def generate_varlen_hecate_interposer_archs(
     Args:
         json_file: Path to the JSON file containing ``fan_in_values`` and
             ``arches`` delay tables.
-        template_path: Path to the base Hecate architecture XML template.
+        die_config: Base template path and cut settings for one die
+            configuration (2-die, 1x4, or 2x2).
+        bump_pitch_to_num: Mapping of bump pitch (e.g. ``"10um"``) to
+            ``interdie_wire/@num`` per switchblock location.
         output_dir: Directory where generated architecture XML files should be
             written. Created if it does not already exist.
-        name_tag: Optional filename tag (e.g. ``"1x4"`` or ``"2x2"``).
-        segmented_cuts: If True, segment wires along each crossing cut (2x2).
 
     Raises:
-        FileNotFoundError: If ``template_path`` or ``json_file`` does not exist.
+        FileNotFoundError: If ``die_config.template_path`` or ``json_file``
+            does not exist.
     """
-    data, base_tree = _load_connectivity_data(json_file, template_path)
+    data, base_tree = _load_connectivity_data(json_file, die_config.template_path)
 
     os.makedirs(output_dir, exist_ok=True)
     config = ArchGenConfig(
         base_tree=base_tree,
         output_dir=output_dir,
         fan_in_values=data["fan_in_values"],
-        name_tag=name_tag,
-        segmented_cuts=segmented_cuts,
+        bump_pitch_to_num=bump_pitch_to_num,
+        name_tag=die_config.name_tag,
+        segmented_cuts=die_config.segmented_cuts,
     )
 
     for max_length, layers in data["arches"].items():
@@ -930,27 +960,37 @@ if __name__ == "__main__":
     fixedlen_json_path = os.path.join(SCRIPT_DIR, "int_fixedlen_connectivity.json")
     varlen_json_path = os.path.join(SCRIPT_DIR, "int_varlen_connectivity.json")
 
+    # Die-stacking bump pitch -> interdie_wire/@num per switchblock location. Each value is
+    # half of the total interposer connections per tile allowed by the bump pitch (one half
+    # for outgoing/gather wires and one half for incoming/scatter wires): 10um microbump pitch
+    # allows 6 total (num=3 per direction) and 5um hybrid-bonding pitch allows 24 total (num=12).
+    bump_pitch_to_num_map = {"10um": "3", "5um": "12"}
+
     die_configs = (
-        ("hecate_25d_L18_int_10um_bump_unidir_fanin_32.xml", "", False),
-        ("hecate_25d_L18_int_10um_bump_unidir_1x4_fanin_32.xml", "1x4", False),
-        ("hecate_25d_L18_int_10um_bump_unidir_2x2_fanin_32.xml", "2x2", True),
+        DieConfig(os.path.join(SCRIPT_DIR, "hecate_25d_L18_int_10um_bump_unidir_fanin_32.xml")),
+        DieConfig(
+            os.path.join(SCRIPT_DIR, "hecate_25d_L18_int_10um_bump_unidir_1x4_fanin_32.xml"),
+            name_tag="1x4",
+        ),
+        DieConfig(
+            os.path.join(SCRIPT_DIR, "hecate_25d_L18_int_10um_bump_unidir_2x2_fanin_32.xml"),
+            name_tag="2x2",
+            segmented_cuts=True,
+        ),
     )
 
-    for template_name, die_tag, is_segmented in die_configs:
-        tmpl_path = os.path.join(SCRIPT_DIR, template_name)
-        dir_suffix = f"_{die_tag}" if die_tag else ""
+    for die_cfg in die_configs:
+        dir_suffix = f"_{die_cfg.name_tag}" if die_cfg.name_tag else ""
 
         generate_hecate_interposer_archs(
             fixedlen_json_path,
-            tmpl_path,
+            die_cfg,
+            bump_pitch_to_num_map,
             output_dir=os.path.join(SCRIPT_DIR, f"hecate_25D{dir_suffix}"),
-            name_tag=die_tag,
-            segmented_cuts=is_segmented,
         )
         generate_varlen_hecate_interposer_archs(
             varlen_json_path,
-            tmpl_path,
+            die_cfg,
+            bump_pitch_to_num_map,
             output_dir=os.path.join(SCRIPT_DIR, f"hecate_varlen_25D{dir_suffix}"),
-            name_tag=die_tag,
-            segmented_cuts=is_segmented,
         )
