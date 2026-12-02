@@ -38,35 +38,27 @@ static bool is_root_physical_tile(const DeviceGrid& grid,
 /**
  * @brief Returns true if target placement location can legally hold the block.
  */
-static bool location_can_hold_block(const DeviceGrid& grid,
-                                    const ClusteredNetlist& clb_nlist,
+static bool location_can_hold_block(t_pl_loc loc,
                                     ClusterBlockId block_id,
-                                    t_pl_loc loc) {
+                                    const DeviceGrid& grid,
+                                    const ClusteredNetlist& clb_nlist) {
+
     t_physical_tile_loc physical_loc{loc.x, loc.y, loc.layer};
-    t_physical_tile_type_ptr physical_type =
-        grid.get_physical_type({loc.x, loc.y, loc.layer});
+    VTR_ASSERT_SAFE_MSG(grid.is_valid_tile_loc(physical_loc), "Cannot check location of a tile off the grid");
 
-    if (!physical_type) {
-        return false;
-    }
+    t_physical_tile_type_ptr physical_type = grid.get_physical_type(physical_loc);
 
-    if (physical_type->is_empty()) {
-        return false;
-    }
-
-    if (!is_root_physical_tile(grid, physical_loc)) {
-        return false;
-    }
+    VTR_ASSERT_MSG(physical_type != nullptr, "No physical tile type at location");
+    VTR_ASSERT_MSG(!physical_type->is_empty(), "Location is an empty tile");
+    VTR_ASSERT_MSG(is_root_physical_tile(grid, physical_loc), "Location is not the root of its tile");
 
     // TODO: Relax temporary 1x1 restriction after adding support for
     // multi-tile physical types
-    if (physical_type->width != 1 || physical_type->height != 1) {
-        return false;
-    }
 
-    if (loc.sub_tile < 0 || loc.sub_tile >= physical_type->capacity) {
-        return false;
-    }
+    VTR_ASSERT_MSG(physical_type->width == 1 && physical_type->height == 1,
+                   "Only 1x1 tiles currently supported");
+    VTR_ASSERT_MSG(loc.sub_tile >= 0 && loc.sub_tile < physical_type->capacity,
+                   "Subtile index out of range");
 
     t_logical_block_type_ptr logical_type = clb_nlist.block_type(block_id);
 
@@ -148,7 +140,7 @@ static void collect_window_blocks(const t_compressed_block_grid& compressed_grid
                 if (block_is_in_placement_macro(block_id)) {
                     continue;
                 }
-                if (!location_can_hold_block(grid, clb_nlist, block_id, loc)) {
+                if (!location_can_hold_block(loc, block_id, grid, clb_nlist)) {
                     continue;
                 }
 
@@ -234,7 +226,7 @@ bool WindowedBiMatchingDetailedPlacer::exhaustive_window(
     // its cost is evaluated against the original placement.
     // Only the best candidate is committed (after the loop) to avoid the expense of committing
     for (size_t i = 0; i < num_perms; i++) {
-        // Propose moving blocks[i] to locs[perm[i]]
+        // Propose moving blocks[j] to locs[perm[j]]
         bool valid_perm = true;
         for (size_t j = 0; j < blocks.size(); j++) {
             e_block_move_result result =
@@ -275,7 +267,7 @@ bool WindowedBiMatchingDetailedPlacer::exhaustive_window(
 
         blocks_affected.clear_move_blocks();
 
-        // find next permutation (on ID vector). std::next_permutation will wrap around after reaching last perutation
+        // find next permutation (on ID vector). std::next_permutation will wrap around after reaching last permutation
         std::next_permutation(perm.begin(), perm.end());
     }
 
@@ -285,9 +277,9 @@ bool WindowedBiMatchingDetailedPlacer::exhaustive_window(
     }
     // Applying best permutation otherwise
     for (size_t i = 0; i < blocks.size(); i++) {
-        e_block_move_result result = blocks_affected.record_block_move(blocks[i],
-                                                                       locs[best_perm[i]],
-                                                                       blk_loc_registry);
+        blocks_affected.record_block_move(blocks[i],
+                                          locs[best_perm[i]],
+                                          blk_loc_registry);
     }
     blk_loc_registry.apply_move_blocks(blocks_affected);
 
@@ -395,6 +387,7 @@ void WindowedBiMatchingDetailedPlacer::optimize_placement() {
                             max_window_size);
                 }
 
+                //TODO: once empty locations are considered, windows with just 1 block could still be improved
                 if (blocks.size() <= 1) {
                     continue;
                 }
