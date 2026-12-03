@@ -18,6 +18,7 @@
 #include <map>
 #include <queue>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -146,6 +147,16 @@ static AtomBlockId get_driving_block(const AtomBlockId block_id,
  */
 static std::unordered_set<const t_pb_type*> get_pattern_blocks(const t_pack_patterns& pack_pattern);
 
+/**
+ * @brief Verify loaded pack patterns.
+ *
+ * Checks that the pattern has a valid root block and that all blocks in the
+ * pattern form a single connected graph reachable from the root block.
+ *
+ * @param pack_pattern Pack pattern to verify.
+ */
+static void verify_pack_pattern(const t_pack_patterns& pack_pattern);
+
 static void print_chain_starting_points(t_pack_patterns* chain_pattern);
 
 /*****************************************/
@@ -223,11 +234,8 @@ static std::vector<t_pack_patterns> alloc_and_load_pack_patterns(const std::vect
         }
     }
 
-    //Sanity check, every pattern should have a root block
-    for (size_t i = 0; i < pattern_names.size(); ++i) {
-        if (packing_patterns[i].root_block == nullptr) {
-            VPR_FATAL_ERROR(VPR_ERROR_ARCH, "Failed to find root block for pack pattern %s", packing_patterns[i].name.c_str());
-        }
+    for (const t_pack_patterns& pack_pattern : packing_patterns) {
+        verify_pack_pattern(pack_pattern);
     }
 
     return packing_patterns;
@@ -1281,6 +1289,47 @@ static std::unordered_set<const t_pb_type*> get_pattern_blocks(const t_pack_patt
     }
 
     return pattern_blocks;
+}
+
+static void verify_pack_pattern(const t_pack_patterns& pack_pattern) {
+    // every pattern should have a root block.
+    if (pack_pattern.root_block == nullptr) {
+        VPR_FATAL_ERROR(VPR_ERROR_ARCH,
+                        "Failed to find root block for pack pattern %s",
+                        pack_pattern.name.c_str());
+    }
+
+    // Verify that the pack pattern is a single connected graph: every block
+    // in the pattern must be reachable from the root block via its connections.
+    std::unordered_set<const t_pack_pattern_block*> visited;
+    std::queue<const t_pack_pattern_block*> queue;
+
+    visited.insert(pack_pattern.root_block);
+    queue.push(pack_pattern.root_block);
+
+    while (!queue.empty()) {
+        const t_pack_pattern_block* current_block = queue.front();
+        queue.pop();
+
+        for (const t_pack_pattern_connections& conn : current_block->connections) {
+            VTR_ASSERT(conn.from_block != nullptr && conn.to_block != nullptr);
+            if (visited.insert(conn.from_block).second) {
+                queue.push(conn.from_block);
+            }
+            if (visited.insert(conn.to_block).second) {
+                queue.push(conn.to_block);
+            }
+        }
+    }
+
+    if (static_cast<int>(visited.size()) != pack_pattern.num_blocks) {
+        VPR_FATAL_ERROR(VPR_ERROR_ARCH,
+                        "Pack pattern '%s' is not a single connected graph: reached %zu of %d blocks from root block '%s'",
+                        pack_pattern.name.c_str(),
+                        visited.size(),
+                        pack_pattern.num_blocks,
+                        pack_pattern.root_block->pb_type->name);
+    }
 }
 
 static void print_pack_molecules(const char* fname,
