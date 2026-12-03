@@ -143,33 +143,37 @@ SimPLGlobalPlacer::SimPLGlobalPlacer(e_ap_analytical_solver analytical_solver_ty
 }
 
 /**
- * @brief Helper method to print the statistics on the given partial placement.
- *
- * The place delay model is only used (and only required to be non-null) when
- * the pre-cluster timing manager is valid.
+ * @brief Helper method to print the estimated post-routing timing of the given
+ *        partial placement. Only valid when timing analysis is on.
+ */
+static void print_placement_timing_stats(const PartialPlacement& p_placement,
+                                         const APNetlist& ap_netlist,
+                                         PreClusterTimingManager& pre_cluster_timing_manager,
+                                         const PlaceDelayModel& place_delay_model) {
+    VTR_ASSERT(pre_cluster_timing_manager.is_valid());
+
+    FlatPlacementArcDelayEstimator arc_delay_estimator(ap_netlist,
+                                                       *pre_cluster_timing_manager.get_delay_calculator_ptr(),
+                                                       place_delay_model,
+                                                       g_vpr_ctx.device().grid);
+    t_ap_timing_estimate timing_estimate = estimate_post_routing_timing(p_placement,
+                                                                        arc_delay_estimator,
+                                                                        pre_cluster_timing_manager.get_delay_calculator_ptr());
+    VTR_LOG("\tPlacement estimated CPD: %f ns\n", timing_estimate.cpd * 1e9);
+    VTR_LOG("\tPlacement estimated sTNS: %f ns\n", timing_estimate.stns * 1e9);
+    VTR_LOG("\tPlacement estimated sWNS: %f ns\n", timing_estimate.swns * 1e9);
+}
+
+/**
+ * @brief Helper method to print the non-timing statistics on the given partial
+ *        placement.
  */
 static void print_placement_stats(const PartialPlacement& p_placement,
                                   const APNetlist& ap_netlist,
-                                  FlatPlacementDensityManager& density_manager,
-                                  PreClusterTimingManager& pre_cluster_timing_manager,
-                                  const PlaceDelayModel* place_delay_model) {
+                                  FlatPlacementDensityManager& density_manager) {
     // Print the placement HPWL
     VTR_LOG("\tPlacement objective HPWL: %f\n", p_placement.get_hpwl(ap_netlist));
     VTR_LOG("\tPlacement estimated wirelength: %g\n", estimate_post_routing_wire_usage(p_placement, ap_netlist, g_vpr_ctx.device().grid));
-
-    // Print the estimated post-routing timing.
-    if (pre_cluster_timing_manager.is_valid()) {
-        FlatPlacementArcDelayEstimator arc_delay_estimator(ap_netlist,
-                                                           *pre_cluster_timing_manager.get_delay_calculator_ptr(),
-                                                           *place_delay_model,
-                                                           g_vpr_ctx.device().grid);
-        t_ap_timing_estimate timing_estimate = estimate_post_routing_timing(p_placement,
-                                                                            arc_delay_estimator,
-                                                                            pre_cluster_timing_manager.get_delay_calculator_ptr());
-        VTR_LOG("\tPlacement estimated CPD: %f ns\n", timing_estimate.cpd * 1e9);
-        VTR_LOG("\tPlacement estimated sTNS: %f ns\n", timing_estimate.stns * 1e9);
-        VTR_LOG("\tPlacement estimated sWNS: %f ns\n", timing_estimate.swns * 1e9);
-    }
 
     // Print density information. Need to reset the density manager to ensure
     // the data is valid.
@@ -307,27 +311,23 @@ static float get_delay_per_tile(const PlaceDelayModel& place_delay_model) {
 /**
  * @brief Helper method for updating the timing information in the pre-cluster
  *        timing manager using a flat placement as a hint for where the atoms
- *        will be placed.
+ *        will be placed. Only valid when timing analysis is on.
  *
  *  @param pre_cluster_timing_manager
  *      Manager object which computes the slacks of timing edges.
  *  @param place_delay_model
  *      A delay model which can approximate the delay of wires over some distance.
- *      Only used (and only required to be non-null) when the timing manager is
- *      valid.
  *  @param p_placement
  *      The flat placement used to update the timing information.
  *  @param ap_netlist
  *      The AP netlist the p_placement uses.
  */
 static void update_timing_info_with_gp_placement(PreClusterTimingManager& pre_cluster_timing_manager,
-                                                 const PlaceDelayModel* place_delay_model,
+                                                 const PlaceDelayModel& place_delay_model,
                                                  const PartialPlacement& p_placement,
                                                  const APNetlist& ap_netlist) {
-    // If the timing manager is invalid (i.e. timing analysis is off), do not
-    // update.
-    if (!pre_cluster_timing_manager.is_valid())
-        return;
+    // Callers must only update timing when timing analysis is on.
+    VTR_ASSERT(pre_cluster_timing_manager.is_valid());
 
     // For each AP pin, update the delay of the timing arc going through it.
     // The timing manager operates on the Atom netlist; however, by construction
@@ -362,10 +362,10 @@ static void update_timing_info_with_gp_placement(PreClusterTimingManager& pre_cl
         //       level pins, and the cluster-level blocks have not been created
         //       yet.
         // TODO: Handle the from and to pins better.
-        float delay = place_delay_model->delay(driver_block_loc,
-                                               0 /*from_pin*/,
-                                               sink_block_loc,
-                                               0 /*to_pin*/);
+        float delay = place_delay_model.delay(driver_block_loc,
+                                              0 /*from_pin*/,
+                                              sink_block_loc,
+                                              0 /*to_pin*/);
         // The delay model returns ROUTER_LOOKAHEAD_NO_PATH_SENTINEL when it
         // has no entry for this driver/sink pair (a gap in the model). Use a
         // distance-based estimate so the solver still sees timing pressure on
@@ -373,7 +373,7 @@ static void update_timing_info_with_gp_placement(PreClusterTimingManager& pre_cl
         if (delay >= ROUTER_LOOKAHEAD_NO_PATH_SENTINEL) {
             int manhattan_dist = std::abs(driver_block_loc.x - sink_block_loc.x)
                                  + std::abs(driver_block_loc.y - sink_block_loc.y);
-            delay = manhattan_dist * get_delay_per_tile(*place_delay_model);
+            delay = manhattan_dist * get_delay_per_tile(place_delay_model);
         }
 
         // Get the atom pin associated with this AP pin (i.e. the one the AP
@@ -454,10 +454,13 @@ PartialPlacement SimPLGlobalPlacer::place() {
 
         // Perform a timing update
         float timing_update_start_time = runtime_timer.elapsed_sec();
-        update_timing_info_with_gp_placement(pre_cluster_timing_manager_,
-                                             place_delay_model_.get(),
-                                             p_placement,
-                                             ap_netlist_);
+        if (pre_cluster_timing_manager_.is_valid()) {
+            VTR_ASSERT(place_delay_model_ != nullptr);
+            update_timing_info_with_gp_placement(pre_cluster_timing_manager_,
+                                                 *place_delay_model_,
+                                                 p_placement,
+                                                 ap_netlist_);
+        }
         solver_->update_net_weights(pre_cluster_timing_manager_);
         float timing_update_end_time = runtime_timer.elapsed_sec();
 
@@ -514,10 +517,13 @@ PartialPlacement SimPLGlobalPlacer::place() {
     // Update the setup slacks. This is performed down here (as well as being
     // inside the GP loop) since the best_p_placement may not be the p_placement
     // from the last iteration of GP.
-    update_timing_info_with_gp_placement(pre_cluster_timing_manager_,
-                                         place_delay_model_.get(),
-                                         best_p_placement,
-                                         ap_netlist_);
+    if (pre_cluster_timing_manager_.is_valid()) {
+        VTR_ASSERT(place_delay_model_ != nullptr);
+        update_timing_info_with_gp_placement(pre_cluster_timing_manager_,
+                                             *place_delay_model_,
+                                             best_p_placement,
+                                             ap_netlist_);
+    }
 
     // Print statistics on the solver used.
     solver_->print_statistics();
@@ -537,9 +543,14 @@ PartialPlacement SimPLGlobalPlacer::place() {
     VTR_LOG("Placement after Global Placement:\n");
     print_placement_stats(best_p_placement,
                           ap_netlist_,
-                          *density_manager_,
-                          pre_cluster_timing_manager_,
-                          place_delay_model_.get());
+                          *density_manager_);
+    if (pre_cluster_timing_manager_.is_valid()) {
+        VTR_ASSERT(place_delay_model_ != nullptr);
+        print_placement_timing_stats(best_p_placement,
+                                     ap_netlist_,
+                                     pre_cluster_timing_manager_,
+                                     *place_delay_model_);
+    }
 
     // Return the placement from the final iteration.
     return best_p_placement;
