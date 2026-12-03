@@ -333,7 +333,7 @@ static void draw_main_canvas_immediate(ezgl::renderer* g) {
     // There are two main reasons why it fits here: first, critical path labels change dynamically
     // with zoom level, and drawing them here avoids unnecessarily rebuilding the GPU buffers when
     // most of of the main scene does not even change. Second, it would be inefficient for RHI to rebuild the buffers
-    // whenever the users change the number of critical paths drawn through UI.
+    // whenever the users change the number of critical paths through UI.
 
 #ifndef NO_SERVER
     // If the VPR server is running, we will use the critical path drawing function's server version,
