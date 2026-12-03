@@ -1261,9 +1261,7 @@ static std::unordered_set<const t_pb_type*> get_pattern_blocks(const t_pack_patt
     std::unordered_set<const t_pack_pattern_block*> visited;
     std::queue<const t_pack_pattern_block*> queue;
 
-    // Start from the root block of the pack pattern so single-primitive patterns
-    // (e.g. a chain with one primitive per cluster) are included, then add connected
-    // blocks to the queue.
+    // BFS over the pattern's blocks in both directions, starting from the root.
     visited.insert(pack_pattern.root_block);
     queue.push(pack_pattern.root_block);
 
@@ -1271,14 +1269,10 @@ static std::unordered_set<const t_pb_type*> get_pattern_blocks(const t_pack_patt
         const t_pack_pattern_block* current_pattern_block = queue.front();
         queue.pop();
 
-        // The current block belongs to the pack pattern.
         pattern_blocks.insert(current_pattern_block->pb_type);
 
-        // Iterate through all the connections of the current pattern block to
-        // add the connected blocks to the queue.
         for (const t_pack_pattern_connections& conn : current_pattern_block->connections) {
-            // Each connection is stored on both from_block and to_block; track visited
-            // blocks so we traverse both directions without visiting the same block twice.
+            // Track visited blocks so we traverse both directions without visiting the same block twice.
             if (visited.insert(conn.from_block).second) {
                 queue.push(conn.from_block);
             }
