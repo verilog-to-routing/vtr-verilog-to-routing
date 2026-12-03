@@ -42,6 +42,15 @@ void build_intra_cluster_rr_graph(e_graph_type graph_type,
 void load_rr_bus_muxes(const RRSpatialLookup& node_lookup);
 
 /**
+ * @brief Records in DeviceContext::rr_route_through_nets the intra-cluster IPINs the packer routes a net
+ *        through on its way to a cluster output, with that net.
+ *
+ * These are the route-throughs the packer chose (e.g. a LUT in its wire mode). Must be called once the
+ * intra-cluster RR graph is complete and its nodes are in their final order.
+ */
+void load_rr_route_through_nets(const RRSpatialLookup& node_lookup);
+
+/**
  * @brief Return the bus mux and input set the rr edge from_node -> to_node implements a bit of.
  *
  * nullopt for every other edge. Looks up DeviceContext::rr_bus_mux_out_nodes, so it is cheap

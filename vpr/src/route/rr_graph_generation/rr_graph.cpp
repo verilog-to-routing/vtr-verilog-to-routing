@@ -492,6 +492,7 @@ void create_rr_graph(e_graph_type graph_type,
 
     process_non_config_sets();
     load_rr_bus_muxes(device_ctx.rr_graph.node_lookup());
+    load_rr_route_through_nets(device_ctx.rr_graph.node_lookup());
 
     rr_set_sink_locs(device_ctx.rr_graph, mutable_device_ctx.rr_graph_builder, grid);
 
@@ -1756,6 +1757,7 @@ void free_rr_graph() {
 
     device_ctx.rr_bus_muxes.clear();
     device_ctx.rr_bus_mux_out_nodes.clear();
+    device_ctx.rr_route_through_nets.clear();
 
     device_ctx.rr_chan_segment_width.x.clear();
     device_ctx.rr_chan_segment_width.y.clear();

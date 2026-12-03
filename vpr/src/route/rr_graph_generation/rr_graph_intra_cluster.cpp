@@ -1216,6 +1216,59 @@ void load_rr_bus_muxes(const RRSpatialLookup& node_lookup) {
     }
 }
 
+/// @brief Records the intra-cluster IPINs the packer routes a net through to an output of the cluster.
+static void load_cluster_rr_route_through_nets(ClusterBlockId cluster_blk_id,
+                                               const RRSpatialLookup& node_lookup) {
+    const ClusteredNetlist& clb_nlist = g_vpr_ctx.clustering().clb_nlist;
+    const vtr::vector_map<ClusterBlockId, t_block_loc>& block_locs = g_vpr_ctx.placement().block_locs();
+    DeviceContext& device_ctx = g_vpr_ctx.mutable_device();
+
+    auto [physical_type, sub_tile, rel_cap, logical_block] = get_cluster_blk_physical_spec(cluster_blk_id);
+    const t_pl_loc& block_loc = block_locs[cluster_blk_id].loc;
+    const t_physical_tile_loc root_loc(block_loc.x, block_loc.y, block_loc.layer);
+    const t_pb_routes& pb_route = clb_nlist.block_pb(cluster_blk_id)->pb_route;
+
+    for (const auto& [pin_id, out_route] : pb_route) {
+        const t_pb_graph_pin* out_pin = out_route.pb_graph_pin;
+        if (!out_route.atom_net_id.is_valid() || !out_pin->is_root_block_pin() || out_pin->port->type != OUT_PORT) {
+            continue;
+        }
+        // Walk the packer's route of the net back from the cluster output to where it starts in the cluster
+        // (a primitive output, or a cluster input). The input pins of the pbs it passes are its route-through.
+        for (int driver = out_route.driver_pb_pin_id; driver != UNDEFINED;) {
+            auto driver_it = pb_route.find(driver);
+            if (driver_it == pb_route.end()) {
+                break;
+            }
+            const t_pb_graph_pin* pin = driver_it->second.pb_graph_pin;
+            if (pin->port->type == IN_PORT && !pin->is_root_block_pin() && !pin->is_primitive_pin()) {
+                int pin_physical_num = get_pb_pin_physical_num(sub_tile, logical_block, rel_cap, pin);
+                RRNodeId node = get_pin_rr_node_id(node_lookup, physical_type, root_loc, pin_physical_num);
+                // A pin collapsed into a chain has no node; the chain's sink is on the walk too
+                if (node.is_valid() && device_ctx.rr_graph.node_type(node) == e_rr_type::IPIN) {
+                    device_ctx.rr_route_through_nets.emplace(node, out_route.atom_net_id);
+                }
+            }
+            driver = driver_it->second.driver_pb_pin_id;
+        }
+    }
+}
+
+void load_rr_route_through_nets(const RRSpatialLookup& node_lookup) {
+    DeviceContext& device_ctx = g_vpr_ctx.mutable_device();
+    device_ctx.rr_route_through_nets.clear();
+
+    // Only the flat graph has intra-cluster IPINs
+    if (!device_ctx.rr_graph_is_flat) {
+        return;
+    }
+
+    for (ClusterBlockId cluster_blk_id : g_vpr_ctx.clustering().clb_nlist.blocks()) {
+        load_cluster_rr_route_through_nets(cluster_blk_id, node_lookup);
+    }
+    VTR_LOG("Intra-cluster IPINs on packer route-throughs: %zu\n", device_ctx.rr_route_through_nets.size());
+}
+
 std::optional<t_bus_mux_edge> find_bus_mux_edge(RRNodeId from_node, RRNodeId to_node) {
     const DeviceContext& device_ctx = g_vpr_ctx.device();
 

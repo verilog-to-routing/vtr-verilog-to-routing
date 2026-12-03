@@ -248,6 +248,11 @@ struct DeviceContext : public Context {
     ///@brief Look-up from the output bit of a bus-based mux to the mux and the edges driving the bit
     std::unordered_map<RRNodeId, t_rr_bus_mux_out_node> rr_bus_mux_out_nodes;
 
+    /// @brief Under flat routing, the atom net the packer routes through each intra-cluster IPIN on a path
+    ///        to a cluster output (a route-through, e.g. a LUT in its wire mode). The flat router enters
+    ///        intra-cluster IPINs outside the target's tile only when they carry the net being routed here.
+    std::unordered_map<RRNodeId, AtomNetId> rr_route_through_nets;
+
     /* A writeable view of routing resource graph to be the ONLY database
      * for routing resource graph builder functions.
      */

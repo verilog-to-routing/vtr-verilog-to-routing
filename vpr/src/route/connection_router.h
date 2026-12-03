@@ -57,6 +57,7 @@ class ConnectionRouter : public ConnectionRouterInterface {
         , rr_node_route_inf_(rr_node_route_inf)
         , is_flat_(is_flat)
         , has_bus_muxes_(is_flat && !g_vpr_ctx.device().rr_bus_muxes.empty())
+        , rr_route_through_nets_(g_vpr_ctx.device().rr_route_through_nets)
         , route_verbosity_(route_verbosity)
         , router_stats_(nullptr)
         , router_debug_(false)
@@ -365,6 +366,18 @@ class ConnectionRouter : public ConnectionRouterInterface {
         const t_bb& net_bounding_box,
         const std::vector<bool>& has_3d_switchblocks);
 
+    /**
+     * @brief Whether node is an intra-cluster IPIN the packer routes the net of the current connection
+     * through to leave its cluster (see DeviceContext::rr_route_through_nets).
+     */
+    bool is_packer_route_through_ipin_(RRNodeId node) const;
+
+    /**
+     * @brief Used for the flat router. The node isn't relevant to the target if it is an IPIN outside
+     * the target's tile, unless the packer routes the current net through it.
+     */
+    bool relevant_node_to_target_(RRNodeId node_to_add, RRNodeId target_node) const;
+
     /** Device grid */
     const DeviceGrid& grid_;
 
@@ -391,6 +404,9 @@ class ConnectionRouter : public ConnectionRouterInterface {
 
     /** Does the routed architecture have bus-based muxes to negotiate (flat routing only)? */
     bool has_bus_muxes_;
+
+    /** The net the packer routes through each intra-cluster IPIN on a route-through (flat routing only) */
+    const std::unordered_map<RRNodeId, AtomNetId>& rr_route_through_nets_;
 
     /** The verbosity of log messages in the router. */
     int route_verbosity_;

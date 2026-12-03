@@ -311,10 +311,10 @@ std::pair<float, float> MapLookahead::get_expected_delay_and_cong_flat_router(RR
         // to have an estimation of the cost of getting into a cluster - We don't have any estimation of the cost to get out of the cluster
         return cost_to_sink_in_other_tile(current_node, target_node, params);
     } else if (from_rr_type == e_rr_type::IPIN) {
-        // Route-through is not supported and the router only pushes IPINs of the target tile (target_bb prune in
-        // timing_driven_expand_neighbour, relevant_node_to_target when seeding), so the current tile's pin table
-        // is the one that holds the target SINK.
-        VTR_ASSERT(node_in_same_physical_tile(current_node, target_node));
+        // An IPIN in another tile is on a route-through out of the net's source cluster
+        if (!node_in_same_physical_tile(current_node, target_node)) {
+            return cost_to_sink_in_other_tile(current_node, target_node, params);
+        }
         const std::unordered_map<int, util::Cost_Entry>& pin_delays = pin_to_sink_costs(intra_tile_pin_primitive_pin_delay, grid, rr_graph, current_node);
         auto pin_delay_itr = pin_delays.find(rr_graph.node_ptc_num(target_node));
         if (pin_delay_itr == pin_delays.end()) {

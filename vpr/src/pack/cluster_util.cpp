@@ -394,7 +394,8 @@ void print_le_count(int num_logic_le,
 void init_clb_atoms_lookup(vtr::vector<ClusterBlockId, std::unordered_set<AtomBlockId>>& atoms_lookup,
                            const AtomContext& atom_ctx,
                            const ClusteredNetlist& clb_nlist) {
-    // Resize the atoms lookup to the number of clusters.
+    // Size the atoms lookup to the number of clusters, dropping any sets from a previous netlist.
+    atoms_lookup.clear();
     atoms_lookup.resize(clb_nlist.blocks().size());
     for (AtomBlockId atom_blk_id : atom_ctx.netlist().blocks()) {
         // Get the CLB that this atom is packed into.

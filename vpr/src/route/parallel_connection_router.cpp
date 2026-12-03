@@ -335,12 +335,14 @@ void ParallelConnectionRouter<Heap>::timing_driven_expand_neighbour(const RTExpl
             int to_layer = this->rr_graph_->node_layer_low(to_node);
             int to_xhigh = this->rr_graph_->node_xhigh(to_node);
             int to_yhigh = this->rr_graph_->node_yhigh(to_node);
-            if (to_xlow < target_bb.xmin
-                || to_ylow < target_bb.ymin
-                || to_xhigh > target_bb.xmax
-                || to_yhigh > target_bb.ymax
-                || to_layer < target_bb.layer_min
-                || to_layer > target_bb.layer_max) {
+            bool outside_target = to_xlow < target_bb.xmin
+                                  || to_ylow < target_bb.ymin
+                                  || to_xhigh > target_bb.xmax
+                                  || to_yhigh > target_bb.ymax
+                                  || to_layer < target_bb.layer_min
+                                  || to_layer > target_bb.layer_max;
+            // Under flat routing, the IPINs of a route-through the packer uses for the net are expanded too
+            if (outside_target && !this->is_packer_route_through_ipin_(to_node)) {
                 // Note: Logging are disabled for parallel connection router
                 return;
             }
