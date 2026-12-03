@@ -9,14 +9,14 @@
  * draw_main_canvas_persistent() builds the main scene, including the device
  * layout and routed connections, for the graphics stage shown on screen.
  * draw_main_canvas_immediate() handles small drawing updates that are cheap
- * to compute and may need to be refreshed more often than the main scene.
+ * to compute and may need to be (independently) refreshed more often than the main scene.
  *
  * ezgl runs the persistent callback first and the immediate callback second
  * on a full redraw. After a pan or zoom, ezgl's GPU-backed RHI renderer can
  * reuse the cached scene geometry if VPR confirms it is still valid. In that
  * case, RHI reruns the immediate callback to paint an overlay above the scene
- * and saves the work of rebuilding the main geometry. The QPainter backends
- * perform a full redraw on view changes.
+ * and saves the work of rebuilding the main geometry. The immediate and deferred backends
+ * always perform a full redraw on view changes.
  *
  * The initial_setup_X() functions link the menu button signals to the corresponding drawing functions.
  * As a note, looks into draw_global.c for understanding the data structures associated with drawing->

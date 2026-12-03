@@ -1,24 +1,6 @@
-/*********************************** Top-level Summary *************************************
- * This is VPR's main graphics application program. The program interacts with ezgl/graphics.hpp,
- * which provides an API for displaying graphics on both X11 and Win32.
- * VPR supplies two draw callbacks to ezgl. The persistent callback builds the
- * main scene for the stage shown on screen, such as the device layout and routed
- * connections. The immediate callback draws content that can be refreshed
- * independently of that scene.
- *
- * A full redraw runs both callbacks, starting with the persistent callback.
- * After a pan or zoom, ezgl's GPU-backed RHI renderer can use a camera-only
- * redraw if VPR confirms that the existing scene geometry is still valid.
- * RHI draws the cached geometry from the new view, replays the saved drawing
- * commands for the persistent overlay, and reruns the immediate callback to
- * paint a separate layer above the scene. This lets VPR update part of the
- * drawing while saving the work of rebuilding the main scene. The QPainter
- * backends rebuild the frame on view changes and run both callbacks.
- *
- * The initial_setup_X() functions link the menu button signals to the corresponding drawing functions.
- * As a note, looks into draw_global.c for understanding the data structures associated with drawing->
- *
- * Contains all functions that didn't fit in any other draw_*.cpp file.
+/*
+ * This is VPR's main graphics application program. A top-level summary can be seen in draw.h
+ * 
  * Authors: Vaughn Betz, Long Yu (Mike) Wang, Dingyu (Tina) Yang, Sebastian Lievano
  * Last updated: August 2022
  */
@@ -349,12 +331,13 @@ static void draw_main_canvas_immediate(ezgl::renderer* g) {
     // Currently, the drawing of critical paths is the first and only application
     // of this immediate callback.
     // There are two main reasons why it fits here: first, critical path labels change dynamically
-    // with zoom level, and drawing them here avoids frequently rebuilding the GPU buffers even when
-    // the majority of the main scene does not change. Second, since the user can interact with the UI
-    // to change the number of critical paths drawn, it would be bad for RHI to rebuild the buffers
-    // every time it changes.
+    // with zoom level, and drawing them here avoids unnecessarily rebuilding the GPU buffers when
+    // most of of the main scene does not even change. Second, it would be inefficient for RHI to rebuild the buffers
+    // whenever the users change the number of critical paths drawn through UI.
 
 #ifndef NO_SERVER
+    // If the VPR server is running, we will use the critical path drawing function's server version,
+    // draw_crit_path_elements(). It is included in the persistent callback, so we have nothing to do here.
     if (g_vpr_ctx.server().gate_io.is_running())
         return;
 #endif
