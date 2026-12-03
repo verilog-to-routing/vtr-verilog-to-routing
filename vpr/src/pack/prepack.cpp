@@ -1269,6 +1269,8 @@ static std::unordered_set<const t_pb_type*> get_pattern_blocks(const t_pack_patt
         const t_pack_pattern_block* current_pattern_block = queue.front();
         queue.pop();
 
+        VTR_ASSERT_SAFE(current_pattern_block != nullptr);
+
         pattern_blocks.insert(current_pattern_block->pb_type);
 
         for (const t_pack_pattern_connections& conn : current_pattern_block->connections) {
