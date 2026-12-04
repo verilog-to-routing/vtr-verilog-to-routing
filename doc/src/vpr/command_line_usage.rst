@@ -1024,13 +1024,13 @@ For people not working on CAD, you can probably leave all the options to their d
     Multiplies the remaining cost estimate of the intra-cluster router (see :option:`--cluster_router_lookahead`).
     Values above ``1`` reduce packing runtime but can give higher cost paths.
 
-    **Default:** ``1.0``
+    **Default:** ``1.3``
 
 .. option:: --cluster_router_initial_pres_fac <float>
 
     Sets the present overuse factor for the first iteration of the intra-cluster router.
 
-    **Default:** ``1.0``
+    **Default:** ``2.0``
 
 .. option:: --pack_verbosity <int>
 
