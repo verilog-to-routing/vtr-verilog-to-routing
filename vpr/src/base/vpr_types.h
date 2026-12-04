@@ -753,6 +753,8 @@ constexpr vtr::array<e_stage_action, const char*, (size_t)e_stage_action::NUM_ST
  *          more connections. (Default: on)
  *   @param pack_verbosity
  *          Controls how verbose clustering's output is. (Default: 2)
+ *   @param cluster_router_astar_fac
+ *          Multiplies the cluster router's remaining cost estimate.
  *   @param cluster_router_initial_pres_fac
  *          Cluster router congestion factor of the first iteration.
  *   @param enable_pin_feasibility_filter
@@ -801,6 +803,7 @@ struct t_packer_opts {
     bool memoize_cluster_packings;
     bool cluster_router_hot_start;
     e_cluster_router_lookahead cluster_router_lookahead;
+    float cluster_router_astar_fac;
     float cluster_router_initial_pres_fac;
     bool enable_pin_feasibility_filter;
     e_balance_block_type_util balance_block_type_utilization;

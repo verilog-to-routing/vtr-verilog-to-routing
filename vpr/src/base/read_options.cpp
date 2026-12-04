@@ -2640,10 +2640,17 @@ static void add_packing_options(argparse::ArgumentParser& parser, t_options& arg
               " * none: Order the search by the cost of the path so far only.\n"
               " * hops: Add a lower bound computed from the fewest edges between "
               "each node and the sink, and skip nodes with no path to it.\n"
-              "The estimate never exceeds the real cost, so the router still finds "
-              "a lowest cost path. Which of several equal cost paths it finds first "
-              "can change, so circuit quality metrics may vary slightly.\n")
+              "With --cluster_router_astar_fac at most 1 the estimate never exceeds "
+              "the real cost, so the router still finds a lowest cost path. Which of "
+              "several equal cost paths it finds first can change, so circuit quality "
+              "metrics may vary slightly.\n")
         .default_value("hops")
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
+    pack_grp.add_argument(args.cluster_router_astar_fac, "--cluster_router_astar_fac")
+        .help("Multiplies the remaining cost estimate of the intra-cluster router. "
+              "Values above 1 reduce packing runtime but can give higher cost paths.")
+        .default_value("1.0")
         .show_in(argparse::ShowIn::HELP_ONLY);
 
     pack_grp.add_argument(args.cluster_router_initial_pres_fac, "--cluster_router_initial_pres_fac")

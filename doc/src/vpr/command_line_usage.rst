@@ -1012,12 +1012,19 @@ For people not working on CAD, you can probably leave all the options to their d
     * ``none``: The search is ordered by the cost of the path so far only.
     * ``hops``: A lower bound computed from the fewest edges between each node and the sink is added to the path cost, and nodes with no path to the sink are skipped.
 
-    The estimate never exceeds the real cost, so the router still finds a lowest cost path.
+    With :option:`--cluster_router_astar_fac` at most ``1`` the estimate never exceeds the real cost, so the router still finds a lowest cost path.
     Which of several equal cost paths it finds first can change, so circuit quality metrics may vary slightly.
 
     ``hops`` reduces packing runtime but uses more memory.
 
     **Default:** ``hops``
+
+.. option:: --cluster_router_astar_fac <float>
+
+    Multiplies the remaining cost estimate of the intra-cluster router (see :option:`--cluster_router_lookahead`).
+    Values above ``1`` reduce packing runtime but can give higher cost paths.
+
+    **Default:** ``1.0``
 
 .. option:: --cluster_router_initial_pres_fac <float>
 
