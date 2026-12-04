@@ -137,8 +137,11 @@ ClusterRouter::ClusterRouter(const LbTypeRRGraph& lb_type_graph,
                              t_logical_block_type_ptr type,
                              const std::unordered_set<int>& valid_feedback_pins,
                              ClusterRouterLookahead& lookahead,
+                             float initial_pres_fac,
                              bool enable_hot_start)
     : lookahead_(&lookahead) {
+    VTR_ASSERT_MSG(initial_pres_fac > 0.f, "The initial congestion factor must be positive");
+
     lb_type_graph_ = &lb_type_graph;
     lb_type_ = type;
     valid_feedback_pins_ = &valid_feedback_pins;
@@ -150,11 +153,11 @@ ClusterRouter::ClusterRouter(const LbTypeRRGraph& lb_type_graph,
     explore_id_index_ = 1;
 
     params_.max_iterations = 50;
-    params_.pres_fac = 1;
+    params_.pres_fac = initial_pres_fac;
     params_.pres_fac_mult = 2;
     params_.hist_fac = 0.3;
 
-    pres_con_fac_ = 1;
+    pres_con_fac_ = params_.pres_fac;
 
     is_clean_ = false;
     is_valid_ = true;

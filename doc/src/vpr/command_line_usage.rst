@@ -1019,6 +1019,12 @@ For people not working on CAD, you can probably leave all the options to their d
 
     **Default:** ``hops``
 
+.. option:: --cluster_router_initial_pres_fac <float>
+
+    Sets the present overuse factor for the first iteration of the intra-cluster router.
+
+    **Default:** ``1.0``
+
 .. option:: --pack_verbosity <int>
 
     Controls the verbosity of clustering output.

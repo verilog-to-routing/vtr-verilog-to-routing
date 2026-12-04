@@ -27,6 +27,11 @@ void check_setup(const t_vpr_setup& vpr_setup, const t_chan_width_dist& chans) {
                         "Packing cannot be timing driven without timing analysis enabled\n");
     }
 
+    if (packer_opts.cluster_router_initial_pres_fac <= 0.f) {
+        VPR_FATAL_ERROR(VPR_ERROR_OTHER,
+                        "--cluster_router_initial_pres_fac must be positive\n");
+    }
+
     if (device_width > 0 && device_layout != "auto") {
         VPR_FATAL_ERROR(VPR_ERROR_OTHER,
                         "--device_width is only valid when --device is 'auto'\n");

@@ -2646,6 +2646,11 @@ static void add_packing_options(argparse::ArgumentParser& parser, t_options& arg
         .default_value("hops")
         .show_in(argparse::ShowIn::HELP_ONLY);
 
+    pack_grp.add_argument(args.cluster_router_initial_pres_fac, "--cluster_router_initial_pres_fac")
+        .help("Sets the present overuse factor for the first iteration of the intra-cluster router")
+        .default_value("1.0")
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
     pack_grp.add_argument<int>(args.pack_verbosity, "--pack_verbosity")
         .help("Controls how verbose clustering's output is. Higher values produce more output (useful for debugging architecture packing problems)")
         .default_value("2")
