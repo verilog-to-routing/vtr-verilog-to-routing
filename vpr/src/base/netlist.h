@@ -631,7 +631,7 @@ class Netlist {
     ///@brief Returns true if the pin is a constant (i.e. its value never changes)
     bool pin_is_constant(const PinId pin_id) const;
 
-    ///@brief Returns true if the connection to the specified sink pin is ignored
+    ///@brief Returns true if the router should not route the connection to this sink pin
     bool pin_is_ignored(const PinId pin_id) const;
 
     /**
@@ -1080,7 +1080,8 @@ class Netlist {
     bool verify_block_invariants() const;
 
     /**
-     * @brief Verify that the ignored flags of the nets agree with those of their sink pins
+     * @brief Verify that a net is marked as ignored if and only if all its sinks
+     *        are marked as ignored. Nets without sinks are excluded.
      */
     bool verify_ignored_pins() const;
 
