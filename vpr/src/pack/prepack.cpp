@@ -217,6 +217,7 @@ static std::vector<t_pack_patterns> alloc_and_load_pack_patterns(const std::vect
              * particular block inside the chain */
             packing_patterns[i].is_block_optional.assign(L_num_blocks, false);
             for (int k = 0; k < L_num_blocks; k++) {
+                VTR_ASSERT(packing_patterns[i].root_block != nullptr);
                 if (packing_patterns[i].is_chain && packing_patterns[i].root_block->block_id != k) {
                     packing_patterns[i].is_block_optional[k] = true;
                 }
