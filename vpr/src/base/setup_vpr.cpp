@@ -1,6 +1,8 @@
 #include <algorithm>
+#include <cmath>
 #include <vector>
 #include <list>
+#include <map>
 #include <thread>
 
 #include "setup_vpr.h"
@@ -1077,7 +1079,8 @@ static void add_primitive_pin_to_physical_tile(const std::vector<int>& pin_list,
 static void add_intra_tile_switches() {
     DeviceContext& device_ctx = g_vpr_ctx.mutable_device();
 
-    std::unordered_map<float, int> pb_edge_delays;
+    // Switch index of each (min, max) delay pair of the pb graph edges
+    std::map<std::pair<float, float>, int> pb_edge_delays;
 
     VTR_ASSERT(device_ctx.all_sw_inf.size() == device_ctx.arch_switch_inf.size());
 
@@ -1099,15 +1102,14 @@ static void add_intra_tile_switches() {
             for (const t_pb_graph_pin& pb_pin : pb_graph_node->pins()) {
                 for (int out_edge_idx = 0; out_edge_idx < pb_pin.num_output_edges; out_edge_idx++) {
                     t_pb_graph_edge* pb_graph_edge = pb_pin.output_edges[out_edge_idx];
-                    float max_delay = pb_graph_edge->delay_max;
+                    std::pair<float, float> delays(pb_graph_edge->delay_min, pb_graph_edge->delay_max);
+                    VTR_ASSERT_MSG(!std::isnan(delays.first) && !std::isnan(delays.second),
+                                   "Pb graph edge delays are expected to be annotated");
 
-                    if (pb_edge_delays.find(max_delay) == pb_edge_delays.end()) {
-                        switch_type_id = (int)device_ctx.all_sw_inf.size();
-                        pb_edge_delays.insert(std::make_pair(max_delay, switch_type_id));
-                        // TODO: Only the max delay of pb graph edges is used, so intra-cluster switches have min == max
-                        // and hold analysis with flat routing is optimistic. Key pb_edge_delays on both delay_min and
-                        // delay_max, and pass pb_graph_edge->delay_min here.
-                        t_arch_switch_inf arch_switch_inf = create_internal_arch_sw(/*delay_min=*/max_delay, /*delay_max=*/max_delay);
+                    auto [it, inserted] = pb_edge_delays.try_emplace(delays, (int)device_ctx.all_sw_inf.size());
+                    switch_type_id = it->second;
+                    if (inserted) {
+                        t_arch_switch_inf arch_switch_inf = create_internal_arch_sw(delays.first, delays.second);
                         // AM: In the function that arch_sw to rr_swith remapping takes place, we assumed that the delay of the intra-cluster
                         // switches is fixed, and it is not dependent on the fan-in.
                         VTR_ASSERT_MSG(arch_switch_inf.fixed_Tdel(), "Intra-cluster switch is expected to have a fixed delay");
@@ -1115,8 +1117,6 @@ static void add_intra_tile_switches() {
                         VTR_ASSERT_MSG(arch_switch_inf.configurable(), "Intra-cluster switch is expected to be configurable");
 
                         device_ctx.all_sw_inf.insert(std::make_pair(switch_type_id, arch_switch_inf));
-                    } else {
-                        switch_type_id = pb_edge_delays.at(max_delay);
                     }
 
                     // The data type of the number of switches is short - We add this assertion to make sure that overflow doesn't happen
