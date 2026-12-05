@@ -43,6 +43,8 @@ void load_rr_file(RRGraphBuilder* rr_graph_builder,
  *          more accurately, the user can specify multiple switch types in the architecture file
  *          and restrict each one to a region or a single location. Alternatively, the user can
  *          use this file to override edge delays.
+ *          The metadata of an overridden edge (e.g. its FASM features) follows the edge
+ *          to its new switch, since edge metadata is keyed by the edge's switch.
  *
  * @param filename The text file to be ingested by this function.
  * @param rr_graph_builder Used to add switches and override switch IDs for edges.
