@@ -660,6 +660,8 @@ void setup_packer_opts(const t_options& Options,
     PackerOpts->memoize_cluster_packings = Options.memoize_cluster_packings;
     PackerOpts->cluster_router_hot_start = Options.cluster_router_hot_start;
     PackerOpts->cluster_router_lookahead = Options.cluster_router_lookahead;
+    PackerOpts->cluster_router_astar_fac = Options.cluster_router_astar_fac;
+    PackerOpts->cluster_router_initial_pres_fac = Options.cluster_router_initial_pres_fac;
     PackerOpts->enable_pin_feasibility_filter = Options.enable_clustering_pin_feasibility_filter;
     PackerOpts->balance_block_type_utilization = Options.balance_block_type_utilization;
     PackerOpts->target_external_pin_util = Options.target_external_pin_util;
