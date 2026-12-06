@@ -1017,6 +1017,7 @@ void FlatRecon::legalize(const PartialPlacement& p_placement) {
         vpr_setup_.PackerOpts.cluster_router_lookahead,
         arch_.models,
         g_vpr_ctx.device().logical_block_types,
+        arch_.directs,
         vpr_setup_.PackerOpts.pack_verbosity);
 
     // Perform clustering using partial placement.
@@ -1058,6 +1059,7 @@ void NaiveFullLegalizer::create_clusters(const PartialPlacement& p_placement) {
                                        vpr_setup_.PackerOpts.cluster_router_lookahead,
                                        arch_.models,
                                        g_vpr_ctx.device().logical_block_types,
+                                       arch_.directs,
                                        vpr_setup_.PackerOpts.pack_verbosity);
     // Create clusters for each tile.
     //  Start by giving each root tile a unique ID.

@@ -16,20 +16,23 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
+#include "atom_netlist_fwd.h"
 #include "vtr_assert.h"
 #include "vtr_strong_id.h"
 #include "vtr_vector.h"
 
 class t_pb_graph_pin;
+struct t_model_ports;
 
 /// @brief Index of a node in an LbTypeRRGraph.
 typedef vtr::StrongId<struct lb_rr_node_id_tag, int> LbRRNodeId;
 
 /// @brief Types of intra-logic block routing resource nodes.
 enum class e_lb_rr_type : uint8_t {
-    /// @brief A node where a net can start: a primitive output pin or the external source.
+    /// @brief A node where a net can start: a primitive output pin or an external source.
     SOURCE = 0,
     /// @brief A node where a net ends: the sink of a primitive pin or the external sink.
     SINK,
@@ -52,16 +55,19 @@ inline constexpr std::array<const char*, (size_t)e_lb_rr_type::NUM_TYPES + 1> lb
  * Nodes are laid out as follows:
  *  - [0, total_pb_pins): the pb graph pin whose pin_count_in_cluster is the
  *    node index. Capacity 1.
- *  - total_pb_pins: the external source. It drives every top level input and
- *    clock pin. Its capacity is the number of those pins.
- *  - total_pb_pins + 1: the external sink. It is driven by every top level
- *    output pin. Its capacity is the number of those pins.
- *  - total_pb_pins + 2: the external interconnect. It is driven by every top
- *    level output pin and feeds them to the external sink or back into the
- *    block. Its capacity is the number of top level output pins.
- *  - The rest: sinks driven by primitive input and clock pins. The pins of an
- *    equivalent port share one sink whose capacity is the port size. Every
- *    other pin has its own sink with capacity 1.
+ *  - [total_pb_pins, ext_sink_node()): the external sources. A net driven from
+ *    outside the block starts at the one ext_source_node() returns. Each drives
+ *    the top level input and clock pins its nets can enter through. Its
+ *    capacity is the number of those pins.
+ *  - ext_sink_node(): the external sink. It is driven by the external
+ *    interconnect. Its capacity is the number of top level output pins.
+ *  - ext_interconnect_node(), which is ext_sink_node() + 1: the external
+ *    interconnect. It is driven by every top level output pin and feeds them
+ *    to the external sink or back into the block through the pins general
+ *    routing reaches. Its capacity is the number of top level output pins.
+ *  - [ext_interconnect_node() + 1, num_nodes()): sinks driven by primitive
+ *    input and clock pins. The pins of an equivalent port share one sink whose
+ *    capacity is the port size. Every other pin has its own sink with capacity 1.
  *
  * Every node has at least one mode. The out edges of a node are stored
  * contiguously, grouped by mode in ascending order, and within one mode in the
@@ -139,7 +145,14 @@ class LbTypeRRGraph {
     /// @brief The lowest mode in which src has an edge to dst, or -1 if there is none.
     int edge_mode(LbRRNodeId src, LbRRNodeId dst) const;
 
-    LbRRNodeId ext_source_node() const { return ext_source_node_; }
+    /// @brief The external source a net starts at when its driver is outside the block. It drives
+    ///        the top level pins the net's driver can reach over general routing or a <direct>.
+    LbRRNodeId ext_source_node(const AtomNetlist& atom_netlist, AtomNetId net_id) const;
+
+    /// @brief Returns true if node is one of the external sources.
+    bool is_ext_source(LbRRNodeId node) const {
+        return size_t(node) >= size_t(any_pin_ext_source_node_) && size_t(node) < size_t(ext_sink_node_);
+    }
 
     LbRRNodeId ext_sink_node() const { return ext_sink_node_; }
 
@@ -180,15 +193,23 @@ class LbTypeRRGraph {
     /// @brief Lowest cost of any edge in the graph, or 0 if there are no edges.
     float min_edge_cost_ = 0;
 
-    /// @brief Node that drives every top level input and clock pin.
-    LbRRNodeId ext_source_node_;
+    /// @brief External source of the nets that can enter through any top level
+    ///        input or clock pin. It is the first external source.
+    LbRRNodeId any_pin_ext_source_node_;
+
+    /// @brief External source of the nets that arrive over general routing.
+    LbRRNodeId general_routing_ext_source_node_;
+
+    /// @brief External source of the nets of each model port that can reach the
+    ///        source pin of a <direct>.
+    std::unordered_map<const t_model_ports*, LbRRNodeId> direct_driver_ext_source_nodes_;
 
     /// @brief Node driven by every top level output pin.
     LbRRNodeId ext_sink_node_;
 
     /// @brief Node that models the interconnect outside the block. It is driven
     ///        by every top level output pin and drives the external sink and
-    ///        every top level input and clock pin.
+    ///        the top level input and clock pins general routing reaches.
     LbRRNodeId ext_interconnect_node_;
 };
 

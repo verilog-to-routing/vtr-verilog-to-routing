@@ -775,7 +775,7 @@ IntraLbNetIdx ClusterRouter::add_pin_to_rt_terminals_(const AtomPinId pin_id,
         // Add terminals
 
         // Default assumption is that the source is outside the current cluster (will be overridden later if required)
-        LbRRNodeId source_terminal = lb_type_graph_->ext_source_node();
+        LbRRNodeId source_terminal = lb_type_graph_->ext_source_node(atom_ctx.netlist(), net_id);
         intra_lb_nets_[ipos].terminals.push_back(source_terminal);
 
         AtomPinId net_driver_pin_id = atom_ctx.netlist().net_driver(net_id);
@@ -788,7 +788,7 @@ IntraLbNetIdx ClusterRouter::add_pin_to_rt_terminals_(const AtomPinId pin_id,
 
     if (atom_ctx.netlist().port_type(port_id) == PortType::OUTPUT) {
         // The current pin is the net driver, overwrite the default driver at index 0
-        VTR_ASSERT_MSG(intra_lb_nets_[ipos].terminals[0] == lb_type_graph_->ext_source_node(), "Default driver must be external source");
+        VTR_ASSERT_MSG(lb_type_graph_->is_ext_source(intra_lb_nets_[ipos].terminals[0]), "Default driver must be external source");
 
         VTR_ASSERT(atom_ctx.netlist().pin_type(pin_id) == PinType::DRIVER);
 
@@ -873,7 +873,7 @@ IntraLbNetIdx ClusterRouter::add_pin_to_rt_terminals_(const AtomPinId pin_id,
             VTR_ASSERT_SAFE_MSG(lb_type_graph.type(inode) == e_lb_rr_type::SOURCE, "Driver must be a source RR node");
             VTR_ASSERT_SAFE_MSG(atom_pin, "Driver have an associated atom pin");
             VTR_ASSERT_SAFE_MSG(atom_ctx.netlist().pin_type(atom_pin) == PinType::DRIVER, "Source RR must be associated with a driver pin in atom netlist");
-            if (inode == lb_type_graph_->ext_source_node()) {
+            if (lb_type_graph_->is_ext_source(inode)) {
                 ++num_extern_sources;
             }
         } else {
@@ -931,7 +931,7 @@ void ClusterRouter::remove_pin_from_rt_terminals_(const AtomPinId pin_id,
         // Net driver pin takes 0th position in terminals
         LbRRNodeId sink_terminal;
         VTR_ASSERT(intra_lb_nets_[ipos].terminals[0] == LbRRNodeId(pb_graph_pin->pin_count_in_cluster));
-        intra_lb_nets_[ipos].terminals[0] = lb_type_graph_->ext_source_node();
+        intra_lb_nets_[ipos].terminals[0] = lb_type_graph_->ext_source_node(atom_netlist, net_id);
 
         // source terminal is now coming from outside logic block, do not need to route signal out of logic block
         sink_terminal = lb_type_graph_->ext_sink_node();
@@ -985,13 +985,13 @@ void ClusterRouter::remove_pin_from_rt_terminals_(const AtomPinId pin_id,
         intra_lb_nets_[ipos].atom_pins[term_idx] = intra_lb_nets_[ipos].atom_pins.back();
         intra_lb_nets_[ipos].atom_pins.pop_back();
 
-        if (intra_lb_nets_[ipos].terminals.size() == 1 && intra_lb_nets_[ipos].terminals[0] != lb_type_graph_->ext_source_node()) {
+        if (intra_lb_nets_[ipos].terminals.size() == 1 && !lb_type_graph_->is_ext_source(intra_lb_nets_[ipos].terminals[0])) {
             // The removed sink must be driven by an atom found in the cluster, add in special sink outside of cluster to represent this
             intra_lb_nets_[ipos].terminals.push_back(lb_type_graph_->ext_sink_node());
             intra_lb_nets_[ipos].atom_pins.push_back(AtomPinId::INVALID());
         }
 
-        if (intra_lb_nets_[ipos].terminals.size() > 1 && intra_lb_nets_[ipos].terminals[1] != lb_type_graph_->ext_sink_node() && intra_lb_nets_[ipos].terminals[0] != lb_type_graph_->ext_source_node()) {
+        if (intra_lb_nets_[ipos].terminals.size() > 1 && intra_lb_nets_[ipos].terminals[1] != lb_type_graph_->ext_sink_node() && !lb_type_graph_->is_ext_source(intra_lb_nets_[ipos].terminals[0])) {
             // The removed sink must be driven by an atom found in the cluster, add in special sink outside of cluster to represent this
             LbRRNodeId terminal = intra_lb_nets_[ipos].terminals[1];
             intra_lb_nets_[ipos].terminals.push_back(terminal);
@@ -1004,7 +1004,7 @@ void ClusterRouter::remove_pin_from_rt_terminals_(const AtomPinId pin_id,
     }
     VTR_ASSERT(intra_lb_nets_[ipos].atom_pins.size() == intra_lb_nets_[ipos].terminals.size());
 
-    if (intra_lb_nets_[ipos].terminals.size() == 1 && intra_lb_nets_[ipos].terminals[0] == lb_type_graph_->ext_source_node()) {
+    if (intra_lb_nets_[ipos].terminals.size() == 1 && lb_type_graph_->is_ext_source(intra_lb_nets_[ipos].terminals[0])) {
         // This net is not routed, remove from list of nets in lb
         intra_lb_nets_[ipos] = intra_lb_nets_.back();
         intra_lb_nets_.pop_back();
@@ -1479,7 +1479,7 @@ std::string ClusterRouter::describe_lb_type_rr_node_(LbRRNodeId inode) {
 
     if (pb_graph_pin) {
         description += "'" + pb_graph_pin->to_string(false) + "'";
-    } else if (inode == lb_type_graph_->ext_source_node()) {
+    } else if (lb_type_graph_->is_ext_source(inode)) {
         VTR_ASSERT(type == e_lb_rr_type::SOURCE);
         description = "cluster-external source (LB_SOURCE)";
     } else if (inode == lb_type_graph_->ext_sink_node()) {
