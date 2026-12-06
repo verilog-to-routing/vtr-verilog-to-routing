@@ -87,13 +87,25 @@ DirectConnectionLegality::DirectConnectionLegality(const std::vector<t_direct_in
     }
 }
 
-bool DirectConnectionLegality::is_direct_legal(t_logical_block_type_ptr from_lb, int from_top_pin, t_logical_block_type_ptr to_lb, int to_top_pin) const {
+bool DirectConnectionLegality::is_direct_legal(t_logical_block_type_ptr from_lb,
+                                               int from_top_pin,
+                                               t_logical_block_type_ptr to_lb,
+                                               int to_top_pin) const {
+    return direct_sinks(from_lb, from_top_pin).contains({to_lb->index, to_top_pin});
+}
+
+const std::set<std::pair<int, int>>& DirectConnectionLegality::direct_sinks(t_logical_block_type_ptr from_lb,
+                                                                           int from_top_pin) const {
+    static const std::set<std::pair<int, int>> no_sinks;
+
     if (from_lb == nullptr || from_lb->index < 0
         || static_cast<size_t>(from_lb->index) >= forward_by_from_lb_.size()) {
-        return false;
+        return no_sinks;
     }
     const auto& pin_map = forward_by_from_lb_[from_lb->index];
     auto pin_it = pin_map.find(from_top_pin);
-    if (pin_it == pin_map.end()) return false;
-    return pin_it->second.contains({to_lb->index, to_top_pin});
+    if (pin_it == pin_map.end()) {
+        return no_sinks;
+    }
+    return pin_it->second;
 }

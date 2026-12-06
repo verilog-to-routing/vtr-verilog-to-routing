@@ -36,7 +36,15 @@ class DirectConnectionLegality {
     /**
      * @brief Returns true if the given source pin and sink pin are connected by a <direct>.
      */
-    bool is_direct_legal(t_logical_block_type_ptr from_lb, int from_top_pin, t_logical_block_type_ptr to_lb, int to_top_pin) const;
+    bool is_direct_legal(t_logical_block_type_ptr from_lb,
+                         int from_top_pin,
+                         t_logical_block_type_ptr to_lb,
+                         int to_top_pin) const;
+
+    /// @brief Returns the (logical block type index, top-level input pin) pairs that a
+    ///        <direct> connects the given source pin to. Empty if there are none.
+    const std::set<std::pair<int, int>>& direct_sinks(t_logical_block_type_ptr from_lb,
+                                                      int from_top_pin) const;
 
   private:
     /// [from_lb_index] -> { from_pin -> { (to_lb_index, to_pin), ... } }.
