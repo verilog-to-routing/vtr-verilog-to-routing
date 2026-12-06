@@ -5,6 +5,34 @@
  *
  * These helpers maintain per-set and per-edge occupancy, compute control congestion
  * costs, update edge history costs, and identify muxes using multiple input sets.
+ *
+ * @section bus_mux_congestion Control Congestion and Cost Formulation
+ * A bus multiplexer is **control congested** whenever its routed output bits
+ * use more than one input set. A legal routing contains no control-congested
+ * multiplexers. Similar to Pathfinder wire congestion, control congestion is
+ * resolved iteratively using present and historical cost terms:
+ *
+ * - **Occupancy and present cost**: `t_bus_mux_route_inf::set_occ` tracks the
+ *   number of routed output bits currently using each input set. The present
+ *   cost of a bus-mux edge scales with the combined occupancy of all *other*
+ *   input sets—representing the number of bits that must reroute for the mux
+ *   to converge on that edge's input set.
+ * - **Historical cost (`t_bus_mux_route_inf::edge_acc_cost`)**: Present cost
+ *   alone can stall when a majority of bits occupy one input set (keeping its
+ *   present cost low) while a minority of bits on another set cannot reroute.
+ *   Each bus-mux edge therefore maintains a multiplicative history factor.
+ *   While a mux is control congested, `edge_acc_cost` increases every routing
+ *   iteration on occupied edges and remains unchanged on unoccupied edges. This
+ *   progressively penalizes bits for remaining on their current edges until the
+ *   movable bits switch input sets.
+ * - **Per-edge granularity**: History must be tracked per edge rather than per
+ *   input set. A set-level history penalty would grow on every input set the
+ *   mux uses, including the minority's set, so the majority bits' alternative
+ *   would get more expensive as fast as their current edges and they would not move.
+ * - **History decay**: Once a mux uses at most one input set, `edge_acc_cost`
+ *   decays back toward 1.0. Unlike RR-node history, which reflects persistent
+ *   physical routing demand, bus-mux history reflects a transient select
+ *   conflict and must decay so it does not bias future input-set selection.
  */
 #include <cstddef>
 

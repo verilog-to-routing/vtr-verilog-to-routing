@@ -1,7 +1,7 @@
 #pragma once
 /**
  * @file
- * @brief Routing state and control-congestion handling for bus-based multiplexers.
+ * @brief Routing state of bus-based multiplexers.
  *
  * A bus multiplexer (`bus="true"`) uses a single select signal to route an
  * entire multi-bit bus at once, meaning all routed output bits must draw from
@@ -24,34 +24,6 @@
  *   contains 3 * 8 = 24 bus-mux edges, with 3 candidate edges per output bit.
  *
  * Only output bits and bus-mux edges present in the RR graph are tracked.
- *
- * @section bus_mux_congestion Control Congestion and Cost Formulation
- * A bus multiplexer is **control congested** whenever its routed output bits
- * use more than one input set. A legal routing contains no control-congested
- * multiplexers. Similar to Pathfinder wire congestion, control congestion is
- * resolved iteratively using present and historical cost terms:
- *
- * - **Occupancy and present cost**: `t_bus_mux_route_inf::set_occ` tracks the
- *   number of routed output bits currently using each input set. The present
- *   cost of a bus-mux edge scales with the combined occupancy of all *other*
- *   input sets—representing the number of bits that must reroute for the mux
- *   to converge on that edge's input set.
- * - **Historical cost (`t_bus_mux_route_inf::edge_acc_cost`)**: Present cost
- *   alone can stall when a majority of bits occupy one input set (keeping its
- *   present cost low) while a minority of bits on another set cannot reroute.
- *   Each bus-mux edge therefore maintains a multiplicative history factor.
- *   While a mux is control congested, `edge_acc_cost` increases every routing
- *   iteration on occupied edges and remains unchanged on unoccupied edges. This
- *   progressively penalizes bits for remaining on their current edges until the
- *   movable bits switch input sets.
- * - **Per-edge granularity**: History must be tracked per edge rather than per
- *   input set. A set-level history penalty would also penalize unoccupied edges
- *   belonging to the majority input set, raising the cost for minority bits
- *   attempting to switch onto that set.
- * - **History decay**: Once a mux uses at most one input set, `edge_acc_cost`
- *   decays back toward 1.0. Unlike RR-node history, which reflects persistent
- *   physical routing demand, bus-mux history reflects a transient select
- *   conflict and must decay so it does not bias future input-set selection.
  */
 #include <algorithm>
 #include <string>
