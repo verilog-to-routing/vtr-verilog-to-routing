@@ -31,7 +31,6 @@
 #include "vtr_time.h"
 #include "vtr_vector.h"
 
-#ifdef EIGEN_INSTALLED
 // The eigen library contains a warning in GCC13 for a null dereference. This
 // causes the CI build to fail due to the warning. Ignoring the warning for
 // these include files. Using push to return to the state of GCC diagnostics.
@@ -47,9 +46,7 @@
 
 // Pop the GCC diagnostics state back to what it was before.
 #pragma GCC diagnostic pop
-#endif // EIGEN_INSTALLED
 
-#ifdef EIGEN_INSTALLED
 /**
  * @brief Decides if the per dimension linear systems are solved at the same
  *        time for the given threading mode.
@@ -79,7 +76,6 @@ static bool should_solve_systems_concurrently(e_ap_solver_threading solver_threa
     }
     return false;
 }
-#endif // EIGEN_INSTALLED
 
 std::unique_ptr<AnalyticalSolver> make_analytical_solver(e_ap_analytical_solver solver_type,
                                                          const APNetlist& netlist,
@@ -91,7 +87,6 @@ std::unique_ptr<AnalyticalSolver> make_analytical_solver(e_ap_analytical_solver 
                                                          unsigned num_threads,
                                                          e_ap_solver_threading solver_threading,
                                                          int log_verbosity) {
-#ifdef EIGEN_INSTALLED
     // Get the total number of threads that the solver can use.
     unsigned total_num_threads = num_threads;
     if (num_threads == 0) {
@@ -131,10 +126,6 @@ std::unique_ptr<AnalyticalSolver> make_analytical_solver(e_ap_analytical_solver 
     // NOTE: Since this is a global update, all solvers will have this number
     //       of threads.
     Eigen::setNbThreads(eigen_num_threads);
-#else
-    (void)num_threads;
-    (void)solver_threading;
-#endif // EIGEN_INSTALLED
 
     // Based on the solver type passed in, build the solver.
     switch (solver_type) {
@@ -145,7 +136,6 @@ std::unique_ptr<AnalyticalSolver> make_analytical_solver(e_ap_analytical_solver 
                                                               ap_timing_tradeoff,
                                                               log_verbosity);
         case e_ap_analytical_solver::QP_Hybrid:
-#ifdef EIGEN_INSTALLED
             return std::make_unique<QPHybridSolver>(netlist,
                                                     device_grid,
                                                     atom_netlist,
@@ -153,20 +143,7 @@ std::unique_ptr<AnalyticalSolver> make_analytical_solver(e_ap_analytical_solver 
                                                     ap_timing_tradeoff,
                                                     solve_systems_concurrently,
                                                     log_verbosity);
-#else
-            (void)netlist;
-            (void)device_grid;
-            (void)atom_netlist;
-            (void)pre_cluster_timing_manager;
-            (void)place_delay_model;
-            (void)ap_timing_tradeoff;
-            (void)log_verbosity;
-            VPR_FATAL_ERROR(VPR_ERROR_AP,
-                            "QP Hybrid Solver requires the Eigen library");
-            break;
-#endif // EIGEN_INSTALLED
         case e_ap_analytical_solver::LP_B2B:
-#ifdef EIGEN_INSTALLED
             return std::make_unique<B2BSolver>(netlist,
                                                device_grid,
                                                atom_netlist,
@@ -175,11 +152,6 @@ std::unique_ptr<AnalyticalSolver> make_analytical_solver(e_ap_analytical_solver 
                                                ap_timing_tradeoff,
                                                solve_systems_concurrently,
                                                log_verbosity);
-#else
-            VPR_FATAL_ERROR(VPR_ERROR_AP,
-                            "LP B2B Solver requires the Eigen library");
-            break;
-#endif // EIGEN_INSTALLED
         default:
             VPR_FATAL_ERROR(VPR_ERROR_AP,
                             "Unrecognized analytical solver type");
@@ -274,8 +246,6 @@ void IdentityAnalyticalSolver::update_net_weights(const PreClusterTimingManager&
 void IdentityAnalyticalSolver::print_statistics() {
     // Do nothing.
 }
-
-#ifdef EIGEN_INSTALLED
 
 /**
  * @brief Helper method to add a connection between a src moveable node and a
@@ -1650,5 +1620,3 @@ void B2BSolver::print_statistics() {
     VTR_LOG("\tTotal time spent solving linear system: %g seconds\n",
             total_time_spent_solving_linear_system_);
 }
-
-#endif // EIGEN_INSTALLED
