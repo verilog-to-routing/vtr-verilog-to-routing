@@ -118,8 +118,8 @@ struct t_bus_mux_route_inf {
 
     /// @brief Clear per-set and per-edge occupancy while preserving edge history costs.
     void clear_occ() {
-        std::fill(set_occ.begin(), set_occ.end(), 0);
-        std::fill(edge_occ.begin(), edge_occ.end(), 0);
+        std::ranges::fill(set_occ, 0);
+        std::ranges::fill(edge_occ, 0);
     }
 
     /// @brief Return the index of input set `set` and output bit `bit` in the per-edge vectors.
