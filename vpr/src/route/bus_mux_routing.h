@@ -38,19 +38,7 @@ void pathfinder_update_bus_mux_occupancy(vtr::vector<BusMuxId, t_bus_mux_route_i
 /**
  * @brief Update the history cost of bus-mux edges after each routing iteration.
  *
- * If a mux uses multiple input sets, increase the history cost of each
- * occupied edge by acc_fac. This makes the currently used edges more
- * expensive, encouraging the router to move bits to a common input set.
- *
- * If a mux uses at most one input set, reduce each edge's accumulated
- * history cost above 1 by half. Unlike routing resource congestion,
- * the history cost here represents a conflict in input selection.
- * Keeping this cost after the conflict is resolved could unnecessarily
- * discourage the router from selecting a different input set later.
- *
- * Gradually reducing the history cost, rather than resetting it immediately,
- * helps prevent the mux from switching back to conflicting input sets
- * in subsequent iterations.
+ * The history cost grows while a mux uses multiple input sets and decays once it uses a single one.
  */
 void pathfinder_update_bus_mux_acc_cost(vtr::vector<BusMuxId, t_bus_mux_route_inf>& bus_mux_route_inf,
                                         float acc_fac);

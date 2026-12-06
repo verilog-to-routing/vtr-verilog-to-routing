@@ -66,14 +66,21 @@ void pathfinder_update_bus_mux_acc_cost(vtr::vector<BusMuxId, t_bus_mux_route_in
 
     for (t_bus_mux_route_inf& mux_inf : bus_mux_route_inf) {
         if (mux_inf.is_control_congested()) {
-            // Raise the cost of the edges in use relative to the unused edges of the same bits.
+            // Increase the history cost of each occupied edge by acc_fac. This makes the
+            // currently used edges more expensive, encouraging the router to move bits to
+            // a common input set.
             for (size_t iedge = 0; iedge < mux_inf.edge_occ.size(); iedge++) {
                 if (mux_inf.edge_occ[iedge] > 0) {
                     mux_inf.edge_acc_cost[iedge] += acc_fac;
                 }
             }
         } else {
-            // No conflict over the input selection is left, so its history fades toward 1.
+            // Reduce each edge's history cost above 1 by half. Unlike routing resource
+            // congestion, the history cost here represents a conflict in input selection.
+            // Keeping it after the conflict is resolved could discourage the router from
+            // selecting a different input set later. Reducing it gradually, rather than
+            // resetting it, helps prevent the mux from switching back to conflicting input
+            // sets in subsequent iterations.
             for (float& edge_acc_cost : mux_inf.edge_acc_cost) {
                 edge_acc_cost = 1.f + (edge_acc_cost - 1.f) * AGREED_MUX_ACC_COST_DECAY;
             }
