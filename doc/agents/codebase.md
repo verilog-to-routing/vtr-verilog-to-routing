@@ -70,7 +70,7 @@ All major VPR data structures are held in contexts accessible via `g_vpr_ctx` (d
 
 | Subdirectory | Content |
 |---|---|
-| `scripts/` | Python flow orchestration (`run_vtr_flow.py`, `run_vtr_task.py`, `parse_vtr_task.py`) |
+| `scripts/` | Python flow orchestration (`run_vtr_flow.py`, `run_vtr_task.py`, `python_libs/vtr/parse_vtr_task.py`) |
 | `tasks/regression_tests/` | Regression task configs and golden results |
 | `arch/` | FPGA architecture XML files |
 | `benchmarks/` | Benchmark circuits (Verilog, BLIF) including VTR, Koios, Titan |

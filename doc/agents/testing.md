@@ -19,7 +19,7 @@ cd vtr_flow/tasks
 ../scripts/python_libs/vtr/parse_vtr_task.py regression_tests/vtr_reg_strong/strong_timing
 
 # Compare QoR across two runs
-./vtr_flow/scripts/qor_compare.py parse_results_baseline.txt parse_results_new.txt -o comparison.xlsx
+../scripts/qor_compare.py parse_results_baseline.txt parse_results_new.txt -o comparison.xlsx
 ```
 
 ## Unit Tests
@@ -30,9 +30,13 @@ Unit tests use Catch2. Run them with:
 # Build and run all unit tests
 make && make test
 
-# Run a specific unit test binary directly
-cd build/vpr && ./test_vpr --list-tests
-cd build/vpr && ./test_vpr connection_router binary_heap
+# Build only the VPR unit test binary
+make -j8 test_vpr
+
+# Run test_vpr from vpr/test. Some tests open fixture files by relative path.
+cd vpr/test && ../../build/vpr/test_vpr --list-tests
+cd vpr/test && ../../build/vpr/test_vpr edge_groups_create_sets   # by name
+cd vpr/test && ../../build/vpr/test_vpr "[vpr]"                   # by tag
 ```
 
 Source-to-binary mapping:
@@ -61,10 +65,12 @@ cp strong_timing/config/config.txt strong_mytest/config/.
 
 ## Updating a Golden Result
 
-After an intentional QoR change, regenerate the golden result for the affected test:
+Only regenerate a golden result when the developer asks for it.
 
 ```shell
 cd vtr_flow/tasks
+# Rebuild VPR first, then re-run the task. -create_golden copies the latest run's results.
+../scripts/run_vtr_task.py regression_tests/vtr_reg_strong/<test_name> -j <num_jobs>
 ../scripts/python_libs/vtr/parse_vtr_task.py regression_tests/vtr_reg_strong/<test_name> -create_golden
 ../scripts/python_libs/vtr/parse_vtr_task.py regression_tests/vtr_reg_strong/<test_name> -check_golden
 ```
