@@ -1158,11 +1158,13 @@ static void load_cluster_rr_bus_muxes(ClusterBlockId cluster_blk_id,
             mux.num_sets = std::max(mux.num_sets, edge->driver_set + 1);
 
             t_rr_bus_mux_out_node& out = device_ctx.rr_bus_mux_out_nodes[out_node];
-            if (out.in_edges.empty() || out.mux_id != mux_id) {
-                // Assign this output bit an index within its mux.
+            if (out.in_edges.empty()) {
+                // Assign this output bit an index within its mux
+                out.mux_id = mux_id;
                 out.bit = mux.num_bits++;
             }
-            out.mux_id = mux_id;
+            // Only one bus mux can drive an output bit
+            VTR_ASSERT_MSG(out.mux_id == mux_id, "A pin driven by more than one bus-based mux is not supported");
             out.in_edges.push_back({in_node, edge->driver_set});
         }
     };
