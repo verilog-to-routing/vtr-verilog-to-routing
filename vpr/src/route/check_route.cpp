@@ -153,6 +153,12 @@ void check_route(const RoutingNetlist& net_list,
 
         std::fill_n(pin_done.get(), net_list.net_pins(net_id).size(), false);
 
+        for (RoutingPinId pin_id : net_list.net_sinks(net_id)) {
+            if (net_list.pin_is_ignored(pin_id)) {
+                pin_done[net_list.pin_net_index(pin_id)] = true;
+            }
+        }
+
         if (!route_ctx.route_trees[net_id]) {
             VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
                             "in check_route: net %d has no routing.\n", size_t(net_id));
@@ -192,11 +198,11 @@ void check_route(const RoutingNetlist& net_list,
             }
         }
 
-        if (num_sinks != net_list.net_sinks(net_id).size()) {
+        if (num_sinks != net_list.net_num_routed_sinks(net_id)) {
             VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
                             "in check_route: net %zu (%s) has %zu SINKs (expected %zu).\n",
                             size_t(net_id), net_list.net_name(net_id).c_str(),
-                            num_sinks, net_list.net_sinks(net_id).size());
+                            num_sinks, net_list.net_num_routed_sinks(net_id));
         }
 
         for (size_t ipin = 0; ipin < net_list.net_pins(net_id).size(); ipin++) {
@@ -237,6 +243,13 @@ static void check_sink(const RoutingNetlist& net_list,
                         "This error is usually caused by incorrectly specified logical equivalence in your architecture file.\n"
                         "You should try to respecify what pins are equivalent or turn logical equivalence off.\n",
                         inode, net_list.net_name(net_id).c_str(), size_t(net_id));
+    }
+
+    if (net_list.pin_is_ignored(net_list.net_pin(net_id, net_pin_index))) {
+        VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
+                        "in check_sink: net %s #%zu is routed to its sink pin %d, which is not routed (ignored).\n"
+                        "The routing was probably written by a run which marked other sinks as ignored.\n",
+                        net_list.net_name(net_id).c_str(), size_t(net_id), net_pin_index);
     }
 
     VTR_ASSERT(!pin_done[net_pin_index]); /* Should not have found a routed connection to it before */
