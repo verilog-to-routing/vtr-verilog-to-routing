@@ -532,8 +532,6 @@ bool ClusterRouter::try_intra_lb_route(int verbosity,
     mode_status->is_mode_conflict = false;
     mode_status->try_expand_all_modes = false;
 
-    t_expansion_node exp_node;
-
     reset_explored_node_tb_();
 
     // Reset current routing
@@ -580,6 +578,7 @@ bool ClusterRouter::try_intra_lb_route(int verbosity,
                 expand_rt_(idx);
 
                 // Get lowest cost next node, repeat until a path is found or if it is impossible to route
+                t_expansion_node exp_node;
                 is_impossible = try_expand_nodes_(intra_lb_nets_[idx], &exp_node, itarget, mode_status->expand_all_modes, verbosity);
 
                 if (is_impossible && !mode_status->expand_all_modes) {
@@ -588,7 +587,8 @@ bool ClusterRouter::try_intra_lb_route(int verbosity,
                     break;
                 }
 
-                if (exp_node.node_index == intra_lb_nets_[idx].terminals[itarget]) {
+                if (!is_impossible) {
+                    VTR_ASSERT(exp_node.node_index == intra_lb_nets_[idx].terminals[itarget]);
                     // Net terminal is routed, add this to the route tree, clear data structures, and keep going
                     is_impossible = add_to_rt_(intra_lb_nets_[idx].rt_tree, exp_node.node_index, idx);
                 }
