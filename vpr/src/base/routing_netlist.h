@@ -190,6 +190,14 @@ class RoutingNetlist {
         return clb_nlist_.pin_net_index(cluster_pin(pin_id));
     }
 
+    /// @brief Returns true if the connection to this (sink) pin is not routed.
+    bool pin_is_ignored(RoutingPinId pin_id) const {
+        if (is_flat()) {
+            return atom_nlist_.pin_is_ignored(atom_pin(pin_id));
+        }
+        return clb_nlist_.pin_is_ignored(cluster_pin(pin_id));
+    }
+
   public: // Nets
     /// @brief Returns the name of a net.
     const std::string& net_name(RoutingNetId net_id) const {
@@ -211,6 +219,14 @@ class RoutingNetlist {
     pin_range net_sinks(RoutingNetId net_id) const {
         pin_range pins_of_net = net_pins(net_id);
         return pin_range(pins_of_net.begin() + 1, pins_of_net.end());
+    }
+
+    /// @brief Returns the number of sinks of a net which are routed (not ignored); walks the sinks.
+    size_t net_num_routed_sinks(RoutingNetId net_id) const {
+        if (is_flat()) {
+            return atom_nlist_.net_num_routed_sinks(atom_net(net_id));
+        }
+        return clb_nlist_.net_num_routed_sinks(cluster_net(net_id));
     }
 
     /// @brief Returns the pin at the given index of a net (0 is the driver).

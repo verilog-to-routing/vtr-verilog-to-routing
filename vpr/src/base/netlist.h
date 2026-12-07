@@ -672,6 +672,9 @@ class Netlist {
     ///@brief Returns a (potentially empty) range consisting of net's sink pins
     pin_range net_sinks(const NetId net_id) const;
 
+    ///@brief Returns the number of sinks of a net which are routed (not ignored); walks the sinks
+    size_t net_num_routed_sinks(const NetId net_id) const;
+
     ///@brief Returns true if the net is driven by a constant pin (i.e. its value never changes)
     bool net_is_constant(const NetId net_id) const;
 
