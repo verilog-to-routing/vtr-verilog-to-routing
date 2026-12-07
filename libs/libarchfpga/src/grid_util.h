@@ -124,6 +124,6 @@ resolve_interposer_cut_locations(const DeviceGrid& grid,
  * @return The cut lines of each direct, indexed by direct index. The vector only extends to
  *         the largest direct index that is cut; directs past its end are never cut.
  */
-std::vector<DirectCutLines> resolve_direct_cut_lines(const DeviceGrid& grid,
-                                                     const t_grid_def& grid_def,
-                                                     vtr::FormulaParser& p);
+std::vector<DirectCutLines> resolve_direct_cut_locations(const DeviceGrid& grid,
+                                                         const t_grid_def& grid_def,
+                                                         vtr::FormulaParser& p);

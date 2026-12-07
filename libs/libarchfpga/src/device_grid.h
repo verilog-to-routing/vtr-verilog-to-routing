@@ -114,10 +114,10 @@ class DirectCutLines {
     bool is_link_cut(t_physical_tile_loc from, t_physical_tile_loc to) const;
 
     /// @brief Returns the horizontal cut lines of the given layer, sorted by position.
-    const std::vector<t_direct_cut_line>& horizontal_lines(int layer) const { return horizontal_[layer]; }
+    const std::vector<t_direct_cut_line>& horizontal_cutlines(int layer) const { return horizontal_cutlines_[layer]; }
 
     /// @brief Returns the vertical cut lines of the given layer, sorted by position.
-    const std::vector<t_direct_cut_line>& vertical_lines(int layer) const { return vertical_[layer]; }
+    const std::vector<t_direct_cut_line>& vertical_cutlines(int layer) const { return vertical_cutlines_[layer]; }
 
   private:
     /**
@@ -126,8 +126,8 @@ class DirectCutLines {
      */
     static bool lines_separate(const std::vector<t_direct_cut_line>& lines, int a, int b, int along_pos);
 
-    std::vector<std::vector<t_direct_cut_line>> horizontal_; ///< Horizontal cut lines [layer][i], sorted by loc
-    std::vector<std::vector<t_direct_cut_line>> vertical_;   ///< Vertical cut lines [layer][i], sorted by loc
+    std::vector<std::vector<t_direct_cut_line>> horizontal_cutlines_; ///< Horizontal cut lines [layer][i], sorted by loc
+    std::vector<std::vector<t_direct_cut_line>> vertical_cutlines_;   ///< Vertical cut lines [layer][i], sorted by loc
 };
 
 //TODO: All of the functions that use helper functions of this class should pass the layer_num to the functions, and the default value of layer_num should be deleted eventually.
@@ -394,7 +394,7 @@ class DeviceGrid {
 
     /// @brief Returns true if any <direct_cut> removes direct links on this device. Cached for speed:
     ///        callers can skip all direct cut checks when it is false.
-    bool has_direct_cuts() const { return has_direct_cuts_; }
+    bool has_direct_cuts() const;
 
     /// @brief Returns true if a <direct_cut> removes links of the direct with the given index
     ///        (in t_arch::directs) somewhere on this device.

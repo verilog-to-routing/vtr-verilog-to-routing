@@ -685,15 +685,15 @@ Grid Layout Example
 .. arch:tag:: <direct_cut directs="string list" x="expr" y="expr" repeat="expr" along_start="expr" along_end="expr" along_repeat="expr"/>
 
     :req_param directs: Space-separated names of ``<direct>`` entries (their ``name`` attribute in the ``<directlist>``, see :ref:`direct_interconnect`) whose links this cut removes. Every name must match a ``<direct>``.
-    :opt_param x: Position of a vertical cut line. Value is an expression (see :ref:`grid_expressions`); variables ``W`` and ``H`` are device width and height.
-    :opt_param y: Position of a horizontal cut line. Value is an expression (see :ref:`grid_expressions`); variables ``W`` and ``H`` are device width and height.
+    :opt_param x: Position of a vertical cut line. Value is an expression (see :ref:`grid_expressions`) allowing the use of variables such as ``W`` and ``H`` for device width and height.
+    :opt_param y: Position of a horizontal cut line. Value is an expression (see :ref:`grid_expressions`) allowing the use of variables such as ``W`` and ``H`` for device width and height.
     :opt_param repeat:
-        Repeats the cut every ``repeat`` grid units: cuts are placed at :math:`p + k*repeat` for :math:`k = 0, 1, 2, ...` while they are inside the device. Must be positive.
+        Repeats the cut every ``repeat`` grid units: cuts are placed at :math:`p + k*repeat` for :math:`k = 0, 1, 2, ...` while they are inside the device. Value must be positive.
 
         **Default:** no repetition
 
     :opt_param along_start:
-        First position (inclusive) along the cut line where the cut applies: a y-coordinate for an ``x`` cut, an x-coordinate for a ``y`` cut.
+        First position (inclusive) along the cut line where the cut applies: a y-coordinate for an ``x`` cut, an x-coordinate for a ``y`` cut. This (along with ``along_end`` and ``along_repeat``) can be used to describe partial cut lines that span only a portion of the full device height or width.
 
         **Default:** ``0``
 
@@ -703,14 +703,14 @@ Grid Layout Example
         **Default:** ``H-1`` for an ``x`` cut, ``W-1`` for a ``y`` cut
 
     :opt_param along_repeat:
-        Repeats the [``along_start``, ``along_end``] range every ``along_repeat`` units along the line. Must be positive.
+        Repeats the [``along_start``, ``along_end``] range every ``along_repeat`` units along the line. Value must be positive.
 
         **Default:** no repetition
 
     .. note:: Exactly one of the ``x`` or ``y`` attributes must be specified.
 
     Removes the links of the listed ``<direct>`` connections that cross a grid line.
-    This models dedicated chains (e.g. carry chains or DSP cascade chains) that stop at a boundary such as a clock-sector boundary, while the blocks on both sides keep their full functionality.
+    This models dedicated chains (e.g., carry chains or DSP cascade chains) that stop at a boundary such as a clock-sector boundary, while the blocks on both sides keep their full functionality.
     Tiles, pins, general routing and all other directs are unaffected; a direct cut only ever removes links.
     This tag may appear inside ``<auto_layout>``, ``<fixed_layout>`` and ``<layer>`` as a grid location tag, like ``<interposer_cut>``.
 
@@ -721,8 +721,9 @@ Grid Layout Example
     A cut line must not pass through a tile larger than 1x1 where it applies. Unlike interposer cuts, direct cuts are not moved automatically: such an architecture is reported as an error when the device grid is built.
     In an auto-sized layout, cut positions beyond the device are ignored.
 
-    Placement keeps every placement macro (e.g. a carry chain) built from a cut direct within an uncut span.
-    A chain longer than the longest uncut span cannot be placed: VPR stops with an error before placement, and the chain must be split during synthesis.
+    Placement must keep every placement macro (e.g. a carry chain) within an uncut span.
+    A chain longer than the longest uncut span cannot be placed. 
+    VPR stops with an error before placement, and the chain must be split during synthesis.
 
     Example: carry chains and DSP cascade chains that do not cross horizontal clock-sector boundaries every 40 rows:
 

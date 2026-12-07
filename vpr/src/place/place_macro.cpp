@@ -1016,6 +1016,78 @@ bool macro_spans_direct_cut(const t_pl_macro& pl_macro, const t_pl_loc& head_pos
     return false;
 }
 
+/**
+ * @brief Returns true if a macro member with the given block type can be placed at pos,
+ *        ignoring occupancy: pos is on the grid, at the root of a tile, and has a sub-tile
+ *        compatible with the block type. On devices with interposer cuts, pos must also be
+ *        on the same die as the macro's head member at head_pos.
+ */
+static bool macro_member_fits_at(const t_pl_loc& pos,
+                                 t_logical_block_type_ptr member_type,
+                                 const t_pl_loc& head_pos,
+                                 const DeviceGrid& grid) {
+    // On the grid
+    if (pos.x < 0 || pos.x >= static_cast<int>(grid.width())
+        || pos.y < 0 || pos.y >= static_cast<int>(grid.height())
+        || pos.layer < 0 || pos.layer >= static_cast<int>(grid.get_num_layers())) {
+        return false;
+    }
+
+    // At the root of a tile, on a sub-tile that accepts this block type
+    t_physical_tile_loc tile_loc(pos.x, pos.y, pos.layer);
+    if (!grid.is_root_location(tile_loc)) {
+        return false;
+    }
+    t_physical_tile_type_ptr tile_type = grid.get_physical_type(tile_loc);
+    if (pos.sub_tile < 0 || pos.sub_tile >= tile_type->capacity
+        || !is_sub_tile_compatible(tile_type, member_type, pos.sub_tile)) {
+        return false;
+    }
+
+    // On the same die as the head member: a macro cannot cross an interposer cut
+    if (grid.has_interposer_cuts()
+        && !grid.are_locs_on_same_die({head_pos.x, head_pos.y, head_pos.layer}, tile_loc)) {
+        return false;
+    }
+
+    return true;
+}
+
+/**
+ * @brief Returns the number of members of a macro, counted from the head, that can be placed
+ *        when the head member is at head_pos. Counting stops at the first member that does not
+ *        fit (see macro_member_fits_at()) or whose direct link from the previous member is
+ *        removed by a <direct_cut>.
+ */
+static size_t count_macro_members_placeable_at(const t_pl_macro& pl_macro,
+                                               const std::vector<t_logical_block_type_ptr>& member_types,
+                                               const t_pl_loc& head_pos,
+                                               const DeviceGrid& grid) {
+    const std::vector<t_pl_macro_member>& members = pl_macro.members;
+    // Member offsets are relative to the macro's base location; shift so the head lands at head_pos
+    const t_pl_loc base = head_pos - members[0].offset;
+
+    for (size_t imember = 0; imember < members.size(); imember++) {
+        if (!macro_member_fits_at(base + members[imember].offset, member_types[imember], head_pos, grid)) {
+            return imember;
+        }
+
+        // direct_links[imember - 1] links member imember - 1 to member imember
+        if (imember > 0 && grid.has_direct_cuts()) {
+            const t_pl_macro_direct_link& link = pl_macro.direct_links[imember - 1];
+            t_pl_loc from_pos = base + link.from_offset;
+            t_pl_loc to_pos = base + link.to_offset;
+            if (grid.is_direct_link_cut(link.direct_idx,
+                                        {from_pos.x, from_pos.y, from_pos.layer},
+                                        {to_pos.x, to_pos.y, to_pos.layer})) {
+                return imember;
+            }
+        }
+    }
+
+    return members.size();
+}
+
 size_t max_placeable_macro_members(const t_pl_macro& pl_macro,
                                    const std::vector<t_logical_block_type_ptr>& member_types,
                                    const DeviceGrid& grid) {
@@ -1024,81 +1096,29 @@ size_t max_placeable_macro_members(const t_pl_macro& pl_macro,
     if (members.empty()) {
         return 0;
     }
+    // Macros built from a <direct> link each member to the next one
+    VTR_ASSERT(pl_macro.direct_links.size() == members.size() - 1);
 
-    // Returns true if member imember, with the macro at base, is on a compatible tile on the
-    // same die as the head member
-    auto member_fits = [&](const t_pl_loc& base, size_t imember) {
-        t_pl_loc pos = base + members[imember].offset;
-        if (pos.x < 0 || pos.x >= static_cast<int>(grid.width())
-            || pos.y < 0 || pos.y >= static_cast<int>(grid.height())
-            || pos.layer < 0 || pos.layer >= static_cast<int>(grid.get_num_layers())) {
-            return false;
-        }
-        t_physical_tile_loc tile_loc(pos.x, pos.y, pos.layer);
-        if (!grid.is_root_location(tile_loc)) {
-            return false;
-        }
-        t_physical_tile_type_ptr tile_type = grid.get_physical_type(tile_loc);
-        if (pos.sub_tile < 0 || pos.sub_tile >= tile_type->capacity
-            || !is_sub_tile_compatible(tile_type, member_types[imember], pos.sub_tile)) {
-            return false;
-        }
-        if (grid.has_interposer_cuts()) {
-            t_pl_loc head = base + members[0].offset;
-            if (!grid.are_locs_on_same_die({head.x, head.y, head.layer}, tile_loc)) {
-                return false;
-            }
-        }
-        return true;
-    };
-
-    // Returns true if the link from member imember - 1 to member imember is not cut
-    auto link_uncut = [&](const t_pl_loc& base, size_t imember) {
-        if (!grid.has_direct_cuts()) {
-            return true;
-        }
-        for (const t_pl_macro_direct_link& link : pl_macro.direct_links) {
-            if (link.from_offset == members[imember - 1].offset && link.to_offset == members[imember].offset) {
-                t_pl_loc from_pos = base + link.from_offset;
-                t_pl_loc to_pos = base + link.to_offset;
-                return !grid.is_direct_link_cut(link.direct_idx,
-                                                {from_pos.x, from_pos.y, from_pos.layer},
-                                                {to_pos.x, to_pos.y, to_pos.layer});
-            }
-        }
-        return true;
-    };
-
-    // Try every head position: each root location and sub-tile the head member could be at.
-    // The base location is shifted by the head member's own offset (its sub-tile offset may
-    // be non-zero) so that the head member lands exactly there.
-    const t_pl_offset& head_offset = members[0].offset;
+    // Try the head member at every root location and sub-tile of the device, and keep the
+    // longest run of members that fits
     size_t longest = 0;
     for (const t_physical_tile_loc tile_loc : grid.all_locations()) {
         if (!grid.is_root_location(tile_loc)) {
             continue;
         }
+
         const int capacity = grid.get_physical_type(tile_loc)->capacity;
-        for (int head_sub_tile = 0; head_sub_tile < capacity; head_sub_tile++) {
-            t_pl_loc base(tile_loc.x - head_offset.x,
-                          tile_loc.y - head_offset.y,
-                          head_sub_tile - head_offset.sub_tile,
-                          tile_loc.layer_num - head_offset.layer);
+        for (int sub_tile = 0; sub_tile < capacity; sub_tile++) {
+            t_pl_loc head_pos(tile_loc.x, tile_loc.y, sub_tile, tile_loc.layer_num);
+            longest = std::max(longest, count_macro_members_placeable_at(pl_macro, member_types, head_pos, grid));
 
-            // Count the members that fit, in chain order, until one does not
-            size_t num_fit = 0;
-            while (num_fit < members.size()
-                   && member_fits(base, num_fit)
-                   && (num_fit == 0 || link_uncut(base, num_fit))) {
-                num_fit++;
-            }
-
-            longest = std::max(longest, num_fit);
+            // The whole macro fits: no need to look further
             if (longest == members.size()) {
                 return longest;
             }
         }
     }
+
     return longest;
 }
 

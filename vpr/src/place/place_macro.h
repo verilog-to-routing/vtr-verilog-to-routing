@@ -361,9 +361,8 @@ size_t max_placeable_macro_members(const t_pl_macro& pl_macro,
  * @brief Stops VPR with an error if a macro built from a <direct> cannot be placed anywhere
  *        because <direct_cut>s or interposer cuts leave no long enough span.
  *
- * Runs only on devices with direct cuts or interposer cuts, so that other devices behave as
- * before. Occupancy is not considered. Results are memoized by (direct, number of members,
- * member block types), since long designs have many identical chains.
+ * Runs only on devices with direct cuts or interposer cuts. Occupancy is not considered. 
+ * Results are memoized by (direct, number of members, member block types), since long designs have many identical chains.
  * The error names the macro head block, its length, the direct and the longest span available.
  */
 void check_place_macros_fit_device(const PlaceMacros& place_macros,

@@ -112,9 +112,9 @@ resolve_interposer_cut_locations(const DeviceGrid& grid,
     return {std::move(horizontal), std::move(vertical)};
 }
 
-std::vector<DirectCutLines> resolve_direct_cut_lines(const DeviceGrid& grid,
-                                                     const t_grid_def& grid_def,
-                                                     vtr::FormulaParser& p) {
+std::vector<DirectCutLines> resolve_direct_cut_locations(const DeviceGrid& grid,
+                                                         const t_grid_def& grid_def,
+                                                         vtr::FormulaParser& p) {
     const size_t num_layers = grid_def.layers.size();
     const int grid_w = grid.width();
     const int grid_h = grid.height();
