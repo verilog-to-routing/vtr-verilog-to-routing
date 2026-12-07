@@ -1,0 +1,9 @@
+%include "vpr_fixed_chan_width.txt"
+
+#Number of placement macros (carry chains), to show that the chains were placed as macros
+num_place_macros;vpr.out;Placement contains (\d+) placement macros
+
+#Early error for a chain longer than the longest span left by <direct_cut>s or interposer cuts:
+#the length of the rejected macro and the longest span available, in blocks
+unplaceable_macro_blocks;vpr.out;Placement macro '.*' \((\d+) blocks, direct '.*'\) cannot be placed
+longest_span_blocks;vpr.out;Placement macro .* cannot be placed: .* is (\d+) blocks\. The chain must be split during synthesis\.

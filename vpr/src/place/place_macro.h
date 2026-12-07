@@ -127,6 +127,7 @@
 
 class AtomLookup;
 class AtomNetlist;
+class DeviceGrid;
 
 /**
  * @struct t_pl_macro_member
@@ -139,9 +140,34 @@ struct t_pl_macro_member {
     t_pl_offset offset;
 };
 
+/**
+ * @struct t_pl_macro_direct_link
+ * @brief A dedicated <direct> link between two members of a placement macro.
+ *
+ * The link only exists where no <direct_cut> of the direct separates the two members,
+ * so every position where a macro may be placed must keep all its links uncut.
+ */
+struct t_pl_macro_direct_link {
+    ///@brief Offset, from the macro head, of the member that drives the link.
+    t_pl_offset from_offset;
+    ///@brief Offset, from the macro head, of the member that receives the link.
+    t_pl_offset to_offset;
+    ///@brief Index of the <direct> (in t_arch::directs) that implements the link.
+    int direct_idx = UNDEFINED;
+};
+
 struct t_pl_macro {
     ///@brief A vector of blocks in this macro [0:num_macro-1].
     std::vector<t_pl_macro_member> members;
+
+    ///@brief The <direct> (index in t_arch::directs) the macro was built from; UNDEFINED
+    ///       for relative placement macros.
+    int direct_idx = UNDEFINED;
+
+    ///@brief The direct links between members that must not be split by a <direct_cut>.
+    ///       For a macro built from a direct, these link each member to the next one. A
+    ///       relative placement macro holds the links of the chains it absorbed.
+    std::vector<t_pl_macro_direct_link> direct_links;
 
     ///@brief The relative placement macro this macro was built from; invalid
     ///       if the macro was derived from the architecture's direct connections.
@@ -301,3 +327,46 @@ class PlaceMacros {
     void alloc_and_load_idirect_from_blk_pin_(const std::vector<t_direct_inf>& directs,
                                               const std::vector<t_physical_tile_type>& physical_tile_types);
 };
+
+/**
+ * @brief Returns true if placing the macro with its head at head_pos would split one of
+ *        its direct links with a <direct_cut>.
+ *
+ * Every direct link of the macro (t_pl_macro::direct_links) is checked between the two
+ * member locations head_pos + offset. Returns false quickly if the device has no direct cuts.
+ * Member locations need not be on the grid: only their coordinates are compared to the cut lines.
+ */
+bool macro_spans_direct_cut(const t_pl_macro& pl_macro, const t_pl_loc& head_pos, const DeviceGrid& grid);
+
+/**
+ * @brief Returns the largest k such that the first k members of a macro can be placed together
+ *        somewhere on the device, ignoring occupancy and floorplanning.
+ *
+ * A head position places the first k members if each of them is on the grid, at the root of a
+ * tile with a sub-tile compatible with its block type, on the same die as the head (interposer
+ * cuts), and if no <direct_cut> splits a direct link between two of them. Links are assumed to
+ * be between consecutive members, as in macros built from a <direct>.
+ *
+ * @param pl_macro The macro; only its member offsets and direct links are used.
+ * @param member_types The logical block type of each member, in member order.
+ * @param grid The device grid.
+ * @return pl_macro.members.size() if the whole macro fits somewhere, otherwise the longest
+ *         placeable prefix (in members).
+ */
+size_t max_placeable_macro_members(const t_pl_macro& pl_macro,
+                                   const std::vector<t_logical_block_type_ptr>& member_types,
+                                   const DeviceGrid& grid);
+
+/**
+ * @brief Stops VPR with an error if a macro built from a <direct> cannot be placed anywhere
+ *        because <direct_cut>s or interposer cuts leave no long enough span.
+ *
+ * Runs only on devices with direct cuts or interposer cuts, so that other devices behave as
+ * before. Occupancy is not considered. Results are memoized by (direct, number of members,
+ * member block types), since long designs have many identical chains.
+ * The error names the macro head block, its length, the direct and the longest span available.
+ */
+void check_place_macros_fit_device(const PlaceMacros& place_macros,
+                                   const ClusteredNetlist& clb_nlist,
+                                   const DeviceGrid& grid,
+                                   const std::vector<t_direct_inf>& directs);

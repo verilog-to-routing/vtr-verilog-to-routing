@@ -3,6 +3,8 @@
 #include <string>
 #include <vector>
 #include <cmath>
+#include <string_view>
+#include <unordered_map>
 #include "vtr_bimap.h"
 #include "vtr_ndmatrix.h"
 #include "physical_types.h"
@@ -56,6 +58,76 @@ struct t_die_region {
     short layer;
 
     auto operator<=>(const t_die_region&) const = default;
+};
+
+/**
+ * @brief Positions along a direct cut line where the cut applies.
+ *
+ * A position p is in the range if start <= p <= end, or, when the range repeats,
+ * if p >= start and (p - start) mod repeat <= end - start.
+ */
+struct t_direct_cut_along_range {
+    int start = 0;  ///< First position (inclusive) of the range
+    int end = 0;    ///< Last position (inclusive) of the (first instance of the) range
+    int repeat = 0; ///< Period of the range along the line; 0 if the range is not repeated
+
+    /// @brief Returns true if the cut applies at position pos along the line.
+    bool contains(int pos) const;
+};
+
+/**
+ * @brief One resolved line of a <direct_cut>.
+ *
+ * The line lies between rows (for a horizontal cut) or columns (for a vertical cut)
+ * loc and loc + 1, and removes direct links only where the crossing point is in `along`.
+ */
+struct t_direct_cut_line {
+    int loc = 0;                    ///< The cut lies between rows/columns loc and loc + 1
+    t_direct_cut_along_range along; ///< Positions along the line (x for a horizontal cut, y for a vertical one) where the cut applies
+};
+
+/**
+ * @brief The resolved cut lines of one <direct>, on every layer of the device.
+ *
+ * A link of the direct from a driving tile rooted at `from` to the receiving tile rooted
+ * at `to` is cut if a horizontal line at c has min(from.y, to.y) <= c < max(from.y, to.y)
+ * and applies at column from.x, or a vertical line at c has min(from.x, to.x) <= c < max(from.x, to.x)
+ * and applies at row from.y. This also covers offsets larger than one and diagonal directs.
+ */
+class DirectCutLines {
+  public:
+    DirectCutLines() = default;
+
+    /// @brief Creates an empty set of cut lines for a device with num_layers layers.
+    explicit DirectCutLines(size_t num_layers);
+
+    /// @brief Adds a cut line on the given layer. Call sort_lines() once all lines are added.
+    void add_line(int layer, e_interposer_cut_type dim, const t_direct_cut_line& line);
+
+    /// @brief Sorts the lines of each layer by position, as is_link_cut() requires.
+    void sort_lines();
+
+    /// @brief Returns true if there is no cut line on any layer.
+    bool empty() const;
+
+    /// @brief Returns true if a cut line separates the root locations from and to (see the class comment).
+    bool is_link_cut(t_physical_tile_loc from, t_physical_tile_loc to) const;
+
+    /// @brief Returns the horizontal cut lines of the given layer, sorted by position.
+    const std::vector<t_direct_cut_line>& horizontal_lines(int layer) const { return horizontal_[layer]; }
+
+    /// @brief Returns the vertical cut lines of the given layer, sorted by position.
+    const std::vector<t_direct_cut_line>& vertical_lines(int layer) const { return vertical_[layer]; }
+
+  private:
+    /**
+     * @brief Returns true if one of the lines (sorted by loc) separates positions a and b
+     *        and applies at position along_pos along the line.
+     */
+    static bool lines_separate(const std::vector<t_direct_cut_line>& lines, int a, int b, int along_pos);
+
+    std::vector<std::vector<t_direct_cut_line>> horizontal_; ///< Horizontal cut lines [layer][i], sorted by loc
+    std::vector<std::vector<t_direct_cut_line>> vertical_;   ///< Vertical cut lines [layer][i], sorted by loc
 };
 
 //TODO: All of the functions that use helper functions of this class should pass the layer_num to the functions, and the default value of layer_num should be deleted eventually.
@@ -320,6 +392,31 @@ class DeviceGrid {
     /// of those functions might look something like this: {{}} which is technically not empty.
     bool has_interposer_cuts() const;
 
+    /// @brief Returns true if any <direct_cut> removes direct links on this device. Cached for speed:
+    ///        callers can skip all direct cut checks when it is false.
+    bool has_direct_cuts() const { return has_direct_cuts_; }
+
+    /// @brief Returns true if a <direct_cut> removes links of the direct with the given index
+    ///        (in t_arch::directs) somewhere on this device.
+    bool has_direct_cuts(int direct_idx) const {
+        return direct_idx >= 0 && direct_idx < static_cast<int>(direct_cuts_.size()) && !direct_cuts_[direct_idx].empty();
+    }
+
+    /**
+     * @brief Returns true if the link of a <direct> from the driving tile rooted at `from` to the
+     *        receiving tile rooted at `to` is removed by a <direct_cut>.
+     *
+     * This is the fast query: direct_idx is the index of the direct in t_arch::directs.
+     * See DirectCutLines for the exact rule.
+     */
+    bool is_direct_link_cut(int direct_idx, t_physical_tile_loc from, t_physical_tile_loc to) const;
+
+    /**
+     * @brief Same as the index-based is_direct_link_cut(), with the direct given by its name.
+     *        Returns false for a direct that no <direct_cut> lists.
+     */
+    bool is_direct_link_cut(std::string_view direct_name, t_physical_tile_loc from, t_physical_tile_loc to) const;
+
     /**
      * @brief Returns if two locations loc_a and loc_b are on the same die, usable on 2D, 2.5D and 3D architectures.
      */
@@ -407,6 +504,16 @@ class DeviceGrid {
 
     /// @brief True if the device has any interposer cuts. Cached for speed.
     bool has_interposer_cuts_;
+
+    /// @brief Resolved <direct_cut> lines, indexed by direct index (t_arch::directs). Directs
+    ///        beyond the end of the vector, or with empty lines, are never cut.
+    std::vector<DirectCutLines> direct_cuts_;
+
+    /// @brief Direct index of each direct listed by a <direct_cut>, for the name-based query.
+    std::unordered_map<std::string, int> direct_cut_idx_by_name_;
+
+    /// @brief True if any <direct_cut> removes direct links on this device. Cached for speed.
+    bool has_direct_cuts_ = false;
 
     /// @brief True if the grid dimensions are fixed by an externally provided RR graph.
     /// When set, device grid creator returns this grid unchanged rather than

@@ -8,6 +8,7 @@
 #include "interposer_types.h"
 
 class DeviceGrid;
+class DirectCutLines;
 struct t_grid_def;
 
 namespace vtr {
@@ -108,3 +109,21 @@ std::pair<std::vector<std::vector<int>>, std::vector<std::vector<int>>>
 resolve_interposer_cut_locations(const DeviceGrid& grid,
                                  const t_grid_def& grid_def,
                                  vtr::FormulaParser& p);
+
+/**
+ * @brief Evaluates the formulas of every <direct_cut> of grid_def into concrete cut lines.
+ *
+ * A cut at p with repeat r gives lines at p, p + r, p + 2r, ... while they are inside the
+ * device (p + k*r <= W-2 or H-2). Reports an architecture error if the first line is outside
+ * the device, if a repeat period is not positive, or if a line passes through a tile larger
+ * than 1x1 at a position where the cut applies (direct cuts are never moved automatically).
+ *
+ * The direct names of every cut must already be resolved to direct indices
+ * (t_direct_cut_inf::direct_indices).
+ *
+ * @return The cut lines of each direct, indexed by direct index. The vector only extends to
+ *         the largest direct index that is cut; directs past its end are never cut.
+ */
+std::vector<DirectCutLines> resolve_direct_cut_lines(const DeviceGrid& grid,
+                                                     const t_grid_def& grid_def,
+                                                     vtr::FormulaParser& p);

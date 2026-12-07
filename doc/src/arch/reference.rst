@@ -680,6 +680,65 @@ Grid Layout Example
         
         An example of how specifying interposers in VTR works. Connections between the two sides of a cut are first severed after which the two sides are reconnected using scatter_gather patterns. In this example the length of the sg_link wire used is 3. Note that there are 'num' of each pattern at each switchblock location.
 
+.. _arch_direct_cut:
+
+.. arch:tag:: <direct_cut directs="string list" x="expr" y="expr" repeat="expr" along_start="expr" along_end="expr" along_repeat="expr"/>
+
+    :req_param directs: Space-separated names of ``<direct>`` entries (their ``name`` attribute in the ``<directlist>``, see :ref:`direct_interconnect`) whose links this cut removes. Every name must match a ``<direct>``.
+    :opt_param x: Position of a vertical cut line. Value is an expression (see :ref:`grid_expressions`); variables ``W`` and ``H`` are device width and height.
+    :opt_param y: Position of a horizontal cut line. Value is an expression (see :ref:`grid_expressions`); variables ``W`` and ``H`` are device width and height.
+    :opt_param repeat:
+        Repeats the cut every ``repeat`` grid units: cuts are placed at :math:`p + k*repeat` for :math:`k = 0, 1, 2, ...` while they are inside the device. Must be positive.
+
+        **Default:** no repetition
+
+    :opt_param along_start:
+        First position (inclusive) along the cut line where the cut applies: a y-coordinate for an ``x`` cut, an x-coordinate for a ``y`` cut.
+
+        **Default:** ``0``
+
+    :opt_param along_end:
+        Last position (inclusive) along the cut line where the cut applies.
+
+        **Default:** ``H-1`` for an ``x`` cut, ``W-1`` for a ``y`` cut
+
+    :opt_param along_repeat:
+        Repeats the [``along_start``, ``along_end``] range every ``along_repeat`` units along the line. Must be positive.
+
+        **Default:** no repetition
+
+    .. note:: Exactly one of the ``x`` or ``y`` attributes must be specified.
+
+    Removes the links of the listed ``<direct>`` connections that cross a grid line.
+    This models dedicated chains (e.g. carry chains or DSP cascade chains) that stop at a boundary such as a clock-sector boundary, while the blocks on both sides keep their full functionality.
+    Tiles, pins, general routing and all other directs are unaffected; a direct cut only ever removes links.
+    This tag may appear inside ``<auto_layout>``, ``<fixed_layout>`` and ``<layer>`` as a grid location tag, like ``<interposer_cut>``.
+
+    As for ``<interposer_cut>``, a cut at ``y = c`` lies between rows ``c`` and ``c + 1`` (and a cut at ``x = c`` between columns ``c`` and ``c + 1``), so valid positions are ``0 <= c <= H-2`` (``W-2``).
+    A link of a direct from the driving tile rooted at ``(x, y)`` to the receiving tile rooted at ``(x + x_offset, y + y_offset)`` is removed if a cut listing that direct separates the two root locations, i.e. ``min(y, y + y_offset) <= c < max(y, y + y_offset)`` for a horizontal cut, and the cut applies at the driving tile's column ``x`` (``along_*``).
+    Vertical cuts are analogous. Offsets larger than one are covered by the same rule.
+
+    A cut line must not pass through a tile larger than 1x1 where it applies. Unlike interposer cuts, direct cuts are not moved automatically: such an architecture is reported as an error when the device grid is built.
+    In an auto-sized layout, cut positions beyond the device are ignored.
+
+    Placement keeps every placement macro (e.g. a carry chain) built from a cut direct within an uncut span.
+    A chain longer than the longest uncut span cannot be placed: VPR stops with an error before placement, and the chain must be split during synthesis.
+
+    Example: carry chains and DSP cascade chains that do not cross horizontal clock-sector boundaries every 40 rows:
+
+    .. code-block:: xml
+
+        <directlist>
+          <direct name="carry"   from_pin="clb.cout"     to_pin="clb.cin"     x_offset="0" y_offset="-1" z_offset="0"/>
+          <direct name="cascade" from_pin="dsp.chainout" to_pin="dsp.chainin" x_offset="0" y_offset="-4" z_offset="0"/>
+        </directlist>
+
+        <auto_layout aspect_ratio="1.0">
+          ...
+          <!-- boundaries between rows 40/41, 80/81, ... -->
+          <direct_cut directs="carry cascade" y="40" repeat="40"/>
+        </auto_layout>
+
 .. _arch_device_info:
 
 FPGA Device Information
@@ -2784,6 +2843,9 @@ The ``<direct>`` tag and its contents are described below.
 
     Describes a dedicated connection between two complex block pins that skips general interconnect.
     This is useful for describing structures such as carry chains as well as adjacent neighbour connections.
+
+    A direct exists at every grid location where the driving tile has a tile of the receiving type at the given offset.
+    To remove its links across selected grid lines (e.g. clock-sector boundaries), use ``<direct_cut>`` in the layout (see :ref:`arch_direct_cut`).
 
     The ``from_side`` and ``to_side`` options can usually be left unspecified.
     However they can be used to explicitly control how direct connections to physically equivalent pins (which may appear on multiple sides) are handled.

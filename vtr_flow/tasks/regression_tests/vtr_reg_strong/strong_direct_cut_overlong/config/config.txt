@@ -1,0 +1,33 @@
+##############################################
+# Configuration file for running experiments
+##############################################
+# Chains (3 clb) longer than the longest span left by cuts every 4 rows (2 clb) must be
+# rejected before placement, with the length of the chain and of the longest span (parsed
+# from the error message and checked against the golden results). The cuts are made either
+# by <direct_cut> or by interposer cuts.
+
+# Path to directory of circuits to use
+circuits_dir=benchmarks/microbenchmarks
+
+# Path to directory of architectures to use
+archs_dir=arch/timing
+
+# Add circuits to list to sweep
+circuit_list_add=adder_chains.blif
+
+# Add architectures to list to sweep
+arch_list_add=soft_fpu_arch_timing_chain_direct_cut.xml
+
+# Parse info and how to parse
+parse_file=vpr_direct_cut.txt
+
+# How to parse QoR info
+qor_parse_file=qor_standard.txt
+
+# Pass requirements
+pass_requirements_file=pass_requirements_direct_cut.txt
+
+# Script parameters
+script_params_common=-starting_stage vpr --route_chan_width 40 --pack --place -expect_fail "Executable vpr failed"
+script_params_list_add=--device direct_cut_4
+script_params_list_add=--device interposer_cut_4

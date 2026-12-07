@@ -28,6 +28,17 @@ DeviceGrid::DeviceGrid(const t_grid_def& grid_def,
     }
     has_interposer_cuts_ = check_if_grid_has_interposer_cuts(*this);
 
+    // Evaluate the <direct_cut> formulas now that W and H are known
+    direct_cuts_ = resolve_direct_cut_lines(*this, grid_def, p);
+    has_direct_cuts_ = std::ranges::any_of(direct_cuts_, [](const DirectCutLines& lines) noexcept { return !lines.empty(); });
+    for (const t_layer_def& layer_def : grid_def.layers) {
+        for (const t_direct_cut_inf& cut_inf : layer_def.direct_cuts) {
+            for (size_t i = 0; i < cut_inf.direct_names.size(); i++) {
+                direct_cut_idx_by_name_.emplace(cut_inf.direct_names[i], cut_inf.direct_indices[i]);
+            }
+        }
+    }
+
     count_instances();
 
     initialize_multi_die_data_structures();
@@ -161,6 +172,22 @@ bool DeviceGrid::has_interposer_cuts() const {
     return has_interposer_cuts_;
 }
 
+bool DeviceGrid::is_direct_link_cut(int direct_idx, t_physical_tile_loc from, t_physical_tile_loc to) const {
+    // Directs that no <direct_cut> lists are past the end of direct_cuts_
+    if (direct_idx < 0 || direct_idx >= static_cast<int>(direct_cuts_.size())) {
+        return false;
+    }
+    return direct_cuts_[direct_idx].is_link_cut(from, to);
+}
+
+bool DeviceGrid::is_direct_link_cut(std::string_view direct_name, t_physical_tile_loc from, t_physical_tile_loc to) const {
+    auto it = direct_cut_idx_by_name_.find(std::string(direct_name));
+    if (it == direct_cut_idx_by_name_.end()) {
+        return false;
+    }
+    return is_direct_link_cut(it->second, from, to);
+}
+
 bool DeviceGrid::are_locs_on_same_die(t_physical_tile_loc loc_a, t_physical_tile_loc loc_b) const {
     const DeviceDieId first_id = die_id_matrix_[loc_a.layer_num][loc_a.x][loc_a.y];
     const DeviceDieId second_id = die_id_matrix_[loc_b.layer_num][loc_b.x][loc_b.y];
@@ -217,4 +244,69 @@ size_t DeviceGrid::get_die_count() const {
     }
 
     return die_count;
+}
+
+bool t_direct_cut_along_range::contains(int pos) const {
+    if (pos < start) {
+        return false;
+    }
+    if (repeat <= 0) {
+        return pos <= end;
+    }
+    // Repeated range: [start, end], [start + repeat, end + repeat], ...
+    return (pos - start) % repeat <= end - start;
+}
+
+DirectCutLines::DirectCutLines(size_t num_layers)
+    : horizontal_(num_layers)
+    , vertical_(num_layers) {}
+
+void DirectCutLines::add_line(int layer, e_interposer_cut_type dim, const t_direct_cut_line& line) {
+    VTR_ASSERT(layer >= 0 && layer < static_cast<int>(horizontal_.size()));
+    if (dim == e_interposer_cut_type::HORZ) {
+        horizontal_[layer].push_back(line);
+    } else {
+        VTR_ASSERT(dim == e_interposer_cut_type::VERT);
+        vertical_[layer].push_back(line);
+    }
+}
+
+void DirectCutLines::sort_lines() {
+    auto by_loc = [](const t_direct_cut_line& a, const t_direct_cut_line& b) noexcept { return a.loc < b.loc; };
+    for (std::vector<t_direct_cut_line>& layer_lines : horizontal_) {
+        std::ranges::stable_sort(layer_lines, by_loc);
+    }
+    for (std::vector<t_direct_cut_line>& layer_lines : vertical_) {
+        std::ranges::stable_sort(layer_lines, by_loc);
+    }
+}
+
+bool DirectCutLines::empty() const {
+    auto layer_is_empty = [](const std::vector<t_direct_cut_line>& layer_lines) noexcept { return layer_lines.empty(); };
+    return std::ranges::all_of(horizontal_, layer_is_empty) && std::ranges::all_of(vertical_, layer_is_empty);
+}
+
+bool DirectCutLines::lines_separate(const std::vector<t_direct_cut_line>& lines, int a, int b, int along_pos) {
+    const int low = std::min(a, b);
+    const int high = std::max(a, b);
+    // The lines between low and high are those with low <= loc < high
+    auto it = std::ranges::lower_bound(lines, low, std::less<>{}, &t_direct_cut_line::loc);
+    for (; it != lines.end() && it->loc < high; ++it) {
+        if (it->along.contains(along_pos)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool DirectCutLines::is_link_cut(t_physical_tile_loc from, t_physical_tile_loc to) const {
+    // Directs connect tiles on the same layer
+    VTR_ASSERT_SAFE(from.layer_num == to.layer_num);
+    const int layer = from.layer_num;
+    if (layer < 0 || layer >= static_cast<int>(horizontal_.size())) {
+        return false;
+    }
+    // A horizontal line is crossed at the column of the driving tile, a vertical line at its row
+    return lines_separate(horizontal_[layer], from.y, to.y, from.x)
+           || lines_separate(vertical_[layer], from.x, to.x, from.y);
 }
