@@ -585,7 +585,8 @@ void print_wirelen_prob_dist(const RoutingNetlist& net_list) {
              *  if two_point_length = 1.9, add 0.9 of the pins to prob_dist[2] and *
              *  only 0.1 to prob_dist[1].                                          */
 
-            int num_sinks = cluster_ctx.clb_nlist.net_sinks(net_id).size();
+            // The ignored sinks of a routed net are not routed and add no length
+            int num_sinks = cluster_ctx.clb_nlist.net_num_routed_sinks(net_id);
             VTR_ASSERT(num_sinks > 0);
 
             two_point_length = (float)length / (float)(num_sinks);
@@ -660,8 +661,9 @@ void print_lambda() {
             for (int ipin = 0; ipin < type->num_pins; ipin++) {
                 if (get_pin_type_from_pin_physical_num(type, ipin) == e_pin_type::RECEIVER) {
                     ClusterNetId net_id = cluster_ctx.clb_nlist.block_net(blk_id, ipin);
-                    if (net_id != ClusterNetId::INVALID())                 /* Pin is connected? */
-                        if (!cluster_ctx.clb_nlist.net_is_ignored(net_id)) /* Not a global clock */
+                    // Count the pin if it is connected and its connection is routed (not a global clock)
+                    if (net_id != ClusterNetId::INVALID())
+                        if (!cluster_ctx.clb_nlist.pin_is_ignored(cluster_ctx.clb_nlist.block_pin(blk_id, ipin)))
                             num_inputs_used++;
                 }
             }
