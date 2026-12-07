@@ -19,6 +19,7 @@
 #include "vtr_vector.h"
 
 #include <ranges>
+#include <unordered_map>
 #include <utility>
 
 #if defined(VPR_USE_TBB)
@@ -67,8 +68,19 @@ static t_clb_opins_used alloc_and_load_clb_opins_used_locally();
 
 static void adjust_one_rr_occ_and_acc_cost(RRNodeId inode, int add_or_sub, float acc_fac);
 
+/**
+ * @brief Returns the ignored sinks of the nets which are routed but have such sinks
+ */
+static std::unordered_map<RoutingNetId, vtr::dynamic_bitset<>> load_net_ignored_sinks(const RoutingNetlist& net_list);
+
 static vtr::vector<RoutingNetId, uint8_t> load_is_clock_net(const RoutingNetlist& net_list,
-                                                            const LogicalModels& models);
+                                                            const LogicalModels& models,
+                                                            const std::unordered_map<RoutingNetId, vtr::dynamic_bitset<>>& net_ignored_sinks);
+
+/** @brief Returns true if a routed sink drives a non-I/O clock pin or the net originates from a clock-generator port. */
+static bool is_clock_net_on_routed_sinks(const RoutingNetlist& net_list,
+                                         RoutingNetId net_id,
+                                         const vtr::dynamic_bitset<>& ignored_sinks);
 
 /**
  * @brief If a bounding box crosses an interposer cut, expand it to
@@ -308,7 +320,8 @@ void init_route_structs(const RoutingNetlist& net_list,
                                                        device_ctx.grid,
                                                        net_list);
 
-    route_ctx.is_clock_net = load_is_clock_net(net_list, device_ctx.arch->models);
+    route_ctx.net_ignored_sinks = load_net_ignored_sinks(net_list);
+    route_ctx.is_clock_net = load_is_clock_net(net_list, device_ctx.arch->models, route_ctx.net_ignored_sinks);
     route_ctx.route_bb = load_route_bb(net_list, bb_factor);
     route_ctx.rr_blk_source = load_rr_clb_sources(device_ctx.rr_graph,
                                                   net_list);
@@ -607,18 +620,86 @@ static vtr::vector<RoutingBlockId, std::vector<RRNodeId>> load_rr_clb_sources(co
     return rr_blk_source;
 }
 
+static std::unordered_map<RoutingNetId, vtr::dynamic_bitset<>> load_net_ignored_sinks(const RoutingNetlist& net_list) {
+    std::unordered_map<RoutingNetId, vtr::dynamic_bitset<>> net_ignored_sinks;
+
+    for (RoutingNetId net_id : net_list.nets()) {
+        if (net_list.net_is_ignored(net_id)) {
+            continue;
+        }
+
+        size_t num_sinks = net_list.net_sinks(net_id).size();
+        for (RoutingPinId pin_id : net_list.net_sinks(net_id)) {
+            if (!net_list.pin_is_ignored(pin_id)) {
+                continue;
+            }
+            vtr::dynamic_bitset<>& ignored_sinks = net_ignored_sinks.try_emplace(net_id, num_sinks + 1).first->second;
+            ignored_sinks.set(net_list.pin_net_index(pin_id), true);
+        }
+    }
+
+    return net_ignored_sinks;
+}
+
 static vtr::vector<RoutingNetId, uint8_t> load_is_clock_net(const RoutingNetlist& net_list,
-                                                            const LogicalModels& models) {
+                                                            const LogicalModels& models,
+                                                            const std::unordered_map<RoutingNetId, vtr::dynamic_bitset<>>& net_ignored_sinks) {
     vtr::vector<RoutingNetId, uint8_t> is_clock_net(net_list.nets().size());
 
     auto& atom_ctx = g_vpr_ctx.atom();
     std::set<AtomNetId> clock_nets = find_netlist_physical_clock_nets(atom_ctx.netlist(), models);
 
     for (RoutingNetId net_id : net_list.nets()) {
-        is_clock_net[net_id] = clock_nets.contains(net_list.atom_net(net_id));
+        auto ignored_sinks = net_ignored_sinks.find(net_id);
+        if (ignored_sinks == net_ignored_sinks.end()) {
+            is_clock_net[net_id] = clock_nets.contains(net_list.atom_net(net_id));
+        } else {
+            // The ignored sinks of a net which is routed do not make it a clock net
+            is_clock_net[net_id] = is_clock_net_on_routed_sinks(net_list, net_id, ignored_sinks->second);
+        }
     }
 
     return is_clock_net;
+}
+
+static bool is_clock_net_on_routed_sinks(const RoutingNetlist& net_list,
+                                         RoutingNetId net_id,
+                                         const vtr::dynamic_bitset<>& ignored_sinks) {
+    const AtomNetlist& atom_nlist = g_vpr_ctx.atom().netlist();
+
+    // The driver is on a clock-generator port
+    AtomPinId driver_pin = atom_nlist.net_driver(net_list.atom_net(net_id));
+    if (driver_pin.is_valid() && atom_nlist.block_type(atom_nlist.pin_block(driver_pin)) == AtomBlockType::BLOCK) {
+        const t_model_ports* driver_port_model = atom_nlist.port_model(atom_nlist.pin_port(driver_pin));
+        if (driver_port_model != nullptr && driver_port_model->is_clock) {
+            return true;
+        }
+    }
+
+    // A routed sink reaches a clock pin
+    for (RoutingPinId pin_id : net_list.net_sinks(net_id)) {
+        if (ignored_sinks.get(net_list.pin_net_index(pin_id))) {
+            continue;
+        }
+
+        std::vector<AtomPinId> sink_atom_pins;
+        if (net_list.is_flat()) {
+            sink_atom_pins.push_back(net_list.atom_pin(pin_id));
+        } else {
+            const ClusteredNetlist& clb_nlist = g_vpr_ctx.clustering().clb_nlist;
+            ClusterPinId clb_pin = net_list.cluster_pin(pin_id);
+            sink_atom_pins = find_clb_pin_sink_atom_pins(clb_nlist.pin_block(clb_pin), clb_nlist.pin_logical_index(clb_pin));
+        }
+
+        for (AtomPinId atom_pin : sink_atom_pins) {
+            if (atom_nlist.block_type(atom_nlist.pin_block(atom_pin)) == AtomBlockType::BLOCK
+                && atom_nlist.pin_port_type(atom_pin) == PortType::CLOCK) {
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 static void expand_route_bb_to_interposer_cut_bounds(const DeviceContext& device_ctx,

@@ -1421,6 +1421,7 @@ static void free_routing() {
     routing_ctx.route_trees.clear();
     routing_ctx.trace_nodes.clear();
     routing_ctx.net_rr_terminals.clear();
+    routing_ctx.net_ignored_sinks.clear();
     routing_ctx.rr_blk_source.clear();
     routing_ctx.rr_blk_source.clear();
     routing_ctx.rr_node_route_inf.clear();

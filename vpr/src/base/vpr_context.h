@@ -15,6 +15,7 @@
 #include "user_route_constraints.h"
 #include "vpr_types.h"
 #include "vtr_cache.h"
+#include "vtr_dynamic_bitset.h"
 #include "vtr_optional.h"
 #include "vtr_vector.h"
 #include "vtr_vector_map.h"
@@ -596,6 +597,9 @@ struct RoutingContext : public Context {
     vtr::vector<RoutingNetId, std::vector<RRNodeId>> net_rr_terminals; /* [0..num_nets-1][0..num_pins-1] */
 
     vtr::vector<RoutingNetId, uint8_t> is_clock_net; /* [0..num_nets-1] */
+
+    ///@brief Unrouted sinks of routed nets; read-only during routing.
+    std::unordered_map<RoutingNetId, vtr::dynamic_bitset<>> net_ignored_sinks;
 
     vtr::vector<RoutingBlockId, std::vector<RRNodeId>> rr_blk_source; /* [0..num_blocks-1][0..num_class-1] */
 
