@@ -25,8 +25,10 @@
           bumps/LAB (num=6 per direction: 6 outgoing + 6 incoming).
 
     Interposer Delay Model (Caveat):
-    - Interposer wire driver delays are evaluated from quadratic curves fitted
-      to the Hecate 2.5D SPICE tables (int_delay_curves.json) as a function of
+    - Interposer wire driver delays are evaluated from int_delay_curves.json:
+      a fixed distributed-RC wire term 0.38*r*c*L_um^2 (r = 0.8676 ohm/um,
+      c = 0.0002 pF/um) plus a linear fit to the remaining Hecate 2.5D Max_L34 SPICE
+      delay, as a function of
       physical wire length L_um = 150 + 90 * L_tiles (90 um/tile for Stratix IV,
       150 um die gap), originally modeled for a 45nm passive interposer (ITRS
       2005) with a 7nm active die at 10um and 5um pitches.
@@ -5116,11 +5118,11 @@
     <switch type="mux" name="ipin_cblock" R="2231.5" Cout="0." Cin="1.47e-15" Tdel="0e0" mux_trans_size="1.222260" buf_size="auto"/>
     <!-- Interposer wire driver (reuses Hecate 10um SPICE delays for >10um bumps; see header comment) -->
     <switch type="mux" name="L20_int_driver_40um_bump_unidir" R="0.0" Cout="0.0" Cin="0.0" mux_trans_size="0" buf_size="0">
-      <Tdel num_inputs="64" delay="605.0e-12"/>
-      <Tdel num_inputs="32" delay="560.4e-12"/>
-      <Tdel num_inputs="16" delay="502.0e-12"/>
-      <Tdel num_inputs="8" delay="743.9e-12"/>
-      <Tdel num_inputs="4" delay="797.3e-12"/>
+      <Tdel num_inputs="64" delay="718.5e-12"/>
+      <Tdel num_inputs="32" delay="684.2e-12"/>
+      <Tdel num_inputs="16" delay="669.4e-12"/>
+      <Tdel num_inputs="8" delay="699.0e-12"/>
+      <Tdel num_inputs="4" delay="698.3e-12"/>
     </switch>
   </switchlist>
   <segmentlist>
