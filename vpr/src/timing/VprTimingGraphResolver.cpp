@@ -319,7 +319,7 @@ void VprTimingGraphResolver::get_detailed_interconnect_components(std::vector<ta
     // to the min net delay of the edge.
     const RouteTree& tree = route_ctx.route_trees[net_id].value();
     std::optional<RouteTree> min_delay_tree;
-    if (delay_calc_.routing_delay_type(delay_type) == DelayType::MIN) {
+    if (delay_type == DelayType::MIN) {
         min_delay_tree.emplace(tree);
         min_delay_tree->reload_timing(vtr::nullopt, DelayType::MIN);
     }
