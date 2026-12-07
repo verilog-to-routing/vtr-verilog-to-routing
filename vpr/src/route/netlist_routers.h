@@ -14,7 +14,6 @@
  * NetlistRouter-derived class is still a NetlistRouter, so that is transparent to the user
  * of this interface. */
 
-#include <unordered_map>
 #include <vector>
 #include "routing_netlist.h"
 #include "NetPinTimingInvalidator.h"
@@ -25,7 +24,6 @@
 #include "heap_type.h"
 #include "routing_predictor.h"
 #include "route_budgets.h"
-#include "vtr_dynamic_bitset.h"
 #include "router_stats.h"
 #include "timing_info.h"
 #include "vpr_net_pins_matrix.h"
@@ -90,7 +88,6 @@ inline std::unique_ptr<NetlistRouter> make_netlist_router_with_heap(
     route_budgets& budgeting_inf,
     const RoutingPredictor& routing_predictor,
     const vtr::vector<RoutingNetId, t_net_choke_points>& choking_spots,
-    const std::unordered_map<RoutingNetId, vtr::dynamic_bitset<>>& net_ignored_sinks,
     int route_verbosity) {
     if (router_opts.router_algorithm == e_router_algorithm::TIMING_DRIVEN) {
         return std::make_unique<SerialNetlistRouter<HeapType>>(
@@ -152,7 +149,6 @@ inline std::unique_ptr<NetlistRouter> make_netlist_router_with_heap(
             budgeting_inf,
             routing_predictor,
             choking_spots,
-            net_ignored_sinks,
             route_verbosity);
 #else
         VPR_FATAL_ERROR(VPR_ERROR_ROUTE, "VPR isn't compiled with TBB support required for parallel routing");
@@ -178,7 +174,6 @@ inline std::unique_ptr<NetlistRouter> make_netlist_router(
     route_budgets& budgeting_inf,
     const RoutingPredictor& routing_predictor,
     const vtr::vector<RoutingNetId, t_net_choke_points>& choking_spots,
-    const std::unordered_map<RoutingNetId, vtr::dynamic_bitset<>>& net_ignored_sinks,
     int route_verbosity) {
     if (router_opts.router_heap == e_heap_type::BINARY_HEAP) {
         return make_netlist_router_with_heap<BinaryHeap>(
@@ -193,7 +188,6 @@ inline std::unique_ptr<NetlistRouter> make_netlist_router(
             budgeting_inf,
             routing_predictor,
             choking_spots,
-            net_ignored_sinks,
             route_verbosity);
     } else if (router_opts.router_heap == e_heap_type::FOUR_ARY_HEAP) {
         return make_netlist_router_with_heap<FourAryHeap>(
@@ -208,7 +202,6 @@ inline std::unique_ptr<NetlistRouter> make_netlist_router(
             budgeting_inf,
             routing_predictor,
             choking_spots,
-            net_ignored_sinks,
             route_verbosity);
     } else {
         VPR_FATAL_ERROR(VPR_ERROR_ROUTE, "Unknown heap type %d", router_opts.router_heap);

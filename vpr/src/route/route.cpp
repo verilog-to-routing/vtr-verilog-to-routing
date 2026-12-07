@@ -220,7 +220,6 @@ bool route(const RoutingNetlist& net_list,
         budgeting_inf,
         routing_predictor,
         choking_spots,
-        route_ctx.net_ignored_sinks,
         router_opts.route_verbosity);
 
     RouterStats router_stats;

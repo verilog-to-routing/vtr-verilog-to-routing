@@ -39,7 +39,6 @@ class DecompNetlistRouter : public NetlistRouter {
         route_budgets& budgeting_inf,
         const RoutingPredictor& routing_predictor,
         const vtr::vector<RoutingNetId, t_net_choke_points>& choking_spots,
-        const std::unordered_map<RoutingNetId, vtr::dynamic_bitset<>>& net_ignored_sinks,
         int route_verbosity)
         : _routers_th(_make_router(router_lookahead, net_list.is_flat()))
         , _net_list(net_list)
@@ -52,7 +51,6 @@ class DecompNetlistRouter : public NetlistRouter {
         , _budgeting_inf(budgeting_inf)
         , _routing_predictor(routing_predictor)
         , _choking_spots(choking_spots)
-        , net_ignored_sinks_(net_ignored_sinks)
         , _route_verbosity(route_verbosity)
         , _net_known_samples(net_list.nets().size())
         , _is_decomp_disabled(net_list.nets().size()) {}
@@ -116,8 +114,7 @@ class DecompNetlistRouter : public NetlistRouter {
     RoutingPinTimingInvalidator* _pin_timing_invalidator;
     route_budgets& _budgeting_inf;
     const RoutingPredictor& _routing_predictor;
-    const vtr::vector<RoutingNetId, t_net_choke_points>& _choking_spots;               ///< Choke points indexed by net ID.
-    const std::unordered_map<RoutingNetId, vtr::dynamic_bitset<>>& net_ignored_sinks_; ///< Ignored sinks of routed nets (RoutingContext::net_ignored_sinks).
+    const vtr::vector<RoutingNetId, t_net_choke_points>& _choking_spots; ///< Choke points indexed by net ID.
     int _route_verbosity;
 
     /** Cached routing parameters for current iteration (inputs to \see route_netlist()) */
