@@ -356,6 +356,13 @@ bool Netlist<BlockId, PortId, PinId, NetId>::pin_is_constant(const PinId pin_id)
     return pin_is_constant_[pin_id];
 }
 
+template<typename BlockId, typename PortId, typename PinId, typename NetId>
+bool Netlist<BlockId, PortId, PinId, NetId>::pin_is_ignored(const PinId pin_id) const {
+    VTR_ASSERT_SAFE(valid_pin_id(pin_id));
+
+    return pin_is_ignored_[pin_id];
+}
+
 /*
  *
  * Nets
@@ -570,8 +577,35 @@ bool Netlist<BlockId, PortId, PinId, NetId>::verify() const {
 
     //Verify logical consistency
     valid &= verify_block_invariants();
+    valid &= verify_ignored_pins();
 
     return valid;
+}
+
+template<typename BlockId, typename PortId, typename PinId, typename NetId>
+bool Netlist<BlockId, PortId, PinId, NetId>::verify_ignored_pins() const {
+    for (NetId net_id : nets()) {
+        pin_range sinks = net_sinks(net_id);
+        if (sinks.empty()) {
+            continue;
+        }
+
+        if (net_is_ignored(net_id)) {
+            for (PinId sink : sinks) {
+                if (!pin_is_ignored(sink)) {
+                    VPR_FATAL_ERROR(VPR_ERROR_NETLIST,
+                                    "Net '%s' is ignored, but the connection to its sink pin '%s' is not.\n",
+                                    net_name(net_id).c_str(), pin_name(sink).c_str());
+                }
+            }
+        } else if (std::ranges::all_of(sinks, [this](PinId sink) { return pin_is_ignored(sink); })) {
+            VPR_FATAL_ERROR(VPR_ERROR_NETLIST,
+                            "Net '%s' is not ignored, but the connections to all its sink pins are.\n",
+                            net_name(net_id).c_str());
+        }
+    }
+
+    return true;
 }
 
 //Checks that the sizes of internal data structures
@@ -750,6 +784,8 @@ PinId Netlist<BlockId, PortId, PinId, NetId>::create_pin(const PortId port_id, B
         pin_port_bits_.push_back(port_bit);
         pin_nets_.push_back(net_id);
         pin_is_constant_.push_back(is_const);
+        // The connection to a sink of an ignored net is ignored
+        pin_is_ignored_.push_back(type == PinType::SINK && net_is_ignored(net_id));
 
         //Add the pin to the net
         int pins_net_index = associate_pin_with_net(pin_id, type, net_id);
@@ -852,6 +888,14 @@ void Netlist<BlockId, PortId, PinId, NetId>::set_pin_is_constant(const PinId pin
 }
 
 template<typename BlockId, typename PortId, typename PinId, typename NetId>
+void Netlist<BlockId, PortId, PinId, NetId>::set_pin_is_ignored(const PinId pin_id, bool state) {
+    VTR_ASSERT(valid_pin_id(pin_id));
+    VTR_ASSERT_MSG(pin_type(pin_id) == PinType::SINK, "Only the connection to a sink pin can be ignored");
+
+    pin_is_ignored_[pin_id] = state;
+}
+
+template<typename BlockId, typename PortId, typename PinId, typename NetId>
 void Netlist<BlockId, PortId, PinId, NetId>::set_pin_net(const PinId pin, PinType type, const NetId net) {
     VTR_ASSERT(valid_pin_id(pin));
 
@@ -927,6 +971,9 @@ void Netlist<BlockId, PortId, PinId, NetId>::set_net_is_ignored(NetId net_id, bo
     VTR_ASSERT(valid_net_id(net_id));
 
     net_is_ignored_[net_id] = state;
+    for (PinId sink : net_sinks(net_id)) {
+        pin_is_ignored_[sink] = state;
+    }
 }
 
 template<typename BlockId, typename PortId, typename PinId, typename NetId>
@@ -1264,6 +1311,7 @@ void Netlist<BlockId, PortId, PinId, NetId>::clean_pins(const vtr::vector_map<Pi
     //cleaning). They will be updated in rebuild_pin_refs()
     pin_net_indices_ = clean_and_reorder_values(pin_net_indices_, pin_id_map);
     pin_is_constant_ = clean_and_reorder_values(pin_is_constant_, pin_id_map);
+    pin_is_ignored_ = clean_and_reorder_values(pin_is_ignored_, pin_id_map);
 
     clean_pins_impl(pin_id_map);
 
@@ -1463,6 +1511,7 @@ void Netlist<BlockId, PortId, PinId, NetId>::shrink_to_fit() {
     pin_port_bits_.shrink_to_fit();
     pin_nets_.shrink_to_fit();
     pin_is_constant_.shrink_to_fit();
+    pin_is_ignored_.shrink_to_fit();
     VTR_ASSERT(validate_pin_sizes());
 
     //Net data
@@ -1583,6 +1632,7 @@ bool Netlist<BlockId, PortId, PinId, NetId>::validate_pin_sizes() const {
         || pin_nets_.size() != num_pins
         || pin_net_indices_.size() != num_pins
         || pin_is_constant_.size() != num_pins
+        || pin_is_ignored_.size() != num_pins
         || !validate_pin_sizes_impl(num_pins)) {
         VPR_FATAL_ERROR(VPR_ERROR_NETLIST, "Inconsistent pin data sizes");
     }

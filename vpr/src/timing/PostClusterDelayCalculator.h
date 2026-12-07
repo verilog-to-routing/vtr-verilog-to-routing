@@ -81,9 +81,6 @@ class PostClusterDelayCalculator : public tatum::DelayCalculator {
     /// @brief Returns the routing delay of a connection of an atom net (the routing is flat)
     float inter_cluster_delay(AtomNetId atom_net_id, const int driver_net_pin_index, const int sink_net_pin_index, DelayType delay_type) const;
 
-    //Returns the delay type of the net delay used for an edge of the given delay type
-    DelayType routing_delay_type(DelayType delay_type) const;
-
     tatum::Time get_cached_delay(tatum::EdgeId edge, DelayType delay_type) const;
     void set_cached_delay(tatum::EdgeId edge, DelayType delay_type, tatum::Time delay) const;
 
