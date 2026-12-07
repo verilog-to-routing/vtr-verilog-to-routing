@@ -15,6 +15,16 @@
 #include "rr_graph_switch_utils.h"
 #include "check_rr_graph.h"
 
+namespace {
+
+/// @brief Min and max delays of a path of pb graph edges, which become the delays of a collapsed rr edge.
+struct t_path_delay {
+    float min = 0.; ///< Min delay of the path, used for hold analysis
+    float max = 0.; ///< Max delay of the path, used for routing and setup analysis
+};
+
+} // namespace
+
 /**
  * @brief Returns the list of pins (both cluster-level and intra-cluster-level) of the given cluster block.
  * @param physical_tile The physical tile type that the cluster block is mapped to.
@@ -139,17 +149,26 @@ static t_cluster_pin_chain get_cluster_directly_connected_nodes(const std::vecto
                                                                 const t_cluster_blk_physical_spec& blk_spec,
                                                                 bool is_flat);
 
-/// Return the minimum delay to the chain's sink since a pin outside the chain may have connections to multiple pins inside the chain.
-static float get_min_delay_to_chain(const t_cluster_blk_physical_spec& blk_spec,
-                                    const std::unordered_set<int>& cluster_pins,
-                                    const std::unordered_set<int>& chain_pins,
-                                    int pin_physical_num,
-                                    int chain_sink_pin);
+/**
+ * @brief Return the delay from a pin outside the chain to the chain's sink.
+ *
+ * A pin outside the chain may connect to several pins inside the chain, so there may be several paths to the
+ * chain's sink, and the collapsed edge doesn't record which one is used. The max delay is that of the fastest
+ * path (smallest max delay), which is optimistic for setup if a slower path is used. The min delay is the
+ * smallest min delay of all the paths, so it is never larger than the min delay of the path used, and hold
+ * analysis is never optimistic.
+ */
+static t_path_delay get_delay_to_chain(const t_cluster_blk_physical_spec& blk_spec,
+                                       const std::unordered_set<int>& cluster_pins,
+                                       const std::unordered_set<int>& chain_pins,
+                                       int pin_physical_num,
+                                       int chain_sink_pin);
 
-static float get_delay_directly_connected_pins(const t_cluster_blk_physical_spec& blk_spec,
-                                               const std::unordered_set<int>& cluster_pins,
-                                               int first_pin_num,
-                                               int second_pin_num);
+/// Return the delay along a chain of pins with a fan-out of 1, from first_pin_num to second_pin_num
+static t_path_delay get_delay_directly_connected_pins(const t_cluster_blk_physical_spec& blk_spec,
+                                                      const std::unordered_set<int>& cluster_pins,
+                                                      int first_pin_num,
+                                                      int second_pin_num);
 
 /// Returns a chain of nodes starting from pin_physcical_num. All the pins in this chain has a fan-out of 1
 static std::vector<int> get_directly_connected_nodes(const t_cluster_blk_physical_spec& blk_spec,
@@ -652,7 +671,7 @@ static void add_chain_node_fan_in_edges(RRGraphBuilder& rr_graph_builder,
     // be added to all_sw_inf.
     std::map<int, t_arch_switch_inf>& all_sw_inf = g_vpr_ctx.mutable_device().all_sw_inf;
 
-    std::unordered_map<RRNodeId, float> src_node_edge_pair;
+    std::unordered_map<RRNodeId, t_path_delay> src_node_edge_pair;
 
     // Get the chain's sink node rr node it.
     RRNodeId sink_rr_node_id = get_pin_rr_node_id(rr_graph_builder.node_lookup(), physical_type, root_loc, sink_pin_num);
@@ -676,10 +695,10 @@ static void add_chain_node_fan_in_edges(RRGraphBuilder& rr_graph_builder,
                 return;
             }
 
-            float chain_delay = get_delay_directly_connected_pins(blk_spec,
-                                                                  cluster_pins,
-                                                                  pin_physical_num,
-                                                                  sink_pin_num);
+            t_path_delay chain_delay = get_delay_directly_connected_pins(blk_spec,
+                                                                         cluster_pins,
+                                                                         pin_physical_num,
+                                                                         sink_pin_num);
             RRNodeId rr_node_id = get_pin_rr_node_id(rr_graph_builder.node_lookup(),
                                                      physical_type,
                                                      root_loc,
@@ -706,11 +725,11 @@ static void add_chain_node_fan_in_edges(RRGraphBuilder& rr_graph_builder,
                         VTR_ASSERT(src_pin == nodes_to_collapse.chain_sink[src_pin_chain_num]);
                     }
                 }
-                float delay = get_min_delay_to_chain(blk_spec,
-                                                     cluster_pins,
-                                                     chain_pins,
-                                                     src_pin,
-                                                     sink_pin_num);
+                t_path_delay delay = get_delay_to_chain(blk_spec,
+                                                        cluster_pins,
+                                                        chain_pins,
+                                                        src_pin,
+                                                        sink_pin_num);
 
                 RRNodeId rr_node_id = get_pin_rr_node_id(rr_graph_builder.node_lookup(), physical_type, root_loc, src_pin);
                 VTR_ASSERT(rr_node_id != RRNodeId::INVALID());
@@ -720,19 +739,17 @@ static void add_chain_node_fan_in_edges(RRGraphBuilder& rr_graph_builder,
         }
 
         for (auto src_pair : src_node_edge_pair) {
-            float delay = src_pair.second;
+            const t_path_delay& delay = src_pair.second;
             bool is_rr_sw_id = load_rr_graph;
             bool is_new_sw;
             int sw_id;
-            // TODO: The delay along the chain is a single value, so the collapsed edge gets min == max.
-            // Compute separate min and max delays along the chain once intra-cluster switches have them.
             std::tie(is_new_sw, sw_id) = find_create_intra_cluster_sw(rr_graph_builder,
                                                                       all_sw_inf,
                                                                       R_minW_nmos,
                                                                       R_minW_pmos,
                                                                       is_rr_sw_id,
-                                                                      /*delay_min=*/delay,
-                                                                      /*delay_max=*/delay);
+                                                                      delay.min,
+                                                                      delay.max);
 
             rr_edges_to_create.emplace_back(src_pair.first, sink_rr_node_id, sw_id, is_rr_sw_id);
         }
@@ -780,13 +797,13 @@ static t_cluster_pin_chain get_cluster_directly_connected_nodes(const std::vecto
     return {pin_index_vec, chains, chain_sinks};
 }
 
-static float get_min_delay_to_chain(const t_cluster_blk_physical_spec& blk_spec,
-                                    const std::unordered_set<int>& cluster_pins,
-                                    const std::unordered_set<int>& chain_pins,
-                                    int pin_physical_num,
-                                    int chain_sink_pin) {
+static t_path_delay get_delay_to_chain(const t_cluster_blk_physical_spec& blk_spec,
+                                       const std::unordered_set<int>& cluster_pins,
+                                       const std::unordered_set<int>& chain_pins,
+                                       int pin_physical_num,
+                                       int chain_sink_pin) {
     VTR_ASSERT(std::find(chain_pins.begin(), chain_pins.end(), pin_physical_num) == chain_pins.end());
-    float min_delay = std::numeric_limits<float>::max();
+    t_path_delay delay_to_chain{std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
     const t_pb_graph_pin* pb_pin = get_pb_pin_from_pin_physical_num(blk_spec.physical_type, blk_spec.logical_block, pin_physical_num);
     bool sink_pin_found = false;
     for (const t_pb_graph_edge* pb_edge : pb_pin->output_edges) {
@@ -797,22 +814,23 @@ static float get_min_delay_to_chain(const t_cluster_blk_physical_spec& blk_spec,
         }
         sink_pin_found = true;
         // Delay to the sink is equal to the delay to chain + chain's delay
-        float delay = get_delay_directly_connected_pins(blk_spec, cluster_pins, sink_pin, chain_sink_pin) + pb_edge->delay_max;
-        if (delay < min_delay) {
-            min_delay = delay;
-        }
+        t_path_delay delay = get_delay_directly_connected_pins(blk_spec, cluster_pins, sink_pin, chain_sink_pin);
+        delay.min += pb_edge->delay_min;
+        delay.max += pb_edge->delay_max;
+        delay_to_chain.min = std::min(delay_to_chain.min, delay.min);
+        delay_to_chain.max = std::min(delay_to_chain.max, delay.max);
     }
 
     // We assume that the given pin has a sink in the chain.
     VTR_ASSERT(sink_pin_found);
-    return min_delay;
+    return delay_to_chain;
 }
 
-static float get_delay_directly_connected_pins(const t_cluster_blk_physical_spec& blk_spec,
-                                               const std::unordered_set<int>& cluster_pins,
-                                               int first_pin_num,
-                                               int second_pin_num) {
-    float delay = 0.;
+static t_path_delay get_delay_directly_connected_pins(const t_cluster_blk_physical_spec& blk_spec,
+                                                      const std::unordered_set<int>& cluster_pins,
+                                                      int first_pin_num,
+                                                      int second_pin_num) {
+    t_path_delay delay;
 
     int curr_pin = first_pin_num;
     while (true) {
@@ -821,7 +839,9 @@ static float get_delay_directly_connected_pins(const t_cluster_blk_physical_spec
         VTR_ASSERT(sink_pin != UNDEFINED);
         const t_pb_graph_pin* curr_pb_pin = get_pb_pin_from_pin_physical_num(blk_spec.physical_type, blk_spec.logical_block, curr_pin);
         const t_pb_graph_pin* sink_pb_pin = get_pb_pin_from_pin_physical_num(blk_spec.physical_type, blk_spec.logical_block, sink_pin);
-        delay += curr_pb_pin->edge_to(sink_pb_pin)->delay_max;
+        const t_pb_graph_edge* pb_edge = curr_pb_pin->edge_to(sink_pb_pin);
+        delay.min += pb_edge->delay_min;
+        delay.max += pb_edge->delay_max;
         if (sink_pin == second_pin_num) {
             break;
         }
