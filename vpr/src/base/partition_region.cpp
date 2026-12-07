@@ -103,7 +103,7 @@ const PartitionRegion& get_device_partition_region() {
     // region left from an earlier device would be wrong for the current one.
     Region device_region(0, 0, width - 1, height - 1, 0, n_layers - 1);
     device_region.set_sub_tile(NO_SUBTILE);
-    if (device_pr.get_regions().size() != 1 || !(device_pr.get_regions()[0] == device_region)) {
+    if (device_pr.empty() || !(device_pr.get_regions()[0] == device_region)) {
         device_pr.set_partition_region({device_region});
     }
 
