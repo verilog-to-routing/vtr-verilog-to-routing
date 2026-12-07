@@ -797,8 +797,7 @@ bool route_budgets::increase_min_budgets_if_struggling(float delay_increment,
 
                     // If the hold_slack on this pin is less than zero, decrement by a constant amount
                     if (update_budget) {
-                        // Don't do anything to ignored nets
-                        if (net_list_.net_is_ignored(net_id)) {
+                        if (net_list_.pin_is_ignored(pin_id)) {
                             continue;
                         }
 
@@ -999,6 +998,8 @@ void route_budgets::enable_rcv_on_hold_violations(std::shared_ptr<SetupHoldTimin
         if (net_list_.net_is_ignored(net_id)) continue;
 
         for (auto pin_id : net_list_.net_sinks(net_id)) {
+            if (net_list_.pin_is_ignored(pin_id)) continue;
+
             int ipin = net_list_.pin_net_index(pin_id);
             AtomPinId atom_pin;
             float hold_slack = calculate_clb_pin_slack(net_id, ipin, timing_info, netlist_pin_lookup, HOLD, atom_pin);

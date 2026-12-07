@@ -212,6 +212,9 @@ static vtr::vector<RoutingNetId, t_net_sink_groups> load_net_sink_groups(const R
         sink_groups.pin_group.resize(num_pins, NetSinkGroupId::INVALID());
         groups_at_loc.clear();
         for (RoutingPinId pin_id : net_list.net_sinks(net_id)) {
+            if (net_list.pin_is_ignored(pin_id)) {
+                continue;
+            }
             int pin_index = net_list.pin_net_index(pin_id);
             RRNodeId rr_node_num = net_rr_terminals[net_id][pin_index];
             RoutingBlockId block_id = net_list.pin_block(pin_id);
@@ -274,6 +277,9 @@ vtr::vector<RoutingNetId, t_net_choke_points> set_nets_choking_spots(const Routi
             continue;
         }
         for (RoutingPinId pin_id : net_list.net_sinks(net_id)) {
+            if (net_list.pin_is_ignored(pin_id)) {
+                continue;
+            }
             int pin_index = net_list.pin_net_index(pin_id);
             RoutingBlockId block_id = net_list.pin_block(pin_id);
             t_block_loc blk_loc = get_block_loc(net_list, block_id);

@@ -11,7 +11,7 @@ SpatialRouteTreeLookup build_route_tree_spatial_lookup(const RoutingNetlist& net
 
     auto& device_ctx = g_vpr_ctx.device();
 
-    int fanout = net_list.net_sinks(net).size();
+    int fanout = net_list.net_num_routed_sinks(net);
 
     t_bb bb = net_bound_box[net];
     float bb_area = (bb.xmax - bb.xmin) * (bb.ymax - bb.ymin);

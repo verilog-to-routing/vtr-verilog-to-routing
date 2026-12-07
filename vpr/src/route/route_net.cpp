@@ -34,7 +34,7 @@ void setup_net(int itry,
     // otherwise, we incrementally reroute by reusing legal parts of the previous iteration.
     // ripup_for_skew forces a full rip-up when the low-skew clock algorithm has just loaded
     // new per-connection delay budgets for this net.
-    if (num_sinks < router_opts.min_incremental_reroute_fanout || itry == 1 || ripup_high_fanout_nets || ripup_for_skew) {
+    if (int(net_list.net_num_routed_sinks(net_id)) < router_opts.min_incremental_reroute_fanout || itry == 1 || ripup_high_fanout_nets || ripup_for_skew) {
         profiling::net_rerouted();
 
         /* rip up the whole net */
@@ -177,11 +177,15 @@ bool should_route_net(const RoutingNetlist& net_list,
         }
     }
 
-    /* If all sinks have been routed to without overuse, no need to route this */
-    if (tree.get_remaining_isinks().empty())
-        return false;
+    // If all sinks have been routed to without overuse, no need to route this.
+    auto ignored_sinks = route_ctx.net_ignored_sinks.find(net_id);
+    bool has_ignored_sinks = ignored_sinks != route_ctx.net_ignored_sinks.end();
+    for (size_t isink : tree.get_remaining_isinks()) {
+        if (!has_ignored_sinks || !ignored_sinks->second.get(isink))
+            return true;
+    }
 
-    return true;
+    return false;
 }
 
 float get_net_pin_criticality(const SetupHoldTimingInfo* timing_info,
