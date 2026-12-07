@@ -120,6 +120,12 @@ static void load_one_net_delay(const RoutingNetlist& net_list,
     load_one_net_delay_recurr(tree.root(), net_id); // recursively traverse the tree and load entries into the ipin_to_Tdel map
 
     for (unsigned int ipin = 1; ipin < net_list.net_pins(net_id).size(); ipin++) {
+        // An ignored sink is not routed and has no delay
+        if (net_list.pin_is_ignored(net_list.net_pin(net_id, ipin))) {
+            net_delay[net_id][ipin] = 0.;
+            continue;
+        }
+
         auto itr = ipin_to_Tdel_map.find(ipin);
         if (itr == ipin_to_Tdel_map.end())
             VPR_FATAL_ERROR(VPR_ERROR_TIMING, "Could not find ipin in ipin_to_Tdel_map.");
