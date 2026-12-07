@@ -72,6 +72,8 @@ e_create_move WeightedMedianMoveGenerator::propose_move(t_pl_blocks_to_be_moved&
         ClusterNetId net_id = cluster_ctx.clb_nlist.pin_net(pin_id);
         if (cluster_ctx.clb_nlist.net_is_ignored(net_id))
             continue;
+        if (cluster_ctx.clb_nlist.pin_is_ignored(pin_id))
+            continue;
         if (int(cluster_ctx.clb_nlist.net_pins(net_id).size()) > placer_opts.place_high_fanout_net)
             continue;
         /**
@@ -165,6 +167,10 @@ bool WeightedMedianMoveGenerator::get_bb_cost_for_net_excluding_block(ClusterNet
 
     bool is_first_block = true;
     for (ClusterPinId pin_id : cluster_ctx.clb_nlist.net_pins(net_id)) {
+        if (cluster_ctx.clb_nlist.pin_is_ignored(pin_id)) {
+            continue;
+        }
+
         if (pin_id != moving_pin_id) {
             skip_net = false;
             /**

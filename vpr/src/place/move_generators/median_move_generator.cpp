@@ -73,6 +73,8 @@ e_create_move MedianMoveGenerator::propose_move(t_pl_blocks_to_be_moved& blocks_
         ClusterNetId net_id = cluster_ctx.clb_nlist.pin_net(pin_id);
         if (cluster_ctx.clb_nlist.net_is_ignored(net_id))
             continue;
+        if (cluster_ctx.clb_nlist.pin_is_ignored(pin_id))
+            continue;
         /* To speed up the calculation, we found it is useful to ignore high fanout nets.
          * Especially that in most cases, these high fanout nets are scattered in many locations of
          * the device and don't guide to a specific location. We also assured these assumptions experimentally.
@@ -212,6 +214,10 @@ void MedianMoveGenerator::get_bb_from_scratch_excluding_block(ClusterNetId net_i
     }
 
     for (ClusterPinId pin_id : cluster_ctx.clb_nlist.net_sinks(net_id)) {
+        if (cluster_ctx.clb_nlist.pin_is_ignored(pin_id)) {
+            continue;
+        }
+
         ClusterBlockId sink_block_id = cluster_ctx.clb_nlist.pin_block(pin_id);
 
         if (sink_block_id == moving_block_id) {

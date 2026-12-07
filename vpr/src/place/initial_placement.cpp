@@ -527,6 +527,8 @@ static std::vector<ClusterBlockId> find_centroid_loc(const t_pl_macro& pl_macro,
                 /* Ignore if one of the sinks is the block itself*/
                 if (pin_id == sink_pin_id)
                     continue;
+                if (cluster_ctx.clb_nlist.pin_is_ignored(sink_pin_id))
+                    continue;
 
                 if (!is_block_placed(cluster_ctx.clb_nlist.pin_block(sink_pin_id), block_locs)) {
                     //add unplaced block to connected_blocks_to_update vector to update its score later.
