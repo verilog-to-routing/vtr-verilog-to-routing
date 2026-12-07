@@ -408,8 +408,8 @@ inline float PostClusterDelayCalculator::inter_cluster_delay(ClusterNetId clb_ne
     VTR_ASSERT(src_net_pin_index == 0);
     VTR_ASSERT_SAFE(!is_flat_);
 
-    bool use_max_delay = (routing_delay_type(delay_type) == DelayType::MAX);
-    VTR_ASSERT(use_max_delay || routing_delay_type(delay_type) == DelayType::MIN);
+    bool use_max_delay = (delay_type == DelayType::MAX);
+    VTR_ASSERT(use_max_delay || delay_type == DelayType::MIN);
 
     if (net_list_ == nullptr) {
         const ClbNetPinsMatrix<float>& net_delay = use_max_delay ? *clb_net_delay_max_ : *clb_net_delay_min_;
@@ -424,21 +424,11 @@ inline float PostClusterDelayCalculator::inter_cluster_delay(AtomNetId atom_net_
     VTR_ASSERT(src_net_pin_index == 0);
     VTR_ASSERT_SAFE(is_flat_);
 
-    bool use_max_delay = (routing_delay_type(delay_type) == DelayType::MAX);
-    VTR_ASSERT(use_max_delay || routing_delay_type(delay_type) == DelayType::MIN);
+    bool use_max_delay = (delay_type == DelayType::MAX);
+    VTR_ASSERT(use_max_delay || delay_type == DelayType::MIN);
 
     const NetPinsMatrix<float>& net_delay = use_max_delay ? *net_delay_max_ : *net_delay_min_;
     return net_delay[net_list_->routing_net(atom_net_id)][sink_net_pin_index];
-}
-
-inline DelayType PostClusterDelayCalculator::routing_delay_type(DelayType delay_type) const {
-    //TODO: With flat routing, the min delays of the routing inside clusters are not
-    //      correct yet (see issue #3946), so the max net delay is also used for hold
-    //      analysis.
-    if (is_flat_) {
-        return DelayType::MAX;
-    }
-    return delay_type;
 }
 
 inline tatum::Time PostClusterDelayCalculator::get_cached_delay(tatum::EdgeId edge, DelayType delay_type) const {
