@@ -325,7 +325,7 @@ DirectCutLines::DirectCutLines(size_t num_layers)
 /*
  * Adds one resolved line to a layer: HORZ lines lie between two rows, VERT lines between
  * two columns. sort_lines() must be called after the last line is added. e_interposer_cut_type is used here just to
- * determine the orientation of the cut line without definining a new enum type.
+ * determine the orientation of the cut line without defining a new enum type.
  * TODO: consider renaming the enum to e_cut_type to be used for both interposer and direct cuts.
  */
 void DirectCutLines::add_line(int layer, e_interposer_cut_type dim, const t_direct_cut_line& line) {

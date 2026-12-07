@@ -730,8 +730,8 @@ Grid Layout Example
     .. code-block:: xml
 
         <directlist>
-          <direct name="carry"   from_pin="clb.cout"     to_pin="clb.cin"     x_offset="0" y_offset="-1" z_offset="0"/>
-          <direct name="cascade" from_pin="dsp.chainout" to_pin="dsp.chainin" x_offset="0" y_offset="-4" z_offset="0"/>
+          <direct name="carry"   from_pin="clb.cout"        to_pin="clb.cin"        x_offset="0" y_offset="-1" z_offset="0"/>
+          <direct name="cascade" from_pin="dsp.cascade_out" to_pin="dsp.cascade_in" x_offset="0" y_offset="-4" z_offset="0"/>
         </directlist>
 
         <auto_layout aspect_ratio="1.0">

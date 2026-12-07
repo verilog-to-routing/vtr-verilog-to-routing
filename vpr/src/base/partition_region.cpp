@@ -86,7 +86,7 @@ void print_partition_region(FILE* fp, const PartitionRegion& pr) {
 }
 
 const PartitionRegion& get_device_partition_region() {
-    // the device partition region is initialized the first time this function is called
+    // The device partition region is cached across calls
     static PartitionRegion device_pr;
 
     const auto& grid = g_vpr_ctx.device().grid;
@@ -98,10 +98,13 @@ const PartitionRegion& get_device_partition_region() {
     const int width = static_cast<int>(grid.width());
     const int height = static_cast<int>(grid.height());
 
-    if (device_pr.empty()) {
-        Region device_region(0, 0, width - 1, height - 1, 0, n_layers - 1);
-        device_region.set_sub_tile(NO_SUBTILE);
-        device_pr.add_to_part_region(device_region);
+    // (Re)build the cached region if it is empty or was built for a device of a different size.
+    // One process can run several flows on different devices (e.g. the unit tests), and a
+    // region left from an earlier device would be wrong for the current one.
+    Region device_region(0, 0, width - 1, height - 1, 0, n_layers - 1);
+    device_region.set_sub_tile(NO_SUBTILE);
+    if (device_pr.get_regions().size() != 1 || !(device_pr.get_regions()[0] == device_region)) {
+        device_pr.set_partition_region({device_region});
     }
 
     VTR_ASSERT_SAFE(device_pr.get_regions().size() == 1);
