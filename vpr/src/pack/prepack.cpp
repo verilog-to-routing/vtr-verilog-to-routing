@@ -1014,6 +1014,7 @@ PackMoleculeId Prepacker::try_create_molecule(const int pack_pattern_index,
  *  @param block_id                The candidate atom block; may be invalid.
  *  @param pattern_block           The pattern position to fill.
  *  @param molecule_atom_block_id  The atom block already at that position, if any.
+ *  @param molecule_atom_block_ids The atom blocks at all positions of the molecule so far.
  *  @param atom_molecules          Atom blocks that are already assigned to a molecule.
  *  @param atom_group              The candidate's relative placement group; invalid if unconstrained.
  *  @param molecule_group          The molecule's relative placement group so far; invalid if none.
@@ -1021,6 +1022,7 @@ PackMoleculeId Prepacker::try_create_molecule(const int pack_pattern_index,
 static bool can_atom_fill_pattern_block(AtomBlockId block_id,
                                         const t_pack_pattern_block* pattern_block,
                                         AtomBlockId molecule_atom_block_id,
+                                        const std::vector<AtomBlockId>& molecule_atom_block_ids,
                                         const std::multimap<AtomBlockId, PackMoleculeId>& atom_molecules,
                                         UserRelativeGroupId atom_group,
                                         UserRelativeGroupId molecule_group) {
@@ -1034,6 +1036,13 @@ static bool can_atom_fill_pattern_block(AtomBlockId block_id,
     }
     // this primitive is occupied by another block
     if (molecule_atom_block_id && molecule_atom_block_id != block_id) {
+        return false;
+    }
+    // this atom block already fills another position of this molecule. The
+    // pattern can lead back to an atom of the molecule when the netlist has a
+    // loop (Ex. a register on the output of a block that feeds its input).
+    if (molecule_atom_block_id != block_id
+        && std::ranges::find(molecule_atom_block_ids, block_id) != molecule_atom_block_ids.end()) {
         return false;
     }
     // this atom block is already used by another molecule
@@ -1108,7 +1117,7 @@ static bool try_expand_molecule(t_pack_molecule& molecule,
             atom_group = relative_macros.get_atom_group(block_id);
         }
 
-        if (!can_atom_fill_pattern_block(block_id, pattern_block, molecule_atom_block_id, atom_molecules, atom_group, molecule_group)) {
+        if (!can_atom_fill_pattern_block(block_id, pattern_block, molecule_atom_block_id, molecule.atom_block_ids, atom_molecules, atom_group, molecule_group)) {
             // if the molecule cannot be formed without placing an atom
             // at that primitive position, then creating this molecule has failed
             // otherwise go to the next atom block and its corresponding pattern block
