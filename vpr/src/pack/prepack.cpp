@@ -1746,11 +1746,17 @@ static void init_molecule_chain_info(const AtomBlockId blk_id,
     // find the molecule this driver atom is mapped to
     auto itr = atom_molecules.find(driver_atom_id);
 
+    // The driver continues a chain only if it is part of a chain molecule. A
+    // pack pattern which is tried before this chain pattern can have put the
+    // driver into a molecule that is not a chain.
+    bool is_driver_in_chain = driver_atom_id && itr != atom_molecules.end()
+                              && pack_molecules[itr->second].chain_id.is_valid();
+
     // if this is the first molecule to be created for this chain
     // initialize the chain info data structure. This is the case
     // if either there is no driver to the block input pin or
-    // if the driver is not part of a molecule
-    if (!driver_atom_id || itr == atom_molecules.end()) {
+    // if the driver is not part of a chain molecule
+    if (!is_driver_in_chain) {
         MoleculeChainId new_chain_id = MoleculeChainId(chain_info.size());
         t_chain_info new_chain_info;
         new_chain_info.is_long_chain = false;
