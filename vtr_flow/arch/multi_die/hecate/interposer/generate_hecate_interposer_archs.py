@@ -986,11 +986,13 @@ if __name__ == "__main__":
             fixedlen_json_path,
             die_cfg,
             bump_pitch_to_num_map,
-            output_dir=os.path.join(SCRIPT_DIR, f"hecate_25D{dir_suffix}"),
+            output_dir=os.path.join(SCRIPT_DIR, f"interposer_autogen_hecate_25D{dir_suffix}"),
         )
         generate_varlen_hecate_interposer_archs(
             varlen_json_path,
             die_cfg,
             bump_pitch_to_num_map,
-            output_dir=os.path.join(SCRIPT_DIR, f"hecate_varlen_25D{dir_suffix}"),
+            output_dir=os.path.join(
+                SCRIPT_DIR, f"interposer_autogen_hecate_varlen_25D{dir_suffix}"
+            ),
         )

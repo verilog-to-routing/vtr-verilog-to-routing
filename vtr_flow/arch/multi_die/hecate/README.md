@@ -27,9 +27,9 @@ python generate_hecate_3d_sb_archs.py
 ### Interposer Connectivity Data and Generation Script
 
 `interposer/generate_hecate_interposer_archs.py` generates both fixed-length and variable-length 2.5D interposer variants across three die configurations from the base templates:
-* `interposer/hecate_25d_L18_int_10um_bump_unidir_fanin_32.xml` (2 dies, 1 cut -> `hecate_25D/`, `hecate_varlen_25D/`)
-* `interposer/hecate_25d_L18_int_10um_bump_unidir_1x4_fanin_32.xml` (1x4 dies, 3 cuts -> `hecate_25D_1x4/`, `hecate_varlen_25D_1x4/`)
-* `interposer/hecate_25d_L18_int_10um_bump_unidir_2x2_fanin_32.xml` (2x2 dies, 2 cuts -> `hecate_25D_2x2/`, `hecate_varlen_25D_2x2/`)
+* `interposer/hecate_25d_L18_int_10um_bump_unidir_fanin_32.xml` (2 dies, 1 cut -> `interposer_autogen_hecate_25D/`, `interposer_autogen_hecate_varlen_25D/`)
+* `interposer/hecate_25d_L18_int_10um_bump_unidir_1x4_fanin_32.xml` (1x4 dies, 3 cuts -> `interposer_autogen_hecate_25D_1x4/`, `interposer_autogen_hecate_varlen_25D_1x4/`)
+* `interposer/hecate_25d_L18_int_10um_bump_unidir_2x2_fanin_32.xml` (2x2 dies, 2 cuts -> `interposer_autogen_hecate_25D_2x2/`, `interposer_autogen_hecate_varlen_25D_2x2/`)
 
 * **Fixed-length variants** read per-length driver delay tables from `interposer/int_fixedlen_connectivity.json` (`L2` through `L34`, step 2) and sweep bump pitches (`10um` -> `num=3`, `5um` -> `num=12`), directionalities (`unidir`, `bidir`), and gather/scatter fan-in/fan-out sizes (`4`, `8`, `16`, `32`, `64`).
 * **Variable-length variants** read per-`Max_L*` delay tables from `interposer/int_varlen_connectivity.json` (`Max_L12` through `Max_L34`, step 2) and sweep the same bump pitches, directionalities, and fan-in/fan-out sizes, combining multiple centered wire lengths (`L2` through `Max_L*`) across each cut with per-length drivers, segments, and scatter-gather links. An example pre-generated variable-length architecture is included at `interposer/hecate_25d_Max_L28_unidir_10um_fanin_64.xml`.
