@@ -56,10 +56,6 @@ void PlacementContext::init_placement_context(const std::vector<t_direct_inf>& d
                                                  atom_ctx.netlist(),
                                                  atom_ctx.lookup(),
                                                  floorplanning_ctx.relative_macros);
-
-    // Stop early, with a clear message, if a <direct_cut> or an interposer cut leaves no span long
-    // enough for a chain macro.
-    check_place_macros_fit_device(*place_macros, cluster_ctx.clb_nlist, device_ctx.grid, directs);
 }
 
 void PlacementContext::clean_placement_context_post_place() {

@@ -722,8 +722,7 @@ Grid Layout Example
     In an auto-sized layout, cut positions beyond the device are ignored.
 
     Placement must keep every placement macro (e.g. a carry chain) within an uncut span.
-    A chain longer than the longest uncut span cannot be placed. 
-    VPR stops with an error before placement, and the chain must be split during synthesis.
+    A chain longer than the longest uncut span cannot be placed, and must be split during synthesis.
 
     Example: carry chains and DSP cascade chains that do not cross horizontal clock-sector boundaries every 40 rows:
 

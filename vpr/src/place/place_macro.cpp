@@ -5,8 +5,6 @@
 #include <cstdio>
 #include <cmath>
 #include <sstream>
-#include <string>
-#include <tuple>
 #include <map>
 #include <optional>
 #include <string_view>
@@ -198,13 +196,14 @@ PlaceMacros::PlaceMacros(const std::vector<t_direct_inf>& directs,
             pl_macros_[imacro].members[imember].blk_index = pl_macro_member_blk_num[imacro][imember];
         }
 
-        // Record the direct the macro was built from, and the link from each member to the
-        // next, so that placement can reject positions where a <direct_cut> splits the macro.
-        pl_macros_[imacro].direct_idx = pl_macro_idirect[imacro];
+        // Record the direct link from each member to the next, so that placement can reject
+        // positions where a <direct_cut> splits the macro.
         for (size_t imember = 0; imember + 1 < pl_macros_[imacro].members.size(); imember++) {
-            pl_macros_[imacro].direct_links.push_back({pl_macros_[imacro].members[imember].offset,
-                                                       pl_macros_[imacro].members[imember + 1].offset,
-                                                       pl_macro_idirect[imacro]});
+            const t_pl_macro_direct_link direct_link{
+                .from_member_idx = imember,
+                .to_member_idx = imember + 1,
+                .direct_idx = pl_macro_idirect[imacro]};
+            pl_macros_[imacro].direct_links.push_back(direct_link);
         }
     }
 
@@ -265,34 +264,47 @@ struct t_macro_offset_conflict {
 static std::optional<t_macro_offset_conflict> merge_macros(t_pl_macro& into,
                                                            const t_pl_macro& from,
                                                            ClusterBlockId shared_clb_id) {
-    std::unordered_map<ClusterBlockId, t_pl_offset> into_offset_of_cluster;
-    for (const t_pl_macro_member& member : into.members) {
-        into_offset_of_cluster.emplace(member.blk_index, member.offset);
+    // The index in into.members of each cluster of `into`
+    std::unordered_map<ClusterBlockId, size_t> into_member_idx_of_cluster;
+    for (size_t iinto = 0; iinto < into.members.size(); iinto++) {
+        into_member_idx_of_cluster.emplace(into.members[iinto].blk_index, iinto);
     }
 
     // Rebase the offsets of `from` onto the head of `into` through the shared cluster
-    auto into_shared_it = into_offset_of_cluster.find(shared_clb_id);
+    auto into_shared_it = into_member_idx_of_cluster.find(shared_clb_id);
     auto from_shared_it = std::ranges::find(from.members, shared_clb_id, &t_pl_macro_member::blk_index);
-    VTR_ASSERT(into_shared_it != into_offset_of_cluster.end() && from_shared_it != from.members.end());
-    t_pl_offset base = into_shared_it->second - from_shared_it->offset;
+    VTR_ASSERT(into_shared_it != into_member_idx_of_cluster.end() && from_shared_it != from.members.end());
+    t_pl_offset base = into.members[into_shared_it->second].offset - from_shared_it->offset;
 
+    // The index in into.members (once merged) of each member of `from`
+    std::vector<size_t> into_member_idx_of_from_member(from.members.size());
     std::vector<t_pl_macro_member> new_members;
-    for (const t_pl_macro_member& from_member : from.members) {
+    for (size_t ifrom = 0; ifrom < from.members.size(); ifrom++) {
+        const t_pl_macro_member& from_member = from.members[ifrom];
         t_pl_offset offset = base + from_member.offset;
-        auto into_it = into_offset_of_cluster.find(from_member.blk_index);
-        if (into_it == into_offset_of_cluster.end()) {
+        auto into_it = into_member_idx_of_cluster.find(from_member.blk_index);
+        if (into_it == into_member_idx_of_cluster.end()) {
+            into_member_idx_of_from_member[ifrom] = into.members.size() + new_members.size();
             new_members.push_back({from_member.blk_index, offset});
-        } else if (into_it->second != offset) {
-            return t_macro_offset_conflict{from_member.blk_index, into_it->second, offset};
+        } else {
+            const t_pl_offset into_offset = into.members[into_it->second].offset;
+            if (into_offset != offset) {
+                return t_macro_offset_conflict{from_member.blk_index, into_offset, offset};
+            }
+            into_member_idx_of_from_member[ifrom] = into_it->second;
         }
     }
 
     into.members.insert(into.members.end(), new_members.begin(), new_members.end());
 
-    // Keep the direct links of the absorbed chain, rebased like its members, so that the
-    // merged macro is still never placed across a <direct_cut> of the chain's direct
+    // Keep the direct links of the absorbed chain, re-indexed onto the members of the merged
+    // macro, so that it is still never placed across a <direct_cut> of the chain's direct
     for (const t_pl_macro_direct_link& link : from.direct_links) {
-        into.direct_links.push_back({base + link.from_offset, base + link.to_offset, link.direct_idx});
+        const t_pl_macro_direct_link merged_link{
+            .from_member_idx = into_member_idx_of_from_member[link.from_member_idx],
+            .to_member_idx = into_member_idx_of_from_member[link.to_member_idx],
+            .direct_idx = link.direct_idx};
+        into.direct_links.push_back(merged_link);
     }
     return std::nullopt;
 }
@@ -1005,8 +1017,9 @@ bool macro_spans_direct_cut(const t_pl_macro& pl_macro, const t_pl_loc& head_pos
     }
 
     for (const t_pl_macro_direct_link& link : pl_macro.direct_links) {
-        t_pl_loc from_pos = head_pos + link.from_offset;
-        t_pl_loc to_pos = head_pos + link.to_offset;
+        VTR_ASSERT_SAFE(link.from_member_idx < pl_macro.members.size() && link.to_member_idx < pl_macro.members.size());
+        t_pl_loc from_pos = head_pos + pl_macro.members[link.from_member_idx].offset;
+        t_pl_loc to_pos = head_pos + pl_macro.members[link.to_member_idx].offset;
         if (grid.is_direct_link_cut(link.direct_idx,
                                     {from_pos.x, from_pos.y, from_pos.layer},
                                     {to_pos.x, to_pos.y, to_pos.layer})) {
@@ -1014,169 +1027,4 @@ bool macro_spans_direct_cut(const t_pl_macro& pl_macro, const t_pl_loc& head_pos
         }
     }
     return false;
-}
-
-/**
- * @brief Returns true if a macro member with the given block type can be placed at pos,
- *        ignoring occupancy: pos is on the grid, at the root of a tile, and has a sub-tile
- *        compatible with the block type. On devices with interposer cuts, pos must also be
- *        on the same die as the macro's head member at head_pos.
- */
-static bool macro_member_fits_at(const t_pl_loc& pos,
-                                 t_logical_block_type_ptr member_type,
-                                 const t_pl_loc& head_pos,
-                                 const DeviceGrid& grid) {
-    // On the grid
-    if (pos.x < 0 || pos.x >= static_cast<int>(grid.width())
-        || pos.y < 0 || pos.y >= static_cast<int>(grid.height())
-        || pos.layer < 0 || pos.layer >= static_cast<int>(grid.get_num_layers())) {
-        return false;
-    }
-
-    // At the root of a tile, on a sub-tile that accepts this block type
-    t_physical_tile_loc tile_loc(pos.x, pos.y, pos.layer);
-    if (!grid.is_root_location(tile_loc)) {
-        return false;
-    }
-    t_physical_tile_type_ptr tile_type = grid.get_physical_type(tile_loc);
-    if (pos.sub_tile < 0 || pos.sub_tile >= tile_type->capacity
-        || !is_sub_tile_compatible(tile_type, member_type, pos.sub_tile)) {
-        return false;
-    }
-
-    // On the same die as the head member: a macro cannot cross an interposer cut
-    if (grid.has_interposer_cuts()
-        && !grid.are_locs_on_same_die({head_pos.x, head_pos.y, head_pos.layer}, tile_loc)) {
-        return false;
-    }
-
-    return true;
-}
-
-/**
- * @brief Returns the number of members of a macro, counted from the head, that can be placed
- *        when the head member is at head_pos. Counting stops at the first member that does not
- *        fit (see macro_member_fits_at()) or whose direct link from the previous member is
- *        removed by a <direct_cut>.
- */
-static size_t count_macro_members_placeable_at(const t_pl_macro& pl_macro,
-                                               const std::vector<t_logical_block_type_ptr>& member_types,
-                                               const t_pl_loc& head_pos,
-                                               const DeviceGrid& grid) {
-    const std::vector<t_pl_macro_member>& members = pl_macro.members;
-    // Member offsets are relative to the macro's base location; shift so the head lands at head_pos
-    const t_pl_loc base = head_pos - members[0].offset;
-
-    for (size_t imember = 0; imember < members.size(); imember++) {
-        if (!macro_member_fits_at(base + members[imember].offset, member_types[imember], head_pos, grid)) {
-            return imember;
-        }
-
-        // direct_links[imember - 1] links member imember - 1 to member imember
-        if (imember > 0 && grid.has_direct_cuts()) {
-            const t_pl_macro_direct_link& link = pl_macro.direct_links[imember - 1];
-            t_pl_loc from_pos = base + link.from_offset;
-            t_pl_loc to_pos = base + link.to_offset;
-            if (grid.is_direct_link_cut(link.direct_idx,
-                                        {from_pos.x, from_pos.y, from_pos.layer},
-                                        {to_pos.x, to_pos.y, to_pos.layer})) {
-                return imember;
-            }
-        }
-    }
-
-    return members.size();
-}
-
-size_t max_placeable_macro_members(const t_pl_macro& pl_macro,
-                                   const std::vector<t_logical_block_type_ptr>& member_types,
-                                   const DeviceGrid& grid) {
-    const std::vector<t_pl_macro_member>& members = pl_macro.members;
-    VTR_ASSERT(member_types.size() == members.size());
-    if (members.empty()) {
-        return 0;
-    }
-    // Macros built from a <direct> link each member to the next one
-    VTR_ASSERT(pl_macro.direct_links.size() == members.size() - 1);
-
-    // Try the head member at every root location and sub-tile of the device, and keep the
-    // longest run of members that fits
-    size_t longest = 0;
-    for (const t_physical_tile_loc tile_loc : grid.all_locations()) {
-        if (!grid.is_root_location(tile_loc)) {
-            continue;
-        }
-
-        const int capacity = grid.get_physical_type(tile_loc)->capacity;
-        for (int sub_tile = 0; sub_tile < capacity; sub_tile++) {
-            t_pl_loc head_pos(tile_loc.x, tile_loc.y, sub_tile, tile_loc.layer_num);
-            longest = std::max(longest, count_macro_members_placeable_at(pl_macro, member_types, head_pos, grid));
-
-            // The whole macro fits: no need to look further
-            if (longest == members.size()) {
-                return longest;
-            }
-        }
-    }
-
-    return longest;
-}
-
-void check_place_macros_fit_device(const PlaceMacros& place_macros,
-                                   const ClusteredNetlist& clb_nlist,
-                                   const DeviceGrid& grid,
-                                   const std::vector<t_direct_inf>& directs) {
-    // Without cuts, behave exactly as before: an over-long macro is reported by initial placement
-    if (!grid.has_direct_cuts() && !grid.has_interposer_cuts()) {
-        return;
-    }
-
-    // (direct index, number of members, member block type indices) -> longest placeable prefix.
-    // Macros built from one direct with the same length and types have the same offsets, so
-    // they fit at the same positions.
-    std::map<std::tuple<int, size_t, std::vector<int>>, size_t> longest_span_memo;
-
-    for (const t_pl_macro& pl_macro : place_macros.macros()) {
-        // Relative placement macros have user-given offsets; only check chains built from a direct
-        if (pl_macro.direct_idx == UNDEFINED) {
-            continue;
-        }
-
-        std::vector<t_logical_block_type_ptr> member_types;
-        std::vector<int> member_type_indices;
-        for (const t_pl_macro_member& member : pl_macro.members) {
-            t_logical_block_type_ptr type = clb_nlist.block_type(member.blk_index);
-            member_types.push_back(type);
-            member_type_indices.push_back(type->index);
-        }
-
-        auto key = std::make_tuple(pl_macro.direct_idx, pl_macro.members.size(), std::move(member_type_indices));
-        auto memo_it = longest_span_memo.find(key);
-        if (memo_it == longest_span_memo.end()) {
-            memo_it = longest_span_memo.emplace(std::move(key), max_placeable_macro_members(pl_macro, member_types, grid)).first;
-        }
-        const size_t longest_span = memo_it->second;
-        if (longest_span == pl_macro.members.size()) {
-            continue;
-        }
-
-        // Explain what limits the span: the direct's own cuts, interposer cuts, or both
-        const std::string& direct_name = directs[pl_macro.direct_idx].name;
-        const bool direct_is_cut = grid.has_direct_cuts(pl_macro.direct_idx);
-        std::string span_desc;
-        if (direct_is_cut && grid.has_interposer_cuts()) {
-            span_desc = vtr::string_fmt("the longest span of '%s' that crosses neither a <direct_cut> nor an interposer cut",
-                                        direct_name.c_str());
-        } else if (direct_is_cut) {
-            span_desc = vtr::string_fmt("the longest uncut span of '%s'", direct_name.c_str());
-        } else {
-            span_desc = vtr::string_fmt("the longest span of '%s' within one die", direct_name.c_str());
-        }
-
-        VPR_FATAL_ERROR(VPR_ERROR_PLACE,
-                        "Placement macro '%s' (%zu blocks, direct '%s') cannot be placed: %s is %zu blocks. "
-                        "The chain must be split during synthesis.\n",
-                        clb_nlist.block_name(pl_macro.members[0].blk_index).c_str(),
-                        pl_macro.members.size(), direct_name.c_str(), span_desc.c_str(), longest_span);
-    }
 }

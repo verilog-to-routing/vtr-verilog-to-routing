@@ -31,7 +31,7 @@ static bool check_if_grid_has_direct_cuts(const std::vector<DirectCutLines>& dir
  * name-based DeviceGrid::is_direct_link_cut() query. The indices are resolved against the
  * <directlist> when the architecture is read.
  */
-static std::unordered_map<std::string, int> build_direct_cut_idx_by_name(const t_grid_def& grid_def);
+static std::unordered_map<std::string, int> build_direct_cut_name_index(const t_grid_def& grid_def);
 
 DeviceGrid::DeviceGrid(const t_grid_def& grid_def,
                        vtr::NdMatrix<t_grid_tile, 3> grid)
@@ -55,7 +55,7 @@ DeviceGrid::DeviceGrid(const t_grid_def& grid_def,
         }
     }
     has_direct_cuts_ = check_if_grid_has_direct_cuts(direct_cuts_);
-    direct_cut_idx_by_name_ = build_direct_cut_idx_by_name(grid_def);
+    direct_cut_name_index_ = build_direct_cut_name_index(grid_def);
 
     count_instances();
 
@@ -200,17 +200,17 @@ static bool check_if_grid_has_direct_cuts(const std::vector<DirectCutLines>& dir
     return false;
 }
 
-static std::unordered_map<std::string, int> build_direct_cut_idx_by_name(const t_grid_def& grid_def) {
-    std::unordered_map<std::string, int> direct_cut_idx_by_name;
+static std::unordered_map<std::string, int> build_direct_cut_name_index(const t_grid_def& grid_def) {
+    std::unordered_map<std::string, int> direct_cut_name_index;
     for (const t_layer_def& layer_def : grid_def.layers) {
         for (const t_direct_cut_inf& cut_inf : layer_def.direct_cuts) {
             for (size_t i = 0; i < cut_inf.direct_names.size(); i++) {
-                direct_cut_idx_by_name.emplace(cut_inf.direct_names[i], cut_inf.direct_indices[i]);
+                direct_cut_name_index.emplace(cut_inf.direct_names[i], cut_inf.direct_indices[i]);
             }
         }
     }
 
-    return direct_cut_idx_by_name;
+    return direct_cut_name_index;
 }
 
 bool DeviceGrid::has_direct_cuts() const {
@@ -235,8 +235,8 @@ bool DeviceGrid::is_direct_link_cut(int direct_idx, t_physical_tile_loc from, t_
  * and tools). A name that no <direct_cut> lists is never cut.
  */
 bool DeviceGrid::is_direct_link_cut(std::string_view direct_name, t_physical_tile_loc from, t_physical_tile_loc to) const {
-    auto it = direct_cut_idx_by_name_.find(std::string(direct_name));
-    if (it == direct_cut_idx_by_name_.end()) {
+    auto it = direct_cut_name_index_.find(std::string(direct_name));
+    if (it == direct_cut_name_index_.end()) {
         return false;
     }
     return is_direct_link_cut(it->second, from, to);
@@ -298,101 +298,4 @@ size_t DeviceGrid::get_die_count() const {
     }
 
     return die_count;
-}
-
-/*
- * Returns true if position pos along a cut line (a column for a horizontal line, a row for
- * a vertical one) is where the cut applies. This lets one line cut only some columns
- * (or rows), e.g. a single adder column per clock sector.
- */
-bool t_direct_cut_along_range::contains(int pos) const {
-    if (pos < start) {
-        return false;
-    }
-    if (repeat <= 0) {
-        return pos <= end;
-    }
-    // Repeated range: [start, end], [start + repeat, end + repeat], ...
-    // pos is in a copy if its offset into the current period falls within [0, end - start]
-    return (pos - start) % repeat <= end - start;
-}
-
-// Starts with no lines on each of the device's layers
-DirectCutLines::DirectCutLines(size_t num_layers)
-    : horizontal_cutlines_(num_layers)
-    , vertical_cutlines_(num_layers) {}
-
-/*
- * Adds one resolved line to a layer: HORZ lines lie between two rows, VERT lines between
- * two columns. sort_lines() must be called after the last line is added. e_interposer_cut_type is used here just to
- * determine the orientation of the cut line without defining a new enum type.
- * TODO: consider renaming the enum to e_cut_type to be used for both interposer and direct cuts.
- */
-void DirectCutLines::add_line(int layer, e_interposer_cut_type dim, const t_direct_cut_line& line) {
-    VTR_ASSERT(layer >= 0 && layer < static_cast<int>(horizontal_cutlines_.size()));
-    if (dim == e_interposer_cut_type::HORZ) {
-        horizontal_cutlines_[layer].push_back(line);
-    } else {
-        VTR_ASSERT(dim == e_interposer_cut_type::VERT);
-        vertical_cutlines_[layer].push_back(line);
-    }
-}
-
-/*
- * Sorts each layer's lines by position, so lines_separate() can binary-search for the first
- * line a link might cross instead of scanning every line on every query.
- */
-void DirectCutLines::sort_lines() {
-    auto by_loc = [](const t_direct_cut_line& a, const t_direct_cut_line& b) noexcept { return a.loc < b.loc; };
-    for (std::vector<t_direct_cut_line>& layer_lines : horizontal_cutlines_) {
-        std::ranges::stable_sort(layer_lines, by_loc);
-    }
-    for (std::vector<t_direct_cut_line>& layer_lines : vertical_cutlines_) {
-        std::ranges::stable_sort(layer_lines, by_loc);
-    }
-}
-
-/*
- * Returns true if no layer has a line. A cut position beyond an auto-sized device yields
- * no line, so a direct listed by a <direct_cut> can still have none.
- */
-bool DirectCutLines::empty() const {
-    auto layer_is_empty = [](const std::vector<t_direct_cut_line>& layer_lines) noexcept { return layer_lines.empty(); };
-    return std::ranges::all_of(horizontal_cutlines_, layer_is_empty) && std::ranges::all_of(vertical_cutlines_, layer_is_empty);
-}
-
-/*
- * Returns true if one of the sorted lines lies between coordinates a and b and applies at
- * along_pos. a and b are rows for horizontal lines and columns for vertical ones.
- */
-bool DirectCutLines::lines_separate(const std::vector<t_direct_cut_line>& lines, int a, int b, int along_pos) {
-    // The link's direction does not matter: a cut removes the link either way
-    const int low = std::min(a, b);
-    const int high = std::max(a, b);
-    // A line at c lies between rows (columns) c and c + 1, so the lines between low and
-    // high are those with low <= loc < high. This also handles offsets larger than one,
-    // where a link jumps over several rows (e.g. DSP cascades between tall tiles).
-    auto it = std::ranges::lower_bound(lines, low, std::less<>{}, &t_direct_cut_line::loc);
-    for (; it != lines.end() && it->loc < high; ++it) {
-        if (it->along.contains(along_pos)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/*
- * Returns true if a link between the `from` and `to` tiles crosses a defined cut line. 
- */
-bool DirectCutLines::is_link_cut(t_physical_tile_loc from, t_physical_tile_loc to) const {
-    // Directs connect tiles on the same layer
-    VTR_ASSERT_SAFE(from.layer_num == to.layer_num);
-    // Cuts should be on a layer that exists in the device grid
-    const int layer = from.layer_num;
-    const int num_layers = static_cast<int>(horizontal_cutlines_.size());
-    VTR_ASSERT_SAFE(layer >= 0 && layer < num_layers);
-    // A horizontal line is crossed at the column of the driving tile, a vertical line at its
-    // row. A diagonal link is cut if it crosses either kind of line.
-    return lines_separate(horizontal_cutlines_[layer], from.y, to.y, from.x)
-           || lines_separate(vertical_cutlines_[layer], from.x, to.x, from.y);
 }

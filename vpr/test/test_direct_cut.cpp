@@ -313,19 +313,6 @@ TEST_CASE("direct_cut_rr_graph", "[vpr][direct_cut]") {
     }
 }
 
-/// @brief A t_pl_macro of num_members clb members linked like a chain of 'adder_carry' (index 0).
-t_pl_macro make_chain_macro(size_t num_members) {
-    t_pl_macro macro;
-    macro.direct_idx = 0;
-    for (size_t i = 0; i < num_members; i++) {
-        macro.members.push_back({ClusterBlockId(i), t_pl_offset(0, -2 * static_cast<int>(i), 0, 0)});
-        if (i > 0) {
-            macro.direct_links.push_back({macro.members[i - 1].offset, macro.members[i].offset, 0});
-        }
-    }
-    return macro;
-}
-
 TEST_CASE("direct_cut_placement", "[vpr][direct_cut]") {
     // Value-initialized: vpr_init does not set every option (e.g. doAP when a stage is given)
     t_vpr_setup vpr_setup = t_vpr_setup();
@@ -345,8 +332,12 @@ TEST_CASE("direct_cut_placement", "[vpr][direct_cut]") {
     REQUIRE(place_macros.macros().size() == 1);
     const t_pl_macro& macro = place_macros[0];
     REQUIRE(macro.members.size() == 3);
-    CHECK(macro.direct_idx == 0);
-    CHECK(macro.direct_links.size() == 2);
+    REQUIRE(macro.direct_links.size() == 2);
+    for (size_t i = 0; i < macro.direct_links.size(); i++) {
+        CHECK(macro.direct_links[i].from_member_idx == i);
+        CHECK(macro.direct_links[i].to_member_idx == i + 1);
+        CHECK(macro.direct_links[i].direct_idx == 0);
+    }
 
     // Head positions in column 1: the members are at y, y - 2 and y - 4. The cut between
     // rows 8 and 9 splits the macro if its head is at y = 9 or 11.
@@ -392,21 +383,6 @@ TEST_CASE("direct_cut_placement", "[vpr][direct_cut]") {
             blk_loc_registry.set_block_location(member.blk_index, t_pl_loc(free_x, 9, 0, 0) + member.offset);
         }
         CHECK(verify_placement(blk_loc_registry, place_macros, clb_nlist, grid, no_constraints) == 1);
-    }
-
-    SECTION("Early check: the longest uncut span is 4 clb") {
-        std::vector<t_logical_block_type_ptr> clb_types(5, clb_nlist.block_type(macro.members[0].blk_index));
-
-        t_pl_macro fits = make_chain_macro(4);
-        clb_types.resize(4);
-        CHECK(max_placeable_macro_members(fits, clb_types, grid) == 4);
-
-        t_pl_macro too_long = make_chain_macro(5);
-        clb_types.resize(5, clb_types[0]);
-        CHECK(max_placeable_macro_members(too_long, clb_types, grid) == 4);
-
-        // The design's own macro fits, so the check passes
-        CHECK_NOTHROW(check_place_macros_fit_device(place_macros, clb_nlist, grid, arch.directs));
     }
 
     vpr_free_all(arch, vpr_setup);
