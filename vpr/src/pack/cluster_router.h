@@ -440,9 +440,10 @@ class ClusterRouter {
      *
      * This method continuously pops from the priority queue to find the best
      * path to the target.
+     *
+     * @return True if no path to the target exists.
      */
     bool try_expand_nodes_(const t_intra_lb_net& lb_net,
-                           t_expansion_node* exp_node,
                            int itarget,
                            bool try_other_modes,
                            int verbosity);
