@@ -9,7 +9,7 @@ import copy
 import json
 import os
 import re
-from typing import Any, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, List, Mapping, NamedTuple, Optional, Sequence, Tuple, Union
 from lxml import etree
 
 # pylint: disable=c-extension-no-member
@@ -95,15 +95,20 @@ def load_template_tree(template_path: str) -> Any:
     return etree.parse(template_path, etree.XMLParser(remove_comments=False))
 
 
-def _load_inputs(json_file: str, template: Any) -> Tuple[Mapping[str, Any], Any]:
+def _load_inputs(
+    json_file: Union[str, os.PathLike, Mapping[str, Any]], template: Any
+) -> Tuple[Mapping[str, Any], Any]:
     base_tree = (
         load_template_tree(os.fspath(template))
         if isinstance(template, (str, os.PathLike))
         else template
     )
-    if not os.path.exists(json_file):
-        raise FileNotFoundError(f"JSON file '{json_file}' not found.")
-    with open(json_file, mode="r", encoding="utf-8") as f:
+    if isinstance(json_file, Mapping):
+        return json_file, base_tree
+    json_path = os.fspath(json_file)
+    if not os.path.exists(json_path):
+        raise FileNotFoundError(f"JSON file '{json_path}' not found.")
+    with open(json_path, mode="r", encoding="utf-8") as f:
         return json.load(f), base_tree
 
 
@@ -428,7 +433,7 @@ def _emit_fixed_variant(
 
 
 def generate_fixed_interposer_archs(
-    json_file: str,
+    json_file: Union[str, os.PathLike, Mapping[str, Any]],
     die_config: DieConfig,
     arch_spec: InterposerArchSpec,
     output_dir: str,
@@ -467,9 +472,7 @@ def _emit_varlen_variant(
     """Build shared switch/segment/cut state for one variable-length group and write fan-ins."""
     max_length, layers, pitch, directionality, fan_ins = params
     delay_pitch = (arch_spec.delay_pitch_aliases or {}).get(pitch, pitch)
-    length_delays = [
-        (_parse_length(k), d[delay_pitch][directionality]) for k, d in layers.items()
-    ]
+    length_delays = [(_parse_length(k), d[delay_pitch][directionality]) for k, d in layers.items()]
     lengths = [length for length, _ in length_delays]
     if any(length % 2 != 0 for length in lengths):
         raise ValueError(f"Variable-length wires must be even (got {lengths}).")
@@ -506,7 +509,7 @@ def _emit_varlen_variant(
 
 
 def generate_varlen_interposer_archs(
-    json_file: str,
+    json_file: Union[str, os.PathLike, Mapping[str, Any]],
     die_config: DieConfig,
     arch_spec: InterposerArchSpec,
     output_dir: str,
