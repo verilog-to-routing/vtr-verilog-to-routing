@@ -1428,47 +1428,40 @@ static AtomBlockId find_new_root_atom_for_chain(const AtomBlockId blk_id,
                                                 const t_pack_patterns* list_of_pack_patterns,
                                                 const std::multimap<AtomBlockId, PackMoleculeId>& atom_molecules,
                                                 const AtomNetlist& atom_nlist) {
-    AtomBlockId new_root_blk_id;
-    t_pb_graph_pin* root_ipin;
-    t_pb_graph_node* root_pb_graph_node;
-    t_model_ports* model_port;
-
     VTR_ASSERT(list_of_pack_patterns->is_chain == true);
     VTR_ASSERT(list_of_pack_patterns->chain_root_pins.size());
-    root_ipin = list_of_pack_patterns->chain_root_pins[0][0];
-    root_pb_graph_node = root_ipin->parent_node;
+    const t_pb_graph_pin* root_ipin = list_of_pack_patterns->chain_root_pins[0][0];
+    const t_pb_type* root_pb_type = root_ipin->parent_node->pb_type;
 
-    if (primitive_type_feasible(blk_id, root_pb_graph_node->pb_type) == false) {
+    if (primitive_type_feasible(blk_id, root_pb_type) == false) {
         return AtomBlockId::INVALID();
     }
 
     /* Assign driver furthest up the chain that matches the root node and is unassigned to a molecule as the root */
-    model_port = root_ipin->port->model_port;
+    const t_model_ports* model_port = root_ipin->port->model_port;
 
-    // find the block id of the atom block driving the input of this block
-    AtomBlockId driver_blk_id = atom_nlist.find_atom_pin_driver(blk_id, model_port, root_ipin->pin_number);
+    // The chain can be a loop in the netlist (Ex. a ring of registers), so the
+    // search also stops when it comes back to an atom block that it has visited.
+    AtomBlockId root_blk_id = blk_id;
+    std::unordered_set<AtomBlockId> visited_blk_ids = {blk_id};
+    while (true) {
+        // find the block id of the atom block driving the input of this block
+        AtomBlockId driver_blk_id = atom_nlist.find_atom_pin_driver(root_blk_id, model_port, root_ipin->pin_number);
 
-    // if there is no driver block for this net
-    // then it is the furthest up the chain
-    if (!driver_blk_id) {
-        return blk_id;
+        // if there is no driver block for this net, the driver is already
+        // packed, or the driver does not match the root node, then the
+        // current block is the furthest up the chain
+        if (!driver_blk_id
+            || atom_molecules.contains(driver_blk_id)
+            || primitive_type_feasible(driver_blk_id, root_pb_type) == false
+            || !visited_blk_ids.insert(driver_blk_id).second) {
+            break;
+        }
+
+        root_blk_id = driver_blk_id;
     }
-    // check if driver atom is already packed
-    auto rng = atom_molecules.equal_range(driver_blk_id);
-    bool rng_empty = (rng.first == rng.second);
-    if (!rng_empty) {
-        /* Driver is used/invalid, so current block is the furthest up the chain, return it */
-        return blk_id;
-    }
 
-    // didn't find furthest atom up the chain, keep searching further up the chain
-    new_root_blk_id = find_new_root_atom_for_chain(driver_blk_id, list_of_pack_patterns, atom_molecules, atom_nlist);
-
-    if (!new_root_blk_id) {
-        return blk_id;
-    } else {
-        return new_root_blk_id;
-    }
+    return root_blk_id;
 }
 
 /**
