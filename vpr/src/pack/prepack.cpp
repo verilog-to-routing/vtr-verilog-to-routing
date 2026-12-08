@@ -837,14 +837,6 @@ void Prepacker::alloc_and_load_pack_molecules(std::multimap<AtomBlockId, PackMol
      */
     size_t num_packing_patterns = list_of_pack_patterns.size();
     for (size_t i = 0; i < num_packing_patterns; i++) {
-        /* Skip pack patterns for modes that are disabled for packing,
-         * Ensure no resources in unpackable modes will be mapped during pre-packing stage 
-         */
-        if ((nullptr != list_of_pack_patterns[i].root_block->pb_type->parent_mode)
-            && (true == list_of_pack_patterns[i].root_block->pb_type->parent_mode->disable_packing)) {
-            continue;
-        }
-
         size_t best_pattern = 0;
         for (size_t j = 1; j < num_packing_patterns; j++) {
             if (is_used[best_pattern]) {
@@ -855,6 +847,14 @@ void Prepacker::alloc_and_load_pack_molecules(std::multimap<AtomBlockId, PackMol
         }
         VTR_ASSERT(is_used[best_pattern] == false);
         is_used[best_pattern] = true;
+
+        /* Skip pack patterns for modes that are disabled for packing,
+         * Ensure no resources in unpackable modes will be mapped during pre-packing stage 
+         */
+        if ((nullptr != list_of_pack_patterns[best_pattern].root_block->pb_type->parent_mode)
+            && (true == list_of_pack_patterns[best_pattern].root_block->pb_type->parent_mode->disable_packing)) {
+            continue;
+        }
 
         AtomNetlist::block_range blocks = atom_nlist.blocks();
         for (auto blk_iter = blocks.begin(); blk_iter != blocks.end(); ++blk_iter) {
