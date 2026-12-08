@@ -257,7 +257,7 @@ static void discover_pattern_names_in_pb_graph_node(t_pb_graph_node* pb_graph_no
                     // for the first time, then its index is the current size of the hash table
                     // otherwise the insert function will return an iterator of the previously
                     // inserted element with the index given to that pattern
-                    std::string pattern_name(output_edge->pack_pattern_names[m]);
+                    const std::string& pattern_name = output_edge->pack_pattern_names[m];
                     int index = (pattern_names.insert({pattern_name, pattern_names.size()}).first)->second;
                     output_edge->pack_pattern_indices[m] = index;
                     // if this output edge belongs to a pack pattern. Expand forward starting from
@@ -286,7 +286,7 @@ static void discover_pattern_names_in_pb_graph_node(t_pb_graph_node* pb_graph_no
                     // for the first time, then its index is the current size of the hash table
                     // otherwise the insert function will return an iterator of the previously
                     // inserted element with the index given to that pattern
-                    std::string pattern_name(output_edge->pack_pattern_names[m]);
+                    const std::string& pattern_name = output_edge->pack_pattern_names[m];
                     int index = (pattern_names.insert({pattern_name, pattern_names.size()}).first)->second;
                     output_edge->pack_pattern_indices[m] = index;
                     // if this output edge belongs to a pack pattern. Expand forward starting from
@@ -315,7 +315,7 @@ static void discover_pattern_names_in_pb_graph_node(t_pb_graph_node* pb_graph_no
                     // for the first time, then its index is the current size of the hash table
                     // otherwise the insert function will return an iterator of the previously
                     // inserted element with the index given to that pattern
-                    std::string pattern_name(output_edge->pack_pattern_names[m]);
+                    const std::string& pattern_name = output_edge->pack_pattern_names[m];
                     int index = (pattern_names.insert({pattern_name, pattern_names.size()}).first)->second;
                     output_edge->pack_pattern_indices[m] = index;
                     // if this output edge belongs to a pack pattern. Expand forward starting from
