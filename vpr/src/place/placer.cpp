@@ -28,13 +28,7 @@
 #include "draw_global.h"
 #endif // NO_GRAPHICS
 
-/// @brief Returns true if the anneal or quench algorithm reads setup slacks.
-static bool placer_uses_setup_slacks(const t_placer_opts& placer_opts) {
-    return placer_opts.place_algorithm == e_place_algorithm::SLACK_TIMING_PLACE
-           || placer_opts.place_quench_algorithm == e_place_algorithm::SLACK_TIMING_PLACE;
-}
-
-Placer::Placer(const Netlist<>& net_list,
+Placer::Placer(const ClusteredNetlist& net_list,
                std::optional<std::reference_wrapper<const BlkLocRegistry>> init_place,
                const t_placer_opts& placer_opts,
                const t_analysis_opts& analysis_opts,
@@ -43,22 +37,20 @@ Placer::Placer(const Netlist<>& net_list,
                const FlatPlacementInfo& flat_placement_info,
                std::shared_ptr<PlaceDelayModel> place_delay_model,
                float anneal_auto_init_t_scale,
-               bool is_flat,
                bool quiet)
     : placer_opts_(placer_opts)
     , analysis_opts_(analysis_opts)
     , noc_opts_(noc_opts)
     , netlist_pin_lookup_(netlist_pin_lookup)
     , costs_(placer_opts.place_algorithm, noc_opts.noc)
-    , placer_state_(placer_opts.place_algorithm.is_timing_driven(), placer_uses_setup_slacks(placer_opts))
+    , placer_state_(placer_opts.place_algorithm.is_timing_driven(), placer_opts.uses_setup_slacks())
     , rng_(placer_opts.seed)
     , net_cost_handler_(placer_state_,
                         placer_opts.place_algorithm,
                         placer_opts.congestion_chan_util_threshold)
     , place_delay_model_(std::move(place_delay_model))
     , log_printer_(*this, quiet)
-    , quench_only_(placer_opts.place_quench_only)
-    , is_flat_(is_flat) {
+    , quench_only_(placer_opts.place_quench_only) {
     const auto& cluster_ctx = g_vpr_ctx.clustering();
     const auto& device_ctx = g_vpr_ctx.device();
 
@@ -186,7 +178,7 @@ Placer::Placer(const Netlist<>& net_list,
                                                     move_lim);
 }
 
-void Placer::alloc_and_init_timing_objects_(const Netlist<>& net_list,
+void Placer::alloc_and_init_timing_objects_(const ClusteredNetlist& net_list,
                                             const t_analysis_opts& analysis_opts) {
     const AtomContext& atom_ctx = g_vpr_ctx.atom();
     const ClusteringContext& cluster_ctx = g_vpr_ctx.clustering();
@@ -201,15 +193,14 @@ void Placer::alloc_and_init_timing_objects_(const Netlist<>& net_list,
     placement_delay_calc_ = std::make_shared<PlacementDelayCalculator>(atom_ctx.netlist(),
                                                                        atom_ctx.lookup(),
                                                                        p_timing_ctx.connection_delay,
-                                                                       p_timing_ctx.connection_delay,
-                                                                       is_flat_);
+                                                                       p_timing_ctx.connection_delay);
     placement_delay_calc_->set_tsu_margin_relative(placer_opts_.tsu_rel_margin);
     placement_delay_calc_->set_tsu_margin_absolute(placer_opts_.tsu_abs_margin);
 
     timing_info_ = make_setup_timing_info(placement_delay_calc_, placer_opts_.timing_update_type);
 
     // Setup slacks are only read by the slack-driven placement algorithm.
-    if (placer_uses_setup_slacks(placer_opts_)) {
+    if (placer_opts_.uses_setup_slacks()) {
         placer_setup_slacks_.emplace(cluster_ctx.clb_nlist,
                                      netlist_pin_lookup_,
                                      timing_info_);
@@ -224,8 +215,7 @@ void Placer::alloc_and_init_timing_objects_(const Netlist<>& net_list,
                                                               netlist_pin_lookup_,
                                                               atom_ctx.netlist(),
                                                               atom_ctx.lookup(),
-                                                              timing_info_,
-                                                              is_flat_);
+                                                              timing_info_);
 
     // First time compute timing and costs, compute from scratch
     PlaceCritParams crit_params;

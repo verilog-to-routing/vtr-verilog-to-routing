@@ -41,7 +41,6 @@ option(VTR_ENABLE_CAPNPROTO "Enable capnproto binary serialization support in VP
 #Allow the user to decide whether to compile the server module
 option(VPR_USE_SERVER "Specify whether vpr enables the server mode" ON)
 
-option(VPR_ENABLE_INTERCHANGE "Enable FPGA interchange." ON)
 option(VPR_ENABLE_NOC_SAT_ROUTING "Enable NoC SAT routing." OFF)
 
 option(WITH_BLIFEXPLORER "Enable build with blifexplorer" OFF)
@@ -276,7 +275,7 @@ if(VTR_ENABLE_SANITIZE)
         set(SANITIZE_FLAGS "-g -fsanitize=address -fsanitize=undefined")
     else()
         # Linux/GCC: use gold linker and static libasan
-        set(SANITIZE_FLAGS "-g -fsanitize=address -fsanitize=leak -fuse-ld=gold -static-libasan")
+        set(SANITIZE_FLAGS "-g -fsanitize=address -fsanitize=leak -fsanitize=undefined -fuse-ld=gold -static-libasan")
     endif()
     message(STATUS "SANITIZE_FLAGS: ${SANITIZE_FLAGS}")
 endif()

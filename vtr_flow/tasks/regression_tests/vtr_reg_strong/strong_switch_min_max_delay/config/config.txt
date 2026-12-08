@@ -2,14 +2,14 @@
 # Configuration file for running experiments
 ##############################################
 
-# Checks that the minimum intrinsic delays of routing switches (<Tdel min="..." max="..."/>)
-# are used by the final hold timing analysis, and by nothing else.
+# Checks that the minimum delays of routing switches (<Tdel min="..." max="..."/>) and of the
+# interconnect inside complex blocks (<delay_constant min="..." max="..."/>) are used by the final
+# hold timing analysis, and by nothing else, both with and without flat routing.
 #
 # reg_test_archs/k6_frac_N10_mem32K_40nm_switch_min_max_delay.xml is timing/k6_frac_N10_mem32K_40nm.xml with the
-# switch minimum delays set to half of the maximum delays. Compared to k6_frac_N10_mem32K_40nm.xml,
-# its golden results should only differ in the hold timing (hold_WNS, hold_TNS): the packing,
-# placement, routing and setup timing must be identical. With flat routing, the minimum switch
-# delays are not used yet, so all results should be identical to k6_frac_N10_mem32K_40nm.xml.
+# switch and interconnect minimum delays set to half of the maximum delays. Compared to
+# k6_frac_N10_mem32K_40nm.xml, its golden results should only differ in the hold timing (hold_WNS,
+# hold_TNS): the packing, placement, routing and setup timing must be identical.
 
 # Path to directory of circuits to use
 circuits_dir=benchmarks/verilog
