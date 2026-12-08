@@ -427,7 +427,6 @@ bool ClusterRouter::pb_modes_match(const t_pb* root_pb, const AtomPBBimap& atom_
 }
 
 bool ClusterRouter::try_expand_nodes_(const t_intra_lb_net& lb_net,
-                                      t_expansion_node* exp_node,
                                       int itarget,
                                       bool try_other_modes,
                                       int verbosity) {
@@ -444,6 +443,7 @@ bool ClusterRouter::try_expand_nodes_(const t_intra_lb_net& lb_net,
     const LbRRNodeId ext_sink_inode = lb_type_graph_->ext_sink_node();
     const bool target_is_internal_sink = (lb_net.terminals[itarget] != ext_sink_inode);
 
+    t_expansion_node exp_node;
     do {
         if (pq_.empty()) {
             // No connection possible
@@ -467,26 +467,26 @@ bool ClusterRouter::try_expand_nodes_(const t_intra_lb_net& lb_net,
                 VTR_LOG("\n");
             }
         } else {
-            *exp_node = pq_.top();
+            exp_node = pq_.top();
             pq_.pop();
-            LbRRNodeId exp_inode = exp_node->node_index;
+            LbRRNodeId exp_inode = exp_node.node_index;
 
             if (explored_node_tb_[exp_inode].explored_id != explore_id_index_) {
                 // First time node is popped implies path to this node is the lowest cost.
                 // If the node is popped a second time, then the path to that node is higher than this path so
                 // ignore.
                 explored_node_tb_[exp_inode].explored_id = explore_id_index_;
-                explored_node_tb_[exp_inode].prev_index = exp_node->prev_index;
+                explored_node_tb_[exp_inode].prev_index = exp_node.prev_index;
                 if (exp_inode != lb_net.terminals[itarget]) {
                     if (!try_other_modes) {
-                        expand_node_(*exp_node, lb_net.terminals.size() - 1, target_is_internal_sink);
+                        expand_node_(exp_node, lb_net.terminals.size() - 1, target_is_internal_sink);
                     } else {
-                        expand_node_all_modes_(*exp_node, lb_net.terminals.size() - 1, target_is_internal_sink);
+                        expand_node_all_modes_(exp_node, lb_net.terminals.size() - 1, target_is_internal_sink);
                     }
                 }
             }
         }
-    } while (exp_node->node_index != lb_net.terminals[itarget] && !is_impossible);
+    } while (exp_node.node_index != lb_net.terminals[itarget] && !is_impossible);
 
     return is_impossible;
 }
@@ -578,8 +578,7 @@ bool ClusterRouter::try_intra_lb_route(int verbosity,
                 expand_rt_(idx);
 
                 // Get lowest cost next node, repeat until a path is found or if it is impossible to route
-                t_expansion_node exp_node;
-                is_impossible = try_expand_nodes_(intra_lb_nets_[idx], &exp_node, itarget, mode_status->expand_all_modes, verbosity);
+                is_impossible = try_expand_nodes_(intra_lb_nets_[idx], itarget, mode_status->expand_all_modes, verbosity);
 
                 if (is_impossible && !mode_status->expand_all_modes) {
                     mode_status->try_expand_all_modes = true;
@@ -588,9 +587,8 @@ bool ClusterRouter::try_intra_lb_route(int verbosity,
                 }
 
                 if (!is_impossible) {
-                    VTR_ASSERT(exp_node.node_index == intra_lb_nets_[idx].terminals[itarget]);
                     // Net terminal is routed, add this to the route tree, clear data structures, and keep going
-                    is_impossible = add_to_rt_(intra_lb_nets_[idx].rt_tree, exp_node.node_index, idx);
+                    is_impossible = add_to_rt_(intra_lb_nets_[idx].rt_tree, intra_lb_nets_[idx].terminals[itarget], idx);
                 }
 
                 if (verbosity > 5) {
