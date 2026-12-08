@@ -471,9 +471,7 @@ def _emit_varlen_variant(
     """Build shared switch/segment/cut state for one variable-length group and write fan-ins."""
     max_length, layers, pitch, directionality, fan_ins = params
     delay_pitch = (arch_spec.delay_pitch_aliases or {}).get(pitch, pitch)
-    length_delays = [
-        (_parse_length(k), d[delay_pitch][directionality]) for k, d in layers.items()
-    ]
+    length_delays = [(_parse_length(k), d[delay_pitch][directionality]) for k, d in layers.items()]
     lengths = [length for length, _ in length_delays]
     if any(length % 2 != 0 for length in lengths):
         raise ValueError(f"Variable-length wires must be even (got {lengths}).")
