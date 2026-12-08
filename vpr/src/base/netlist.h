@@ -438,7 +438,7 @@ class NetlistIdRemapper {
     vtr::vector_map<NetId, NetId> net_id_map_;
 };
 
-template<typename BlockId = ParentBlockId, typename PortId = ParentPortId, typename PinId = ParentPinId, typename NetId = ParentNetId>
+template<typename BlockId, typename PortId, typename PinId, typename NetId>
 class Netlist {
   public: //Public Types
     typedef typename vtr::vector_map<BlockId, BlockId>::const_iterator block_iterator;
@@ -630,6 +630,9 @@ class Netlist {
 
     ///@brief Returns true if the pin is a constant (i.e. its value never changes)
     bool pin_is_constant(const PinId pin_id) const;
+
+    ///@brief Returns true if the router should not route the connection to this sink pin
+    bool pin_is_ignored(const PinId pin_id) const;
 
     /**
      * @brief Removes a pin from the netlist.
@@ -824,6 +827,14 @@ class Netlist {
     void set_pin_is_constant(const PinId pin_id, const bool value);
 
     /**
+     * @brief Marks the connection to a sink pin as ignored or not.
+     *
+     *   @param pin_id   The sink pin to be marked
+     *   @param state    true(false): the connection to the pin should(shouldn't) be ignored
+     */
+    void set_pin_is_ignored(const PinId pin_id, bool state);
+
+    /**
      * @brief Re-name a block
      *
      *   @param blk_id   : The block to be renamed
@@ -850,7 +861,7 @@ class Netlist {
     void set_block_param(const BlockId blk_id, const std::string& name, const std::string& value);
 
     /**
-     * @brief Sets the flag in net_ignored_ = state
+     * @brief Sets the flag in net_ignored_ = state, and the flag of every sink pin of the net
      *
      *   @param net_id   The Net Id
      *   @param state   true(false): net should(shouldn't) be ignored
@@ -1068,6 +1079,12 @@ class Netlist {
     ///@brief Verify that block invariants hold (i.e. logical consistency)
     bool verify_block_invariants() const;
 
+    /**
+     * @brief Verify that a net is marked as ignored if and only if all its sinks
+     *        are marked as ignored. Nets without sinks are excluded.
+     */
+    bool verify_ignored_pins() const;
+
     ///@brief Verify that fast-lookups are consistent with internal data structures
     bool verify_lookups() const;
 
@@ -1140,6 +1157,7 @@ class Netlist {
     vtr::vector_map<PinId, NetId> pin_nets_;         ///<Net associated with each pin
     vtr::vector_map<PinId, int> pin_net_indices_;    ///<Index of the specified pin within it's associated net
     vtr::vector_map<PinId, bool> pin_is_constant_;   ///<Indicates if the pin always keeps a constant value
+    vtr::vector_map<PinId, bool> pin_is_ignored_;    ///<Indicates if the connection to the (sink) pin is not routed
 
     //Net data
     vtr::vector_map<NetId, NetId> net_ids_;               ///<Valid net ids

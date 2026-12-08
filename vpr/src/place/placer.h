@@ -41,7 +41,7 @@ class ScopedStartFinishTimer;
 
 class Placer {
   public:
-    Placer(const Netlist<>& net_list,
+    Placer(const ClusteredNetlist& net_list,
            std::optional<std::reference_wrapper<const BlkLocRegistry>> init_place,
            const t_placer_opts& placer_opts,
            const t_analysis_opts& analysis_opts,
@@ -50,7 +50,6 @@ class Placer {
            const FlatPlacementInfo& flat_placement_info,
            std::shared_ptr<PlaceDelayModel> place_delay_model,
            float anneal_auto_init_t_scale,
-           bool is_flat,
            bool quiet);
 
     /**
@@ -99,14 +98,12 @@ class Placer {
     const PlacementLogPrinter log_printer_;
     /// Indicates if the placement quench phase should be skipped.
     const bool quench_only_;
-    /// Indicates if flat routing resource graph and delay model is used. It should be false.
-    const bool is_flat_;
 
     /// Stores a placement state as a retrievable checkpoint in case the placement quality deteriorates later.
     t_placement_checkpoint placement_checkpoint_;
     /**
      * @brief Holds a setup timing analysis engine.
-     * Other placement timing objects like PlacerSetupSlacks, PlacerCriticalities, and NetPinTimingInvalidator
+     * Other placement timing objects like PlacerSetupSlacks, PlacerCriticalities, and ClusterPinTimingInvalidator
      * have a pointer to timing_info. A shared pointer is used to manage the lifetime of the object.
      */
     std::shared_ptr<SetupTimingInfo> timing_info_;
@@ -118,7 +115,7 @@ class Placer {
     /// Stores criticalities of the clustered netlist connections.
     std::unique_ptr<PlacerCriticalities> placer_criticalities_;
     /// Used to invalidate timing edges corresponding to the pins of moved blocks.
-    std::unique_ptr<NetPinTimingInvalidator> pin_timing_invalidator_;
+    std::unique_ptr<ClusterPinTimingInvalidator> pin_timing_invalidator_;
     /// Stores information about the critical path. This is usually updated after that timing info is updated.
     tatum::TimingPathInfo critical_path_;
 
@@ -158,16 +155,16 @@ class Placer {
      *    respectively. These objects hold pointers to timing_info_.
      *    `PlacerSetupSlacks` is only constructed for slack-driven placement.
      *
-     * 4. Creates a `NetPinTimingInvalidator` object to mark timing edges
+     * 4. Creates a `ClusterPinTimingInvalidator` object to mark timing edges
      *    corresponding to the pins of moved blocks as invalid. This object
      *    holds a pointer to timing_info_.
      *
      * 5. Performs a full timing analysis by marking all pins as invalid.
      *
-     * @param net_list The netlist used for iterating over pins.
+     * @param net_list The clustered netlist used for iterating over pins.
      * @param analysis_opts Analysis options, including whether to echo the timing graph.
      */
-    void alloc_and_init_timing_objects_(const Netlist<>& net_list,
+    void alloc_and_init_timing_objects_(const ClusteredNetlist& net_list,
                                         const t_analysis_opts& analysis_opts);
 
     /**

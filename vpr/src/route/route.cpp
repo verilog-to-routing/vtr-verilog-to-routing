@@ -15,7 +15,7 @@
 #include "vtr_time.h"
 #include "vtr_expr_eval.h"
 
-bool route(const Netlist<>& net_list,
+bool route(const RoutingNetlist& net_list,
            int width_fac,
            const t_router_opts& router_opts,
            const t_crr_opts& crr_opts,
@@ -27,8 +27,7 @@ bool route(const Netlist<>& net_list,
            std::shared_ptr<RoutingDelayCalculator> delay_calc,
            t_chan_width_dist chan_width_dist,
            const std::vector<t_direct_inf>& directs,
-           ScreenUpdatePriority first_iteration_priority,
-           bool is_flat) {
+           ScreenUpdatePriority first_iteration_priority) {
     auto& device_ctx = g_vpr_ctx.mutable_device();
     const auto& cluster_ctx = g_vpr_ctx.clustering();
     const auto& atom_ctx = g_vpr_ctx.atom();
@@ -67,7 +66,7 @@ bool route(const Netlist<>& net_list,
                     crr_opts,
                     directs,
                     &warning_count,
-                    is_flat);
+                    net_list.is_flat());
 
     //Initialize drawing, now that we have an RR graph
     init_draw_coords(width_fac, g_vpr_ctx.placement().blk_loc_registry());
@@ -76,14 +75,12 @@ bool route(const Netlist<>& net_list,
     alloc_and_load_rr_node_route_structs(router_opts);
 
     init_route_structs(net_list,
-                       router_opts.bb_factor,
-                       is_flat);
+                       router_opts.bb_factor);
 
     ClusteredPinAtomPinsLookup netlist_pin_lookup(cluster_ctx.clb_nlist, atom_ctx.netlist());
 
     auto choking_spots = set_nets_choking_spots(net_list,
-                                                router_opts.has_choke_point,
-                                                is_flat);
+                                                router_opts.has_choke_point);
 
     //Initially, the router runs normally trying to reduce congestion while
     //balancing other metrics (timing, wirelength, run-time etc.)
@@ -110,9 +107,9 @@ bool route(const Netlist<>& net_list,
         }
     }
 
-    CBRR connections_inf{net_list, route_ctx.net_rr_terminals, is_flat};
+    CBRR connections_inf{net_list, route_ctx.net_rr_terminals};
 
-    route_budgets budgeting_inf(net_list, is_flat);
+    route_budgets budgeting_inf(net_list);
 
     // This needs to be called before filling intra-cluster lookahead maps to ensure that the intra-cluster lookahead maps are initialized.
     const RouterLookahead* router_lookahead = get_cached_router_lookahead(det_routing_arch,
@@ -120,12 +117,12 @@ bool route(const Netlist<>& net_list,
                                                                           router_opts.write_router_lookahead,
                                                                           router_opts.read_router_lookahead,
                                                                           segment_inf,
-                                                                          is_flat,
+                                                                          net_list.is_flat(),
                                                                           router_opts.route_verbosity,
                                                                           router_opts.device_model_warnings,
                                                                           router_opts.router_lookahead_interposer_base_cut_multiplier);
 
-    if (is_flat) {
+    if (net_list.is_flat()) {
         // If is_flat is true, the router lookahead maps related to intra-cluster resources should be initialized since
         // they haven't been initialized when the map related to global resources was initialized.
         auto cache_key = route_ctx.router_lookahead_cache_key_;
@@ -143,7 +140,7 @@ bool route(const Netlist<>& net_list,
                                                        router_opts.write_router_lookahead,
                                                        router_opts.read_router_lookahead,
                                                        segment_inf,
-                                                       is_flat,
+                                                       net_list.is_flat(),
                                                        router_opts.route_verbosity,
                                                        router_opts.device_model_warnings,
                                                        router_opts.router_lookahead_interposer_base_cut_multiplier);
@@ -181,7 +178,7 @@ bool route(const Netlist<>& net_list,
     int itry_conflicted_mode = 0;
 
     /* Best result so far */
-    vtr::vector<ParentNetId, vtr::optional<RouteTree>> best_routing;
+    vtr::vector<RoutingNetId, vtr::optional<RouteTree>> best_routing;
     t_clb_opins_used best_clb_opins_used_locally;
     RoutingMetrics best_routing_metrics;
     int legal_convergence_count = 0;
@@ -194,24 +191,22 @@ bool route(const Netlist<>& net_list,
                                       net_list,
                                       route_ctx.net_rr_terminals,
                                       net_delay,
-                                      device_ctx.rr_graph,
-                                      is_flat);
+                                      device_ctx.rr_graph);
 
         //Run STA to get estimated criticalities
         timing_info->update();
         VTR_LOG("Initial Net Connection Criticality Histogram:\n");
-        print_router_criticality_histogram(net_list, *timing_info, netlist_pin_lookup, is_flat);
+        print_router_criticality_histogram(net_list, *timing_info, netlist_pin_lookup);
     }
 
-    std::unique_ptr<NetPinTimingInvalidator> pin_timing_invalidator;
+    std::unique_ptr<RoutingPinTimingInvalidator> pin_timing_invalidator;
     pin_timing_invalidator = make_net_pin_timing_invalidator(
         router_opts.timing_update_type,
         net_list,
         netlist_pin_lookup,
         atom_ctx.netlist(),
         atom_ctx.lookup(),
-        timing_info,
-        is_flat);
+        timing_info);
 
     std::unique_ptr<NetlistRouter> netlist_router = make_netlist_router(
         net_list,
@@ -225,7 +220,6 @@ bool route(const Netlist<>& net_list,
         budgeting_inf,
         routing_predictor,
         choking_spots,
-        is_flat,
         router_opts.route_verbosity);
 
     RouterStats router_stats;
@@ -240,8 +234,8 @@ bool route(const Netlist<>& net_list,
 
     // When RCV is enabled the router will not stop unless negative hold slack is 0
     // In some cases this isn't doable, due to global nets or intracluster routing issues
-    // In these cases RCV will finish early if it goes RCV_FINISH_EARLY_COUNTDOWN iterations without detecting resolvable negative hold slack
-    // Increasing this will make the router fail occasionally, decreasing will sometimes not let all hold violations be resolved
+    // In these cases RCV will finish early if the hold slack doesn't improve on its best value for RCV_FINISH_EARLY_COUNTDOWN consecutive iterations
+    // Increasing this gives RCV more time to resolve hold violations, decreasing it makes the router give up on hold sooner
     constexpr int RCV_FINISH_EARLY_COUNTDOWN = 15;
 
     int rcv_finished_count = RCV_FINISH_EARLY_COUNTDOWN;
@@ -251,6 +245,9 @@ bool route(const Netlist<>& net_list,
     // Reset router iteration in the current route attempt.
     get_bp_state_globals()->get_glob_breakpoint_state()->router_iter = 0;
 #endif
+    // Hold TNS of the most recent routing while budgets are set, 0 otherwise.
+    float current_hold_slack = 0;
+
     for (itry = 1; itry <= router_opts.max_router_iterations; ++itry) {
         /* Reset "is_routed" and "is_fixed" flags to indicate nets not pre-routed (yet) */
         for (auto net_id : net_list.nets()) {
@@ -260,12 +257,6 @@ bool route(const Netlist<>& net_list,
 
         if (itry_since_last_convergence >= 0) {
             ++itry_since_last_convergence;
-        }
-
-        // Calculate this once and pass it into net routing to check if should reroute for hold
-        float worst_negative_slack = 0;
-        if (budgeting_inf.if_set()) {
-            worst_negative_slack = timing_info->hold_total_negative_slack();
         }
 
 #ifndef NO_GRAPHICS
@@ -280,7 +271,7 @@ bool route(const Netlist<>& net_list,
             netlist_router->set_timing_info(timing_info);
 
         /* Route each net */
-        RouteIterResults iter_results = netlist_router->route_netlist(itry, pres_fac, worst_negative_slack);
+        RouteIterResults iter_results = netlist_router->route_netlist(itry, pres_fac, current_hold_slack);
 
         if (!iter_results.is_routable) { /* Disconnected RRG */
             return false;
@@ -288,9 +279,9 @@ bool route(const Netlist<>& net_list,
 
         // Make sure any CLB OPINs used up by subblocks being hooked directly to them are reserved for that purpose
         bool rip_up_local_opins = (itry == 1 ? false : true);
-        if (!is_flat) {
-            reserve_locally_used_opins(&small_heap, pres_fac,
-                                       router_opts.acc_fac, rip_up_local_opins, is_flat);
+        if (!net_list.is_flat()) {
+            reserve_locally_used_opins(net_list, &small_heap, pres_fac,
+                                       router_opts.acc_fac, rip_up_local_opins);
         }
 
         /*
@@ -314,13 +305,16 @@ bool route(const Netlist<>& net_list,
         timing_info->update();
         timing_info->set_warn_unconstrained(false); //Don't warn again about unconstrained nodes again during routing
         pin_timing_invalidator->reset();
+        if (budgeting_inf.if_set()) {
+            current_hold_slack = timing_info->hold_total_negative_slack(); //update here so it always contains the most recent value
+        }
 
         critical_path = timing_info->least_slack_critical_path();
 
         VTR_ASSERT_SAFE(!router_opts.with_timing_analysis || check_net_delays(net_list, net_delay));
 
         if (itry == 1 && router_opts.with_timing_analysis) {
-            generate_route_timing_reports(router_opts, analysis_opts, *timing_info, *delay_calc, is_flat);
+            generate_route_timing_reports(router_opts, analysis_opts, *timing_info, *delay_calc, net_list.is_flat());
         }
 
         float iter_cumm_time = iteration_timer.elapsed_sec();
@@ -349,7 +343,7 @@ bool route(const Netlist<>& net_list,
 
         if (router_opts.save_routing_per_iteration) {
             std::string filename = vtr::string_fmt("iteration_%03d.route", itry);
-            print_route(net_list, nullptr, filename.c_str(), is_flat);
+            print_route(net_list, nullptr, filename.c_str());
         }
 
         //Update router stats (total)
@@ -358,7 +352,11 @@ bool route(const Netlist<>& net_list,
         /*
          * Are we finished?
          */
-        if (is_iteration_complete(routing_is_feasible, router_opts, itry, timing_info, rcv_finished_count == 0)) {
+        // RCV is also done if this iteration rerouted nothing: the remaining hold violations can't be fixed by
+        // routing (e.g. they are intra-cluster), and the loop exits below on connections_routed == 0. Without this,
+        // a legal routing that converges before the RCV countdown expires would be reported as a routing failure.
+        bool rcv_done = rcv_finished_count <= 0 || iter_results.stats.connections_routed == 0;
+        if (is_iteration_complete(routing_is_feasible, router_opts, itry, timing_info, rcv_done)) {
             auto& router_ctx = g_vpr_ctx.routing();
 
             if (is_better_quality_routing(best_routing, best_routing_metrics, wirelength_info, timing_info)) {
@@ -462,13 +460,17 @@ bool route(const Netlist<>& net_list,
             if (budgeting_inf.if_set()) {
                 bool rcv_finished = false;
 
+                // Pick up connections whose hold slack went negative in the last iteration
+                if (router_opts.routing_budgets_algorithm == YOYO)
+                    budgeting_inf.enable_rcv_on_hold_violations(timing_info, netlist_pin_lookup);
+
                 /* This constant represents how much extra delay the budget increaser adds to the minimum and maximum delay budgets
                  * Experimentally this value delivers fast hold slack resolution, while not overwhelming the router
                  * Increasing this will make it resolve hold faster, but could result in lower circuit quality */
                 constexpr float budget_increase_factor = 300e-12;
 
-                if (itry > 5 && worst_negative_slack != 0)
-                    rcv_finished = budgeting_inf.increase_min_budgets_if_struggling(budget_increase_factor, timing_info, worst_negative_slack, netlist_pin_lookup);
+                if (itry > 5 && current_hold_slack < 0)
+                    rcv_finished = budgeting_inf.increase_min_budgets_if_struggling(budget_increase_factor, timing_info, current_hold_slack, netlist_pin_lookup);
                 if (rcv_finished)
                     rcv_finished_count--;
                 else
@@ -525,6 +527,14 @@ bool route(const Netlist<>& net_list,
 
                 //load budgets using information from uncongested delay information
                 budgeting_inf.load_route_budgets(net_delay, timing_info, netlist_pin_lookup, router_opts);
+
+                if (router_opts.routing_budgets_algorithm == YOYO)
+                    budgeting_inf.enable_rcv_on_hold_violations(timing_info, netlist_pin_lookup);
+
+                // Budgets were not set at this iteration's timing update, so read hold TNS now that they are
+                if (budgeting_inf.if_set())
+                    current_hold_slack = timing_info->hold_total_negative_slack();
+
             } else {
                 bool stable_routing_configuration = true;
 
@@ -603,14 +613,14 @@ bool route(const Netlist<>& net_list,
 
         if constexpr (VTR_ENABLE_DEBUG_LOGGING_CONST_EXPR) {
             if (f_router_debug) {
-                print_invalid_routing_info(net_list, is_flat);
+                print_invalid_routing_info(net_list);
             }
         }
     }
 
     if (router_opts.with_timing_analysis) {
         VTR_LOG("Final Net Connection Criticality Histogram:\n");
-        print_router_criticality_histogram(net_list, *timing_info, netlist_pin_lookup, is_flat);
+        print_router_criticality_histogram(net_list, *timing_info, netlist_pin_lookup);
     }
 
     VTR_ASSERT(router_stats.heap_pushes >= router_stats.intra_cluster_node_pushes);

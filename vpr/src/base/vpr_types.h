@@ -26,6 +26,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include "routing_netlist_fwd.h"
 #include "ap_flow_enums.h"
 #include "appack_gain_attenuation_fn_type.h"
 #include "atom_netlist_fwd.h"
@@ -166,6 +167,14 @@ enum class e_cluster_seed {
     MAX_PINS,
     MAX_INPUT_PINS,
     BLEND2
+};
+
+/// @brief Estimate of the remaining cost to the sink that orders the cluster router search.
+enum class e_cluster_router_lookahead {
+    /// @brief Order by the cost of the path so far only.
+    NONE,
+    /// @brief Add a lower bound from the fewest edges to the sink.
+    HOPS
 };
 
 struct t_ext_pin_util {
@@ -658,7 +667,6 @@ struct t_file_name_opts {
     std::string FlatPlaceFile;
     std::string PlaceFile;
     std::string RouteFile;
-    std::string FPGAInterchangePhysicalFile;
     std::string ActFile;
     std::string PowerFile;
     std::string CmosTechFile;
@@ -790,6 +798,7 @@ struct t_packer_opts {
     bool use_ram_mapper;
     bool memoize_cluster_packings;
     bool cluster_router_hot_start;
+    e_cluster_router_lookahead cluster_router_lookahead;
     bool enable_pin_feasibility_filter;
     e_balance_block_type_util balance_block_type_utilization;
     std::vector<std::string> target_external_pin_util;
@@ -1206,6 +1215,11 @@ struct t_ap_opts {
     /// The threshold to ignore nets with higher fanout than that value while constructing the solver.
     int ap_high_fanout_threshold;
 
+    /// Whether global placement treats each physical RAM group from the RAM
+    /// pre-mapper as one instance of its pre-assigned RAM type, instead of
+    /// using the bit-based mass of its RAM slices.
+    bool ap_ram_group_density;
+
     /// Vector of strings passed by the user to configure the target density of different physical tiles on the device.
     std::vector<std::string> ap_partial_legalizer_target_density;
 
@@ -1606,7 +1620,7 @@ class t_routing_status {
     vtr::vector<NetIdType, int> is_fixed_;  ///<Whether the net is fixed (i.e. not to be re-routed)
 };
 
-typedef t_routing_status<ParentNetId> t_net_routing_status;
+typedef t_routing_status<RoutingNetId> t_net_routing_status;
 typedef t_routing_status<AtomNetId> t_atom_net_routing_status;
 
 /** Edge between two RRNodes */

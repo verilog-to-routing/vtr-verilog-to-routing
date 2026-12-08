@@ -56,6 +56,7 @@ jobs:
     - uses: hendrikmuhs/ccache-action@v1.2.24
       with:
         key: ${{ github.job }}
+        save: ${{ github.ref == 'refs/heads/master' }}
 
     - name: Build
       env:
@@ -107,6 +108,7 @@ jobs:
     - uses: hendrikmuhs/ccache-action@v1.2.24
       with:
         key: ${{ github.job }}
+        save: ${{ github.ref == 'refs/heads/master' }}
 
     - name: Build
       env:
@@ -281,6 +283,7 @@ jobs:
     - uses: hendrikmuhs/ccache-action@v1.2.24
       with:
         key: ${{ github.job }}
+        save: ${{ github.ref == 'refs/heads/master' }}
 
     # Plan §7.9 #4 — local and CI command lines identical. Top-level
     # Makefile forwards `gui-tests` to the cmake-generated build dir.
@@ -380,6 +383,7 @@ jobs:
     - uses: hendrikmuhs/ccache-action@v1.2.24
       with:
         key: ${{ github.job }}
+        save: ${{ github.ref == 'refs/heads/master' }}
 
     # Coverage build is debug + -ftest-coverage and produces ~25-30 GB
     # of .o/.gcno objects + final exes. The hosted runner image ships
@@ -478,6 +482,7 @@ jobs:
       uses: hendrikmuhs/ccache-action@v1.2.24
       with:
         key: ${{ github.job }}
+        save: ${{ github.ref == 'refs/heads/master' }}
 
     - name: 'Test with VTR_ASSERT_LEVEL 4'
       timeout-minutes: 120
@@ -855,7 +860,7 @@ jobs:
         include: [
           {
             name: 'Basic',
-            params: '-DVTR_ASSERT_LEVEL=3 -DVTR_ENABLE_SANITIZE=on -DVTR_IPO_BUILD=off -DWITH_BLIFEXPLORER=on -DWITH_PARMYS=OFF -DWITH_ODIN=on',
+            params: '-DVTR_ASSERT_LEVEL=3 -DVTR_ENABLE_SANITIZE=on -DVTR_IPO_BUILD=off -DWITH_BLIFEXPLORER=on -DWITH_PARMYS=OFF -DWITH_MOSAIC=OFF -DWITH_ODIN=on',
             suite: 'vtr_reg_basic_odin'
           }
           #- { name: 'Strong', suite: 'vtr_reg_strong' } # SKIP Too long to run on GitHub Actions (max 6h)
@@ -886,6 +891,7 @@ jobs:
     - uses: hendrikmuhs/ccache-action@v1.2.24
       with:
         key: ${{ github.job }}-${{ matrix.suite }}
+        save: ${{ github.ref == 'refs/heads/master' }}
 
     - name: Test
       timeout-minutes: 60
@@ -1056,6 +1062,7 @@ jobs:
     - uses: hendrikmuhs/ccache-action@v1.2.24
       with:
         key: ${{ github.job }}-${{ matrix.CC }}
+        save: ${{ github.ref == 'refs/heads/master' }}
 
     - name: Build
       env:
@@ -1087,6 +1094,7 @@ jobs:
     - uses: hendrikmuhs/ccache-action@v1.2.24
       with:
         key: ${{ github.job }}-gcc-11
+        save: ${{ github.ref == 'refs/heads/master' }}
 
     - name: Build
       env:
@@ -1118,6 +1126,7 @@ jobs:
     - uses: hendrikmuhs/ccache-action@v1.2.24
       with:
         key: ${{ github.job }}-gcc-15
+        save: ${{ github.ref == 'refs/heads/master' }}
 
     - name: Build
       env:
@@ -1170,6 +1179,7 @@ jobs:
         uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: ${{ github.job }}-macos-26
+          save: ${{ github.ref == 'refs/heads/master' }}
 
       - name: Get number of CPU cores
         uses: SimenB/github-actions-cpu-cores@v3

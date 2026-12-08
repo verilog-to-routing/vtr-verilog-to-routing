@@ -16,7 +16,6 @@
 #include "move_utils.h"
 #include "interposer_cost_handler.h"
 #include "noc_place_utils.h"
-#include "NetPinTimingInvalidator.h"
 #include "place_timing_update.h"
 #include "read_place.h"
 #include "placer_breakpoint.h"
@@ -225,7 +224,7 @@ PlacementAnnealer::PlacementAnnealer(const t_placer_opts& placer_opts,
                                      PlacerCriticalities* criticalities,
                                      std::optional<PlacerSetupSlacks>& setup_slacks,
                                      SetupTimingInfo* timing_info,
-                                     NetPinTimingInvalidator* pin_timing_invalidator,
+                                     ClusterPinTimingInvalidator* pin_timing_invalidator,
                                      float auto_init_t_scale,
                                      int move_lim)
     : placer_opts_(placer_opts)
@@ -620,7 +619,7 @@ t_swap_result PlacementAnnealer::try_swap_(MoveGenerator& move_generator,
              */
 
             // Invalidates timing of modified connections for incremental timing updates.
-            pin_timing_invalidator_->invalidate_affected_connections(blocks_affected_);
+            invalidate_affected_connections(blocks_affected_, pin_timing_invalidator_);
 
             // Update the connection_timing_cost and connection_delay
             // values from the temporary values.
@@ -680,7 +679,7 @@ t_swap_result PlacementAnnealer::try_swap_(MoveGenerator& move_generator,
                 /* Invalidates timing of modified connections for incremental
                  * timing updates. These invalidations are accumulated for a
                  * big timing update in the outer loop. */
-                pin_timing_invalidator_->invalidate_affected_connections(blocks_affected_);
+                invalidate_affected_connections(blocks_affected_, pin_timing_invalidator_);
             } else if (place_algorithm == e_place_algorithm::SLACK_TIMING_PLACE) {
                 // Update the timing driven cost as usual
                 costs_.timing_cost += timing_delta_c;
@@ -723,7 +722,7 @@ t_swap_result PlacementAnnealer::try_swap_(MoveGenerator& move_generator,
                 /* Re-invalidate the affected sink pins since the proposed
                  * move is rejected, and the same blocks are reverted to
                  * their original positions. */
-                pin_timing_invalidator_->invalidate_affected_connections(blocks_affected_);
+                invalidate_affected_connections(blocks_affected_, pin_timing_invalidator_);
 
                 // Revert the timing update
                 update_timing_classes(crit_params, timing_info_, criticalities_,

@@ -1,8 +1,9 @@
 <!-- 
-  Copy of ../timing/k6_frac_N10_mem32K_40nm.xml where the routing switches have separate minimum and maximum
-  intrinsic delays (<Tdel min="..." max="..."/>). The maximum delays are the same as in
-  k6_frac_N10_mem32K_40nm.xml and the minimum delays are half of them, so the two architectures should
-  give identical routing and setup timing, and differ only in hold timing.
+  Copy of ../timing/k6_frac_N10_mem32K_40nm.xml where the routing switches (<Tdel min="..." max="..."/>) and
+  the interconnect inside the complex blocks (<delay_constant min="..." max="..."/>) have separate minimum and
+  maximum delays. The maximum delays are the same as in k6_frac_N10_mem32K_40nm.xml and the minimum delays are
+  half of them, so the two architectures should give identical routing and setup timing, and differ only in
+  hold timing.
   Used by the strong_switch_min_max_delay regression test.
 
   Flagship Heterogeneous Architecture (No Carry Chains) for VTR 7.0.
@@ -293,7 +294,7 @@
         </pb_type>
         <interconnect>
           <direct name="inpad" input="inpad.inpad" output="io.inpad">
-            <delay_constant max="4.243e-11" in_port="inpad.inpad" out_port="io.inpad"/>
+            <delay_constant max="4.243e-11" min="2.1215e-11" in_port="inpad.inpad" out_port="io.inpad"/>
           </direct>
         </interconnect>
       </mode>
@@ -303,7 +304,7 @@
         </pb_type>
         <interconnect>
           <direct name="outpad" input="io.outpad" output="outpad.outpad">
-            <delay_constant max="1.394e-11" in_port="io.outpad" out_port="outpad.outpad"/>
+            <delay_constant max="1.394e-11" min="6.97e-12" in_port="io.outpad" out_port="outpad.outpad"/>
           </direct>
         </interconnect>
       </mode>
@@ -386,8 +387,8 @@
                 <direct name="direct3" input="ble5.clk" output="ff[0:0].clk"/>
                 <mux name="mux1" input="ff[0:0].Q lut5.out[0:0]" output="ble5.out[0:0]">
                   <!-- LUT to output is faster than FF to output on a Stratix IV -->
-                  <delay_constant max="25e-12" in_port="lut5.out[0:0]" out_port="ble5.out[0:0]"/>
-                  <delay_constant max="45e-12" in_port="ff[0:0].Q" out_port="ble5.out[0:0]"/>
+                  <delay_constant max="25e-12" min="1.25e-11" in_port="lut5.out[0:0]" out_port="ble5.out[0:0]"/>
+                  <delay_constant max="45e-12" min="2.25e-11" in_port="ff[0:0].Q" out_port="ble5.out[0:0]"/>
                 </mux>
               </interconnect>
             </pb_type>
@@ -452,8 +453,8 @@
               <direct name="direct3" input="ble6.clk" output="ff.clk"/>
               <mux name="mux1" input="ff.Q lut6.out" output="ble6.out">
                 <!-- LUT to output is faster than FF to output on a Stratix IV -->
-                <delay_constant max="25e-12" in_port="lut6.out" out_port="ble6.out"/>
-                <delay_constant max="45e-12" in_port="ff.Q" out_port="ble6.out"/>
+                <delay_constant max="25e-12" min="1.25e-11" in_port="lut6.out" out_port="ble6.out"/>
+                <delay_constant max="45e-12" min="2.25e-11" in_port="ff.Q" out_port="ble6.out"/>
               </mux>
             </interconnect>
           </pb_type>
@@ -476,8 +477,8 @@
 		     25 ps to do so, we subtract 25 ps from the 100 ps delay of a feedback
 		     to get the part that should be marked on the crossbar.	 -->
         <complete name="crossbar" input="clb.I fle[9:0].out" output="fle[9:0].in">
-          <delay_constant max="95e-12" in_port="clb.I" out_port="fle[9:0].in"/>
-          <delay_constant max="75e-12" in_port="fle[9:0].out" out_port="fle[9:0].in"/>
+          <delay_constant max="95e-12" min="4.75e-11" in_port="clb.I" out_port="fle[9:0].in"/>
+          <delay_constant max="75e-12" min="3.75e-11" in_port="fle[9:0].out" out_port="fle[9:0].in"/>
         </complete>
         <complete name="clks" input="clb.clk" output="fle[9:0].clk">
         </complete>
@@ -605,13 +606,13 @@
 		   Subtract 72.5 ps delay, which is already in the connection block input mux, leading
               -->
           <direct name="a2a" input="mult_36.a" output="divisible_mult_18x18[1:0].a">
-            <delay_constant max="134e-12" in_port="mult_36.a" out_port="divisible_mult_18x18[1:0].a"/>
+            <delay_constant max="134e-12" min="6.7e-11" in_port="mult_36.a" out_port="divisible_mult_18x18[1:0].a"/>
           </direct>
           <direct name="b2b" input="mult_36.b" output="divisible_mult_18x18[1:0].b">
-            <delay_constant max="134e-12" in_port="mult_36.b" out_port="divisible_mult_18x18[1:0].b"/>
+            <delay_constant max="134e-12" min="6.7e-11" in_port="mult_36.b" out_port="divisible_mult_18x18[1:0].b"/>
           </direct>
           <direct name="out2out" input="divisible_mult_18x18[1:0].out" output="mult_36.out">
-            <delay_constant max="1.09e-9" in_port="divisible_mult_18x18[1:0].out" out_port="mult_36.out"/>
+            <delay_constant max="1.09e-9" min="5.45e-10" in_port="divisible_mult_18x18[1:0].out" out_port="mult_36.out"/>
           </direct>
         </interconnect>
       </mode>
@@ -647,13 +648,13 @@
 		   to a 134 ps delay.
               -->
           <direct name="a2a" input="mult_36.a" output="mult_36x36_slice.A_cfg">
-            <delay_constant max="134e-12" in_port="mult_36.a" out_port="mult_36x36_slice.A_cfg"/>
+            <delay_constant max="134e-12" min="6.7e-11" in_port="mult_36.a" out_port="mult_36x36_slice.A_cfg"/>
           </direct>
           <direct name="b2b" input="mult_36.b" output="mult_36x36_slice.B_cfg">
-            <delay_constant max="134e-12" in_port="mult_36.b" out_port="mult_36x36_slice.B_cfg"/>
+            <delay_constant max="134e-12" min="6.7e-11" in_port="mult_36.b" out_port="mult_36x36_slice.B_cfg"/>
           </direct>
           <direct name="out2out" input="mult_36x36_slice.OUT_cfg" output="mult_36.out">
-            <delay_constant max="1.93e-9" in_port="mult_36x36_slice.OUT_cfg" out_port="mult_36.out"/>
+            <delay_constant max="1.93e-9" min="9.65e-10" in_port="mult_36x36_slice.OUT_cfg" out_port="mult_36.out"/>
           </direct>
         </interconnect>
       </mode>
@@ -707,16 +708,16 @@
         </pb_type>
         <interconnect>
           <direct name="address1" input="memory.addr1[8:0]" output="mem_512x64_sp.addr">
-            <delay_constant max="132e-12" in_port="memory.addr1[8:0]" out_port="mem_512x64_sp.addr"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr1[8:0]" out_port="mem_512x64_sp.addr"/>
           </direct>
           <direct name="data1" input="memory.data[63:0]" output="mem_512x64_sp.data">
-            <delay_constant max="132e-12" in_port="memory.data[63:0]" out_port="mem_512x64_sp.data"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[63:0]" out_port="mem_512x64_sp.data"/>
           </direct>
           <direct name="writeen1" input="memory.we1" output="mem_512x64_sp.we">
-            <delay_constant max="132e-12" in_port="memory.we1" out_port="mem_512x64_sp.we"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we1" out_port="mem_512x64_sp.we"/>
           </direct>
           <direct name="dataout1" input="mem_512x64_sp.out" output="memory.out[63:0]">
-            <delay_constant max="40e-12" in_port="mem_512x64_sp.out" out_port="memory.out[63:0]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_512x64_sp.out" out_port="memory.out[63:0]"/>
           </direct>
           <direct name="clk" input="memory.clk" output="mem_512x64_sp.clk">
           </direct>
@@ -740,16 +741,16 @@
         </pb_type>
         <interconnect>
           <direct name="address1" input="memory.addr1[9:0]" output="mem_1024x32_sp.addr">
-            <delay_constant max="132e-12" in_port="memory.addr1[9:0]" out_port="mem_1024x32_sp.addr"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr1[9:0]" out_port="mem_1024x32_sp.addr"/>
           </direct>
           <direct name="data1" input="memory.data[31:0]" output="mem_1024x32_sp.data">
-            <delay_constant max="132e-12" in_port="memory.data[31:0]" out_port="mem_1024x32_sp.data"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[31:0]" out_port="mem_1024x32_sp.data"/>
           </direct>
           <direct name="writeen1" input="memory.we1" output="mem_1024x32_sp.we">
-            <delay_constant max="132e-12" in_port="memory.we1" out_port="mem_1024x32_sp.we"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we1" out_port="mem_1024x32_sp.we"/>
           </direct>
           <direct name="dataout1" input="mem_1024x32_sp.out" output="memory.out[31:0]">
-            <delay_constant max="40e-12" in_port="mem_1024x32_sp.out" out_port="memory.out[31:0]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_1024x32_sp.out" out_port="memory.out[31:0]"/>
           </direct>
           <direct name="clk" input="memory.clk" output="mem_1024x32_sp.clk">
           </direct>
@@ -773,16 +774,16 @@
         </pb_type>
         <interconnect>
           <direct name="address1" input="memory.addr1[10:0]" output="mem_2048x16_sp.addr">
-            <delay_constant max="132e-12" in_port="memory.addr1[10:0]" out_port="mem_2048x16_sp.addr"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr1[10:0]" out_port="mem_2048x16_sp.addr"/>
           </direct>
           <direct name="data1" input="memory.data[15:0]" output="mem_2048x16_sp.data">
-            <delay_constant max="132e-12" in_port="memory.data[15:0]" out_port="mem_2048x16_sp.data"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[15:0]" out_port="mem_2048x16_sp.data"/>
           </direct>
           <direct name="writeen1" input="memory.we1" output="mem_2048x16_sp.we">
-            <delay_constant max="132e-12" in_port="memory.we1" out_port="mem_2048x16_sp.we"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we1" out_port="mem_2048x16_sp.we"/>
           </direct>
           <direct name="dataout1" input="mem_2048x16_sp.out" output="memory.out[15:0]">
-            <delay_constant max="40e-12" in_port="mem_2048x16_sp.out" out_port="memory.out[15:0]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_2048x16_sp.out" out_port="memory.out[15:0]"/>
           </direct>
           <direct name="clk" input="memory.clk" output="mem_2048x16_sp.clk">
           </direct>
@@ -806,16 +807,16 @@
         </pb_type>
         <interconnect>
           <direct name="address1" input="memory.addr1[11:0]" output="mem_4096x8_sp.addr">
-            <delay_constant max="132e-12" in_port="memory.addr1[11:0]" out_port="mem_4096x8_sp.addr"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr1[11:0]" out_port="mem_4096x8_sp.addr"/>
           </direct>
           <direct name="data1" input="memory.data[7:0]" output="mem_4096x8_sp.data">
-            <delay_constant max="132e-12" in_port="memory.data[7:0]" out_port="mem_4096x8_sp.data"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[7:0]" out_port="mem_4096x8_sp.data"/>
           </direct>
           <direct name="writeen1" input="memory.we1" output="mem_4096x8_sp.we">
-            <delay_constant max="132e-12" in_port="memory.we1" out_port="mem_4096x8_sp.we"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we1" out_port="mem_4096x8_sp.we"/>
           </direct>
           <direct name="dataout1" input="mem_4096x8_sp.out" output="memory.out[7:0]">
-            <delay_constant max="40e-12" in_port="mem_4096x8_sp.out" out_port="memory.out[7:0]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_4096x8_sp.out" out_port="memory.out[7:0]"/>
           </direct>
           <direct name="clk" input="memory.clk" output="mem_4096x8_sp.clk">
           </direct>
@@ -839,16 +840,16 @@
         </pb_type>
         <interconnect>
           <direct name="address1" input="memory.addr1[12:0]" output="mem_8192x4_sp.addr">
-            <delay_constant max="132e-12" in_port="memory.addr1[12:0]" out_port="mem_8192x4_sp.addr"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr1[12:0]" out_port="mem_8192x4_sp.addr"/>
           </direct>
           <direct name="data1" input="memory.data[3:0]" output="mem_8192x4_sp.data">
-            <delay_constant max="132e-12" in_port="memory.data[3:0]" out_port="mem_8192x4_sp.data"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[3:0]" out_port="mem_8192x4_sp.data"/>
           </direct>
           <direct name="writeen1" input="memory.we1" output="mem_8192x4_sp.we">
-            <delay_constant max="132e-12" in_port="memory.we1" out_port="mem_8192x4_sp.we"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we1" out_port="mem_8192x4_sp.we"/>
           </direct>
           <direct name="dataout1" input="mem_8192x4_sp.out" output="memory.out[3:0]">
-            <delay_constant max="40e-12" in_port="mem_8192x4_sp.out" out_port="memory.out[3:0]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_8192x4_sp.out" out_port="memory.out[3:0]"/>
           </direct>
           <direct name="clk" input="memory.clk" output="mem_8192x4_sp.clk">
           </direct>
@@ -872,16 +873,16 @@
         </pb_type>
         <interconnect>
           <direct name="address1" input="memory.addr1[13:0]" output="mem_16384x2_sp.addr">
-            <delay_constant max="132e-12" in_port="memory.addr1[13:0]" out_port="mem_16384x2_sp.addr"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr1[13:0]" out_port="mem_16384x2_sp.addr"/>
           </direct>
           <direct name="data1" input="memory.data[1:0]" output="mem_16384x2_sp.data">
-            <delay_constant max="132e-12" in_port="memory.data[1:0]" out_port="mem_16384x2_sp.data"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[1:0]" out_port="mem_16384x2_sp.data"/>
           </direct>
           <direct name="writeen1" input="memory.we1" output="mem_16384x2_sp.we">
-            <delay_constant max="132e-12" in_port="memory.we1" out_port="mem_16384x2_sp.we"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we1" out_port="mem_16384x2_sp.we"/>
           </direct>
           <direct name="dataout1" input="mem_16384x2_sp.out" output="memory.out[1:0]">
-            <delay_constant max="40e-12" in_port="mem_16384x2_sp.out" out_port="memory.out[1:0]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_16384x2_sp.out" out_port="memory.out[1:0]"/>
           </direct>
           <direct name="clk" input="memory.clk" output="mem_16384x2_sp.clk">
           </direct>
@@ -905,16 +906,16 @@
         </pb_type>
         <interconnect>
           <direct name="address1" input="memory.addr1[14:0]" output="mem_32768x1_sp.addr">
-            <delay_constant max="132e-12" in_port="memory.addr1[14:0]" out_port="mem_32768x1_sp.addr"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr1[14:0]" out_port="mem_32768x1_sp.addr"/>
           </direct>
           <direct name="data1" input="memory.data[0:0]" output="mem_32768x1_sp.data">
-            <delay_constant max="132e-12" in_port="memory.data[0:0]" out_port="mem_32768x1_sp.data"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[0:0]" out_port="mem_32768x1_sp.data"/>
           </direct>
           <direct name="writeen1" input="memory.we1" output="mem_32768x1_sp.we">
-            <delay_constant max="132e-12" in_port="memory.we1" out_port="mem_32768x1_sp.we"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we1" out_port="mem_32768x1_sp.we"/>
           </direct>
           <direct name="dataout1" input="mem_32768x1_sp.out" output="memory.out[0:0]">
-            <delay_constant max="40e-12" in_port="mem_32768x1_sp.out" out_port="memory.out[0:0]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_32768x1_sp.out" out_port="memory.out[0:0]"/>
           </direct>
           <direct name="clk" input="memory.clk" output="mem_32768x1_sp.clk">
           </direct>
@@ -947,28 +948,28 @@
         </pb_type>
         <interconnect>
           <direct name="address1" input="memory.addr1[9:0]" output="mem_1024x32_dp.addr1">
-            <delay_constant max="132e-12" in_port="memory.addr1[9:0]" out_port="mem_1024x32_dp.addr1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr1[9:0]" out_port="mem_1024x32_dp.addr1"/>
           </direct>
           <direct name="address2" input="memory.addr2[9:0]" output="mem_1024x32_dp.addr2">
-            <delay_constant max="132e-12" in_port="memory.addr2[9:0]" out_port="mem_1024x32_dp.addr2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr2[9:0]" out_port="mem_1024x32_dp.addr2"/>
           </direct>
           <direct name="data1" input="memory.data[31:0]" output="mem_1024x32_dp.data1">
-            <delay_constant max="132e-12" in_port="memory.data[31:0]" out_port="mem_1024x32_dp.data1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[31:0]" out_port="mem_1024x32_dp.data1"/>
           </direct>
           <direct name="data2" input="memory.data[63:32]" output="mem_1024x32_dp.data2">
-            <delay_constant max="132e-12" in_port="memory.data[63:32]" out_port="mem_1024x32_dp.data2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[63:32]" out_port="mem_1024x32_dp.data2"/>
           </direct>
           <direct name="writeen1" input="memory.we1" output="mem_1024x32_dp.we1">
-            <delay_constant max="132e-12" in_port="memory.we1" out_port="mem_1024x32_dp.we1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we1" out_port="mem_1024x32_dp.we1"/>
           </direct>
           <direct name="writeen2" input="memory.we2" output="mem_1024x32_dp.we2">
-            <delay_constant max="132e-12" in_port="memory.we2" out_port="mem_1024x32_dp.we2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we2" out_port="mem_1024x32_dp.we2"/>
           </direct>
           <direct name="dataout1" input="mem_1024x32_dp.out1" output="memory.out[31:0]">
-            <delay_constant max="40e-12" in_port="mem_1024x32_dp.out1" out_port="memory.out[31:0]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_1024x32_dp.out1" out_port="memory.out[31:0]"/>
           </direct>
           <direct name="dataout2" input="mem_1024x32_dp.out2" output="memory.out[63:32]">
-            <delay_constant max="40e-12" in_port="mem_1024x32_dp.out2" out_port="memory.out[63:32]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_1024x32_dp.out2" out_port="memory.out[63:32]"/>
           </direct>
           <direct name="clk" input="memory.clk" output="mem_1024x32_dp.clk">
           </direct>
@@ -1000,28 +1001,28 @@
         </pb_type>
         <interconnect>
           <direct name="address1" input="memory.addr1[10:0]" output="mem_2048x16_dp.addr1">
-            <delay_constant max="132e-12" in_port="memory.addr1[10:0]" out_port="mem_2048x16_dp.addr1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr1[10:0]" out_port="mem_2048x16_dp.addr1"/>
           </direct>
           <direct name="address2" input="memory.addr2[10:0]" output="mem_2048x16_dp.addr2">
-            <delay_constant max="132e-12" in_port="memory.addr2[10:0]" out_port="mem_2048x16_dp.addr2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr2[10:0]" out_port="mem_2048x16_dp.addr2"/>
           </direct>
           <direct name="data1" input="memory.data[15:0]" output="mem_2048x16_dp.data1">
-            <delay_constant max="132e-12" in_port="memory.data[15:0]" out_port="mem_2048x16_dp.data1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[15:0]" out_port="mem_2048x16_dp.data1"/>
           </direct>
           <direct name="data2" input="memory.data[31:16]" output="mem_2048x16_dp.data2">
-            <delay_constant max="132e-12" in_port="memory.data[31:16]" out_port="mem_2048x16_dp.data2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[31:16]" out_port="mem_2048x16_dp.data2"/>
           </direct>
           <direct name="writeen1" input="memory.we1" output="mem_2048x16_dp.we1">
-            <delay_constant max="132e-12" in_port="memory.we1" out_port="mem_2048x16_dp.we1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we1" out_port="mem_2048x16_dp.we1"/>
           </direct>
           <direct name="writeen2" input="memory.we2" output="mem_2048x16_dp.we2">
-            <delay_constant max="132e-12" in_port="memory.we2" out_port="mem_2048x16_dp.we2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we2" out_port="mem_2048x16_dp.we2"/>
           </direct>
           <direct name="dataout1" input="mem_2048x16_dp.out1" output="memory.out[15:0]">
-            <delay_constant max="40e-12" in_port="mem_2048x16_dp.out1" out_port="memory.out[15:0]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_2048x16_dp.out1" out_port="memory.out[15:0]"/>
           </direct>
           <direct name="dataout2" input="mem_2048x16_dp.out2" output="memory.out[31:16]">
-            <delay_constant max="40e-12" in_port="mem_2048x16_dp.out2" out_port="memory.out[31:16]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_2048x16_dp.out2" out_port="memory.out[31:16]"/>
           </direct>
           <direct name="clk" input="memory.clk" output="mem_2048x16_dp.clk">
           </direct>
@@ -1053,28 +1054,28 @@
         </pb_type>
         <interconnect>
           <direct name="address1" input="memory.addr1[11:0]" output="mem_2048x8_dp.addr1">
-            <delay_constant max="132e-12" in_port="memory.addr1[11:0]" out_port="mem_2048x8_dp.addr1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr1[11:0]" out_port="mem_2048x8_dp.addr1"/>
           </direct>
           <direct name="address2" input="memory.addr2[11:0]" output="mem_2048x8_dp.addr2">
-            <delay_constant max="132e-12" in_port="memory.addr2[11:0]" out_port="mem_2048x8_dp.addr2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr2[11:0]" out_port="mem_2048x8_dp.addr2"/>
           </direct>
           <direct name="data1" input="memory.data[7:0]" output="mem_2048x8_dp.data1">
-            <delay_constant max="132e-12" in_port="memory.data[7:0]" out_port="mem_2048x8_dp.data1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[7:0]" out_port="mem_2048x8_dp.data1"/>
           </direct>
           <direct name="data2" input="memory.data[15:8]" output="mem_2048x8_dp.data2">
-            <delay_constant max="132e-12" in_port="memory.data[15:8]" out_port="mem_2048x8_dp.data2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[15:8]" out_port="mem_2048x8_dp.data2"/>
           </direct>
           <direct name="writeen1" input="memory.we1" output="mem_2048x8_dp.we1">
-            <delay_constant max="132e-12" in_port="memory.we1" out_port="mem_2048x8_dp.we1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we1" out_port="mem_2048x8_dp.we1"/>
           </direct>
           <direct name="writeen2" input="memory.we2" output="mem_2048x8_dp.we2">
-            <delay_constant max="132e-12" in_port="memory.we2" out_port="mem_2048x8_dp.we2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we2" out_port="mem_2048x8_dp.we2"/>
           </direct>
           <direct name="dataout1" input="mem_2048x8_dp.out1" output="memory.out[7:0]">
-            <delay_constant max="40e-12" in_port="mem_2048x8_dp.out1" out_port="memory.out[7:0]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_2048x8_dp.out1" out_port="memory.out[7:0]"/>
           </direct>
           <direct name="dataout2" input="mem_2048x8_dp.out2" output="memory.out[15:8]">
-            <delay_constant max="40e-12" in_port="mem_2048x8_dp.out2" out_port="memory.out[15:8]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_2048x8_dp.out2" out_port="memory.out[15:8]"/>
           </direct>
           <direct name="clk" input="memory.clk" output="mem_2048x8_dp.clk">
           </direct>
@@ -1106,28 +1107,28 @@
         </pb_type>
         <interconnect>
           <direct name="address1" input="memory.addr1[12:0]" output="mem_8192x4_dp.addr1">
-            <delay_constant max="132e-12" in_port="memory.addr1[12:0]" out_port="mem_8192x4_dp.addr1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr1[12:0]" out_port="mem_8192x4_dp.addr1"/>
           </direct>
           <direct name="address2" input="memory.addr2[12:0]" output="mem_8192x4_dp.addr2">
-            <delay_constant max="132e-12" in_port="memory.addr2[12:0]" out_port="mem_8192x4_dp.addr2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr2[12:0]" out_port="mem_8192x4_dp.addr2"/>
           </direct>
           <direct name="data1" input="memory.data[3:0]" output="mem_8192x4_dp.data1">
-            <delay_constant max="132e-12" in_port="memory.data[3:0]" out_port="mem_8192x4_dp.data1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[3:0]" out_port="mem_8192x4_dp.data1"/>
           </direct>
           <direct name="data2" input="memory.data[7:4]" output="mem_8192x4_dp.data2">
-            <delay_constant max="132e-12" in_port="memory.data[7:4]" out_port="mem_8192x4_dp.data2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[7:4]" out_port="mem_8192x4_dp.data2"/>
           </direct>
           <direct name="writeen1" input="memory.we1" output="mem_8192x4_dp.we1">
-            <delay_constant max="132e-12" in_port="memory.we1" out_port="mem_8192x4_dp.we1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we1" out_port="mem_8192x4_dp.we1"/>
           </direct>
           <direct name="writeen2" input="memory.we2" output="mem_8192x4_dp.we2">
-            <delay_constant max="132e-12" in_port="memory.we2" out_port="mem_8192x4_dp.we2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we2" out_port="mem_8192x4_dp.we2"/>
           </direct>
           <direct name="dataout1" input="mem_8192x4_dp.out1" output="memory.out[3:0]">
-            <delay_constant max="40e-12" in_port="mem_8192x4_dp.out1" out_port="memory.out[3:0]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_8192x4_dp.out1" out_port="memory.out[3:0]"/>
           </direct>
           <direct name="dataout2" input="mem_8192x4_dp.out2" output="memory.out[7:4]">
-            <delay_constant max="40e-12" in_port="mem_8192x4_dp.out2" out_port="memory.out[7:4]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_8192x4_dp.out2" out_port="memory.out[7:4]"/>
           </direct>
           <direct name="clk" input="memory.clk" output="mem_8192x4_dp.clk">
           </direct>
@@ -1159,28 +1160,28 @@
         </pb_type>
         <interconnect>
           <direct name="address1" input="memory.addr1[13:0]" output="mem_16384x2_dp.addr1">
-            <delay_constant max="132e-12" in_port="memory.addr1[13:0]" out_port="mem_16384x2_dp.addr1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr1[13:0]" out_port="mem_16384x2_dp.addr1"/>
           </direct>
           <direct name="address2" input="memory.addr2[13:0]" output="mem_16384x2_dp.addr2">
-            <delay_constant max="132e-12" in_port="memory.addr2[13:0]" out_port="mem_16384x2_dp.addr2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr2[13:0]" out_port="mem_16384x2_dp.addr2"/>
           </direct>
           <direct name="data1" input="memory.data[1:0]" output="mem_16384x2_dp.data1">
-            <delay_constant max="132e-12" in_port="memory.data[1:0]" out_port="mem_16384x2_dp.data1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[1:0]" out_port="mem_16384x2_dp.data1"/>
           </direct>
           <direct name="data2" input="memory.data[3:2]" output="mem_16384x2_dp.data2">
-            <delay_constant max="132e-12" in_port="memory.data[3:2]" out_port="mem_16384x2_dp.data2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[3:2]" out_port="mem_16384x2_dp.data2"/>
           </direct>
           <direct name="writeen1" input="memory.we1" output="mem_16384x2_dp.we1">
-            <delay_constant max="132e-12" in_port="memory.we1" out_port="mem_16384x2_dp.we1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we1" out_port="mem_16384x2_dp.we1"/>
           </direct>
           <direct name="writeen2" input="memory.we2" output="mem_16384x2_dp.we2">
-            <delay_constant max="132e-12" in_port="memory.we2" out_port="mem_16384x2_dp.we2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we2" out_port="mem_16384x2_dp.we2"/>
           </direct>
           <direct name="dataout1" input="mem_16384x2_dp.out1" output="memory.out[1:0]">
-            <delay_constant max="40e-12" in_port="mem_16384x2_dp.out1" out_port="memory.out[1:0]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_16384x2_dp.out1" out_port="memory.out[1:0]"/>
           </direct>
           <direct name="dataout2" input="mem_16384x2_dp.out2" output="memory.out[3:2]">
-            <delay_constant max="40e-12" in_port="mem_16384x2_dp.out2" out_port="memory.out[3:2]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_16384x2_dp.out2" out_port="memory.out[3:2]"/>
           </direct>
           <direct name="clk" input="memory.clk" output="mem_16384x2_dp.clk">
           </direct>
@@ -1212,28 +1213,28 @@
         </pb_type>
         <interconnect>
           <direct name="address1" input="memory.addr1[14:0]" output="mem_32768x1_dp.addr1">
-            <delay_constant max="132e-12" in_port="memory.addr1[14:0]" out_port="mem_32768x1_dp.addr1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr1[14:0]" out_port="mem_32768x1_dp.addr1"/>
           </direct>
           <direct name="address2" input="memory.addr2[14:0]" output="mem_32768x1_dp.addr2">
-            <delay_constant max="132e-12" in_port="memory.addr2[14:0]" out_port="mem_32768x1_dp.addr2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.addr2[14:0]" out_port="mem_32768x1_dp.addr2"/>
           </direct>
           <direct name="data1" input="memory.data[0:0]" output="mem_32768x1_dp.data1">
-            <delay_constant max="132e-12" in_port="memory.data[0:0]" out_port="mem_32768x1_dp.data1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[0:0]" out_port="mem_32768x1_dp.data1"/>
           </direct>
           <direct name="data2" input="memory.data[1:1]" output="mem_32768x1_dp.data2">
-            <delay_constant max="132e-12" in_port="memory.data[1:1]" out_port="mem_32768x1_dp.data2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.data[1:1]" out_port="mem_32768x1_dp.data2"/>
           </direct>
           <direct name="writeen1" input="memory.we1" output="mem_32768x1_dp.we1">
-            <delay_constant max="132e-12" in_port="memory.we1" out_port="mem_32768x1_dp.we1"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we1" out_port="mem_32768x1_dp.we1"/>
           </direct>
           <direct name="writeen2" input="memory.we2" output="mem_32768x1_dp.we2">
-            <delay_constant max="132e-12" in_port="memory.we2" out_port="mem_32768x1_dp.we2"/>
+            <delay_constant max="132e-12" min="6.6e-11" in_port="memory.we2" out_port="mem_32768x1_dp.we2"/>
           </direct>
           <direct name="dataout1" input="mem_32768x1_dp.out1" output="memory.out[0:0]">
-            <delay_constant max="40e-12" in_port="mem_32768x1_dp.out1" out_port="memory.out[0:0]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_32768x1_dp.out1" out_port="memory.out[0:0]"/>
           </direct>
           <direct name="dataout2" input="mem_32768x1_dp.out2" output="memory.out[1:1]">
-            <delay_constant max="40e-12" in_port="mem_32768x1_dp.out2" out_port="memory.out[1:1]"/>
+            <delay_constant max="40e-12" min="2e-11" in_port="mem_32768x1_dp.out2" out_port="memory.out[1:1]"/>
           </direct>
           <direct name="clk" input="memory.clk" output="mem_32768x1_dp.clk">
           </direct>
