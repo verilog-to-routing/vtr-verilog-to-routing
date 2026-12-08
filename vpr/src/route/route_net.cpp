@@ -178,10 +178,8 @@ bool should_route_net(const RoutingNetlist& net_list,
     }
 
     // If all sinks have been routed to without overuse, no need to route this.
-    auto ignored_sinks = route_ctx.net_ignored_sinks.find(net_id);
-    bool has_ignored_sinks = ignored_sinks != route_ctx.net_ignored_sinks.end();
     for (size_t isink : tree.get_remaining_isinks()) {
-        if (!has_ignored_sinks || !ignored_sinks->second.get(isink))
+        if (!net_list.pin_is_ignored(net_list.net_pin(net_id, isink)))
             return true;
     }
 

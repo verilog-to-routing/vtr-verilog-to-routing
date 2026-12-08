@@ -128,11 +128,7 @@ inline NetResultFlags route_net(ConnectionRouterType& router,
 
     auto remaining_targets = sink_mask_to_vector(remaining_targets_mask, num_sinks);
 
-    const auto& net_ignored_sinks = g_vpr_ctx.routing().net_ignored_sinks;
-    auto ignored_sinks = net_ignored_sinks.find(net_id);
-    if (ignored_sinks != net_ignored_sinks.end()) {
-        std::erase_if(remaining_targets, [&](size_t ipin) noexcept { return ignored_sinks->second.get(ipin); });
-    }
+    std::erase_if(remaining_targets, [&](size_t ipin) noexcept { return net_list.pin_is_ignored(net_list.net_pin(net_id, ipin)); });
 
     // calculate criticality of remaining target pins
     for (int ipin : remaining_targets) {
