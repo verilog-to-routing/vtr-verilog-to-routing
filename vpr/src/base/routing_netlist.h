@@ -28,6 +28,7 @@
 #include <compare>
 #include <cstddef>
 #include <iterator>
+#include <ranges>
 #include <string>
 
 #include "atom_lookup.h"
@@ -219,6 +220,11 @@ class RoutingNetlist {
     pin_range net_sinks(RoutingNetId net_id) const {
         pin_range pins_of_net = net_pins(net_id);
         return pin_range(pins_of_net.begin() + 1, pins_of_net.end());
+    }
+
+    /// @brief Returns a view over the sinks of a net which are routed (not ignored).
+    auto net_routed_sinks(RoutingNetId net_id) const {
+        return net_sinks(net_id) | std::views::filter([this](RoutingPinId pin_id) { return !pin_is_ignored(pin_id); });
     }
 
     /// @brief Returns the number of sinks of a net which are routed (not ignored); walks the sinks.

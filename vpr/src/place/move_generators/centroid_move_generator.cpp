@@ -189,10 +189,7 @@ void CentroidMoveGenerator::initialize_noc_groups(size_t high_fanout_net) {
                 }
 
                 if (cluster_ctx.clb_nlist.pin_type(pin_id) == PinType::DRIVER) {
-                    for (ClusterPinId sink_pin_id : cluster_ctx.clb_nlist.net_sinks(net_id)) {
-                        if (cluster_ctx.clb_nlist.pin_is_ignored(sink_pin_id)) {
-                            continue;
-                        }
+                    for (ClusterPinId sink_pin_id : cluster_ctx.clb_nlist.net_routed_sinks(net_id)) {
                         ClusterBlockId sink_block_id = cluster_ctx.clb_nlist.pin_block(sink_pin_id);
                         if (!block_visited[sink_block_id]) {
                             block_visited[sink_block_id] = true;
@@ -252,12 +249,10 @@ t_pl_loc CentroidMoveGenerator::calculate_centroid_loc_(ClusterBlockId b_from,
 
         //if the pin is driver iterate over all the sinks
         if (cluster_ctx.clb_nlist.pin_type(pin_id) == PinType::DRIVER) {
-            for (ClusterPinId sink_pin_id : cluster_ctx.clb_nlist.net_sinks(net_id)) {
+            for (ClusterPinId sink_pin_id : cluster_ctx.clb_nlist.net_routed_sinks(net_id)) {
                 /* Ignore if one of the sinks is the block itself      *
                  * This case rarely happens but causes QoR degradation */
                 if (pin_id == sink_pin_id)
-                    continue;
-                if (cluster_ctx.clb_nlist.pin_is_ignored(sink_pin_id))
                     continue;
                 int ipin = cluster_ctx.clb_nlist.pin_net_index(sink_pin_id);
                 if (criticalities != nullptr) {

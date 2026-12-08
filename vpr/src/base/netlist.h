@@ -672,6 +672,11 @@ class Netlist {
     ///@brief Returns a (potentially empty) range consisting of net's sink pins
     pin_range net_sinks(const NetId net_id) const;
 
+    ///@brief Returns a view over the sinks of a net which are routed (not ignored)
+    auto net_routed_sinks(const NetId net_id) const {
+        return net_sinks(net_id) | std::views::filter([this](PinId pin_id) { return !pin_is_ignored(pin_id); });
+    }
+
     ///@brief Returns the number of sinks of a net which are routed (not ignored); walks the sinks
     size_t net_num_routed_sinks(const NetId net_id) const;
 

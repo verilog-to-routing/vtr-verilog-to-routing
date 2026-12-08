@@ -213,11 +213,7 @@ void MedianMoveGenerator::get_bb_from_scratch_excluding_block(ClusterNetId net_i
         first_block = true;
     }
 
-    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.net_sinks(net_id)) {
-        if (cluster_ctx.clb_nlist.pin_is_ignored(pin_id)) {
-            continue;
-        }
-
+    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.net_routed_sinks(net_id)) {
         ClusterBlockId sink_block_id = cluster_ctx.clb_nlist.pin_block(pin_id);
 
         if (sink_block_id == moving_block_id) {

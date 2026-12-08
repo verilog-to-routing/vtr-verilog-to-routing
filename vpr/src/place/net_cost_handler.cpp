@@ -393,11 +393,7 @@ void NetCostHandler::get_non_updatable_bb_(ClusterNetId net_id, bool use_ts) {
     bb_coord_new.ymax = source_pin_loc.y;
     bb_coord_new.layer_max = source_pin_loc.layer_num;
 
-    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.net_sinks(net_id)) {
-        if (cluster_ctx.clb_nlist.pin_is_ignored(pin_id)) {
-            continue;
-        }
-
+    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.net_routed_sinks(net_id)) {
         t_physical_tile_loc pin_loc = blk_loc_registry.get_coordinate_of_pin(pin_id);
 
         if (pin_loc.x < bb_coord_new.xmin) {
@@ -706,11 +702,7 @@ void NetCostHandler::get_bb_from_scratch_(ClusterNetId net_id, bool use_ts) {
     int ymax_edge = 1;
     int layer_max_edge = 1;
 
-    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.net_sinks(net_id)) {
-        if (cluster_ctx.clb_nlist.pin_is_ignored(pin_id)) {
-            continue;
-        }
-
+    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.net_routed_sinks(net_id)) {
         t_physical_tile_loc pin_loc = blk_loc_registry.get_coordinate_of_pin(pin_id);
 
         if (pin_loc.x == xmin) {

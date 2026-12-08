@@ -644,11 +644,7 @@ static bool is_clock_net_on_routed_sinks(const RoutingNetlist& net_list,
     }
 
     // A routed sink reaches a clock pin
-    for (RoutingPinId pin_id : net_list.net_sinks(net_id)) {
-        if (net_list.pin_is_ignored(pin_id)) {
-            continue;
-        }
-
+    for (RoutingPinId pin_id : net_list.net_routed_sinks(net_id)) {
         std::vector<AtomPinId> sink_atom_pins;
         if (net_list.is_flat()) {
             sink_atom_pins.push_back(net_list.atom_pin(pin_id));
