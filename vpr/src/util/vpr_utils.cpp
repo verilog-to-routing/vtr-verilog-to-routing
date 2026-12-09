@@ -1,5 +1,4 @@
 #include <unordered_set>
-#include <regex>
 #include <algorithm>
 #include <sstream>
 #include <ranges>
@@ -26,6 +25,7 @@
 #include "device_grid.h"
 #include "user_route_constraints.h"
 #include "grid_block.h"
+#include "vtr_regex.h"
 
 /* This module contains subroutines that are used in several unrelated parts *
  * of VPR.  They are VPR-specific utility routines.                          */
@@ -33,8 +33,8 @@
 /******************** File-scope variables declarations **********************/
 //Regular expressions used to determine register and logic primitives
 //TODO: Make this set-able from command-line?
-const std::regex REGISTER_MODEL_REGEX("(.subckt\\s+)?.*(latch|dff).*", std::regex::icase);
-const std::regex LOGIC_MODEL_REGEX("(.subckt\\s+)?.*(lut|names|lcell).*", std::regex::icase);
+const vtr::Regex REGISTER_MODEL_REGEX("(.subckt\\s+)?.*(latch|dff).*", vtr::Regex::e_case::INSENSITIVE);
+const vtr::Regex LOGIC_MODEL_REGEX("(.subckt\\s+)?.*(lut|names|lcell).*", vtr::Regex::e_case::INSENSITIVE);
 
 /******************** Subroutine declarations ********************************/
 static void load_pin_id_to_pb_mapping_rec(t_pb* cur_pb, t_pb** pin_id_to_pb_mapping);
@@ -43,8 +43,8 @@ static std::vector<int> find_connected_internal_clb_sink_pins(ClusterBlockId clb
 static void find_connected_internal_clb_sink_pins_recurr(ClusterBlockId clb, int pb_pin, std::vector<int>& connected_sink_pb_pins);
 static AtomPinId find_atom_pin_for_pb_route_id(ClusterBlockId clb, int pb_route_id);
 
-static bool block_type_contains_blif_model(t_logical_block_type_ptr type, const std::regex& blif_model_regex);
-static bool pb_type_contains_blif_model(const t_pb_type* pb_type, const std::regex& blif_model_regex);
+static bool block_type_contains_blif_model(t_logical_block_type_ptr type, const vtr::Regex& blif_model_regex);
+static bool pb_type_contains_blif_model(const t_pb_type* pb_type, const vtr::Regex& blif_model_regex);
 
 /******************** Subroutine definitions *********************************/
 
@@ -641,10 +641,10 @@ InstPort parse_inst_port(const std::string& str) {
     return inst_port;
 }
 
-static bool block_type_contains_blif_model(t_logical_block_type_ptr type, const std::regex& blif_model_regex) {
+static bool block_type_contains_blif_model(t_logical_block_type_ptr type, const vtr::Regex& blif_model_regex) {
     return pb_type_contains_blif_model(type->pb_type, blif_model_regex);
 }
-static bool pb_type_contains_blif_model(const t_pb_type* pb_type, const std::regex& blif_model_regex) {
+static bool pb_type_contains_blif_model(const t_pb_type* pb_type, const vtr::Regex& blif_model_regex) {
     if (!pb_type) {
         return false;
     }
@@ -652,7 +652,7 @@ static bool pb_type_contains_blif_model(const t_pb_type* pb_type, const std::reg
     if (pb_type->blif_model != nullptr) {
         //Leaf pb_type
         VTR_ASSERT(pb_type->is_primitive());
-        if (std::regex_match(pb_type->blif_model, blif_model_regex)) {
+        if (blif_model_regex.match(pb_type->blif_model)) {
             return true;
         } else {
             return false;

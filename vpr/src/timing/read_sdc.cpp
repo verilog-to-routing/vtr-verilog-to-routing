@@ -23,7 +23,6 @@
 #include <filesystem>
 #include <limits>
 #include <numeric>
-#include <regex>
 #include <unordered_map>
 
 #include "tatum/TimingGraphFwd.hpp"
@@ -74,8 +73,6 @@ void constrain_all_ios(const AtomNetlist& netlist,
 
 std::map<std::string, AtomPinId> find_netlist_primary_ios(const AtomNetlist& netlist);
 std::string orig_blif_name(std::string name);
-
-std::regex glob_pattern_to_regex(const std::string& glob_pattern);
 
 class SdcParseCallback : public sdcparse::Callback {
   public:
@@ -1913,23 +1910,4 @@ std::string orig_blif_name(std::string name) {
     }
 
     return name;
-}
-
-//Converts a glob pattern to a std::regex
-std::regex glob_pattern_to_regex(const std::string& glob_pattern) {
-    //In glob (i.e. unix-shell style):
-    //   '*' is a wildcard match of zero or more instances of any characters
-    //
-    //In regex:
-    //   '*' matches zero or more of the preceding character
-    //   '.' matches any character
-    //
-    //To convert a glob to a regex we need to:
-    //   Convert '.' to "\.", so literal '.' in glob is treated as literal in the regex
-    //   Convert '*' to ".*" so literal '*' in glob matches any sequence
-
-    std::string regex_str = vtr::replace_all(glob_pattern, ".", "\\.");
-    regex_str = vtr::replace_all(regex_str, "*", ".*");
-
-    return std::regex(regex_str);
 }

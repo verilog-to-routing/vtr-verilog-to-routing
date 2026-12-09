@@ -19,7 +19,6 @@
 #include <ctime>
 #include <sstream>
 #include <cctype> //std::isdigit
-#include <regex>  //std::regex
 #include <optional>
 
 #include "blifparse.hpp"
@@ -36,6 +35,7 @@
 #include "vpr_error.h"
 #include "read_blif.h"
 #include "hash.h"
+#include "vtr_regex.h"
 
 vtr::LogicValue to_vtr_logic_value(blifparse::LogicValue);
 
@@ -705,8 +705,8 @@ bool is_real_param(const std::string& param) {
     }
 
     // The string must match the regular expression
-    const std::regex real_number_expr("[+-]?([0-9]*\\.[0-9]+)|([0-9]+\\.[0-9]*)");
-    if (!std::regex_match(param, real_number_expr)) {
+    const vtr::Regex real_number_expr("[+-]?([0-9]*\\.[0-9]+)|([0-9]+\\.[0-9]*)");
+    if (!real_number_expr.match(param)) {
         return false;
     }
 

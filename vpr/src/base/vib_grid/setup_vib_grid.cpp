@@ -1,7 +1,6 @@
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
-#include <regex>
 #include <limits>
 
 #include "vtr_assert.h"

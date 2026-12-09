@@ -5,13 +5,13 @@
  * @brief   Implementation of utility functions used for parsing AP arguments.
  */
 #include "ap_argparse_utils.h"
-#include <regex>
 #include <string>
 #include <unordered_map>
 #include <vector>
 #include "vtr_assert.h"
 #include "vtr_log.h"
 #include "vpr_error.h"
+#include "vtr_regex.h"
 
 /**
  * @brief Helper method to convert a string into a float with error checking.
@@ -44,12 +44,12 @@ key_to_float_argument_parser(const std::vector<std::string>& arg_vals,
         auto [key, vals] = parse_key_val_arg(arg_val, expected_num_vals_per_key);
 
         // Create a regex object to be used to match for valid keys.
-        std::regex key_regex(key);
+        vtr::Regex key_regex(key);
 
         // Go through each valid key and find which ones match the regex.
         bool found_match = false;
         for (const std::string& valid_key : valid_keys) {
-            bool is_match = std::regex_match(valid_key, key_regex);
+            bool is_match = key_regex.match(valid_key);
             if (!is_match)
                 continue;
 

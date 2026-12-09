@@ -5,9 +5,9 @@
 #include "physical_types_util.h"
 #include "vpr_utils.h"
 #include "vtr_assert.h"
+#include "vtr_regex.h"
 
 #include <cstddef>
-#include <regex>
 #include <utility>
 
 /**
@@ -286,10 +286,10 @@ bool ClusteredNetlist::validate_net_sizes_impl(size_t /* num_nets */) const {
 
 ClusterBlockId ClusteredNetlist::find_block_by_name_fragment(const std::string& name_pattern, const std::vector<ClusterBlockId>& cluster_block_candidates) const {
     ClusterBlockId blk_id = ClusterBlockId::INVALID();
-    std::regex name_to_match(name_pattern);
+    vtr::Regex name_to_match(name_pattern);
 
     for (auto cluster_block_candidate : cluster_block_candidates) {
-        if (std::regex_match(Netlist::block_name(cluster_block_candidate), name_to_match)) {
+        if (name_to_match.match(Netlist::block_name(cluster_block_candidate))) {
             blk_id = cluster_block_candidate;
             break;
         }

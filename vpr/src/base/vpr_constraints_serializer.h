@@ -38,7 +38,6 @@
  */
 
 #include <algorithm>
-#include <regex>
 #include <unordered_map>
 #include <utility>
 #include "region.h"
@@ -55,6 +54,7 @@
 #include "clock_modeling.h"
 
 #include "vpr_constraints_uxsdcxx_interface.h"
+#include "vtr_regex.h"
 
 /*
  * Used for the PartitionReadContext, which is used when writing out a constraints XML file.
@@ -354,11 +354,11 @@ class VprConstraintsSerializer final : public uxsd::VprConstraintsBase<VprConstr
             }
 
         } else { //the name pattern is a regex, look for all atoms matching the regex pattern
-            std::regex atom_name_regex = compile_atom_name_regex("Partition '" + loaded_partition.get_name() + "'");
+            vtr::Regex atom_name_regex = compile_atom_name_regex("Partition '" + loaded_partition.get_name() + "'");
             for (auto block_id : atom_ctx.netlist().blocks()) { // loop through all block names and add the names that matches with the name_pattern
                 auto block_name = atom_ctx.netlist().block_name(block_id);
 
-                if (std::regex_search(block_name, atom_name_regex)) {
+                if (atom_name_regex.search(block_name)) {
                     constraints_.mutable_place_constraints().add_constrained_atom(block_id, part_id);
                     if (!logical_block_location_.empty()) {
                         constraints_.mutable_place_constraints().set_atom_logical_block_location(block_id, logical_block_location_);
@@ -446,10 +446,10 @@ class VprConstraintsSerializer final : public uxsd::VprConstraintsBase<VprConstr
                 }
             }
         } else { //the logical block type name pattern is a regex, look for all logical block types matching the regex pattern
-            auto lb_type_name_regex = std::regex(lb_type_name_pattern_);
+            vtr::Regex lb_type_name_regex(lb_type_name_pattern_);
             for (const t_logical_block_type& logical_block_type : device_ctx.logical_block_types) { // loop through all logical block type names and add the names that matches with the name_pattern
 
-                if (std::regex_search(logical_block_type.name, lb_type_name_regex)) {
+                if (lb_type_name_regex.search(logical_block_type.name)) {
                     constraints_.mutable_place_constraints().constrain_part_lb_type(part_id, &logical_block_type);
                     found = true;
                 }
@@ -940,7 +940,7 @@ class VprConstraintsSerializer final : public uxsd::VprConstraintsBase<VprConstr
     /**
      * @brief Compile the current add_atom name pattern into a regex, reporting a
      *        load error if the pattern is not a valid regular expression.
-     *        std::regex throws std::regex_error on malformed patterns (e.g. "["),
+     *        vtr::Regex throws vtr::RegexError on malformed patterns (e.g. "["),
      *        which no caller of the constraints loader catches; without this,
      *        VPR would abort with no file/line context.
      *
@@ -948,15 +948,15 @@ class VprConstraintsSerializer final : public uxsd::VprConstraintsBase<VprConstr
      *                       the partition or relative macro name), used in the
      *                       error message.
      */
-    std::regex compile_atom_name_regex(const std::string& error_context) {
+    vtr::Regex compile_atom_name_regex(const std::string& error_context) {
         try {
-            return std::regex(name_pattern_);
-        } catch (const std::regex_error& e) {
+            return vtr::Regex(name_pattern_);
+        } catch (const vtr::RegexError& e) {
             report_constraints_load_error(error_context + ": invalid atom name_pattern regex '"
                                           + name_pattern_ + "' (" + e.what() + ").");
             // report_constraints_load_error() throws, so this is unreachable; it
             // only satisfies the compiler's return-path check.
-            return std::regex();
+            return vtr::Regex("");
         }
     }
 
@@ -999,10 +999,10 @@ class VprConstraintsSerializer final : public uxsd::VprConstraintsBase<VprConstr
                 found = true;
             }
         } else { // the name pattern is a regex, look for all atoms matching the regex pattern
-            std::regex atom_name_regex = compile_atom_name_regex("Relative macro '" + loaded_relative_macro_name_ + "'");
+            vtr::Regex atom_name_regex = compile_atom_name_regex("Relative macro '" + loaded_relative_macro_name_ + "'");
             size_t num_matched = 0;
             for (AtomBlockId block_id : atom_ctx.netlist().blocks()) {
-                if (std::regex_search(atom_ctx.netlist().block_name(block_id), atom_name_regex)) {
+                if (atom_name_regex.search(atom_ctx.netlist().block_name(block_id))) {
                     add_atom_to_loaded_relative_group(block_id, site);
                     found = true;
                     num_matched++;

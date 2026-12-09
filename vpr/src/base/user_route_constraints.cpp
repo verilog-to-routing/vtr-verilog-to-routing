@@ -1,6 +1,6 @@
 #include "user_route_constraints.h"
-#include <regex>
 #include "vpr_error.h"
+#include "vtr_regex.h"
 
 void UserRouteConstraints::add_route_constraint(std::string net_name, RoutingScheme route_scheme) {
     route_constraints_.insert({net_name, route_scheme});
@@ -30,7 +30,7 @@ bool UserRouteConstraints::has_routing_constraint(std::string net_name) const {
 
     // Check for wildcard matches
     for (const auto& route_constraint : route_constraints_) {
-        if (std::regex_match(net_name, std::regex(route_constraint.first))) {
+        if (vtr::Regex(route_constraint.first).match(net_name)) {
             return true;
         }
     }
@@ -51,7 +51,7 @@ const RoutingScheme UserRouteConstraints::get_route_scheme_by_net_name(std::stri
     if (rs_itr == route_constraints_.end()) {
         // Check for wildcard matches
         for (auto constraint : route_constraints_) {
-            if (std::regex_match(net_name, std::regex(constraint.first))) {
+            if (vtr::Regex(constraint.first).match(net_name)) {
                 route_scheme = constraint.second;
                 break;
             }

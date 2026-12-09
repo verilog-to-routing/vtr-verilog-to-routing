@@ -1,6 +1,5 @@
 
 #include "read_xml_noc_traffic_flows_file.h"
-#include <regex>
 #include "show_setup.h"
 #include "echo_files.h"
 #include "globals.h"
@@ -9,6 +8,7 @@
 #include "noc_context.h"
 #include "physical_types_util.h"
 #include "pugixml_util.hpp"
+#include "vtr_regex.h"
 
 void read_xml_noc_traffic_flows_file(const char* noc_flows_file) {
     // start by checking that the provided file is a ".flows" file
@@ -228,7 +228,7 @@ ClusterBlockId get_router_module_cluster_id(const std::string& router_module_nam
     // Given a regex pattern, use it to match a name of a cluster router block within the clustered netlist. If a matching cluster block is found, then return its cluster block id.
     try {
         router_module_id = cluster_ctx.clb_nlist.find_block_by_name_fragment(router_module_name, cluster_blocks_compatible_with_noc_router_tiles);
-    } catch (const std::regex_error& error) {
+    } catch (const vtr::RegexError& error) {
         // if there was an error with matching the regex string,report it to the user here
         vpr_throw(VPR_ERROR_OTHER, loc_data.filename_c_str(), loc_data.line(single_flow_tag), error.what());
     }

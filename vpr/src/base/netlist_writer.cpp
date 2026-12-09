@@ -65,7 +65,6 @@
 #include <limits>
 #include <map>
 #include <memory>
-#include <regex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -89,6 +88,7 @@
 #include "vtr_logic.h"
 #include "vtr_version.h"
 #include "tatum/TimingConstraints.hpp"
+#include "vtr_regex.h"
 
 /* Enable for extra output while calculating LUT masks */
 //#define DEBUG_LUT_MASK
@@ -2568,8 +2568,8 @@ class MergedNetlistWriterVisitor : public NetlistWriterVisitor {
         // * index - optional
         std::string rgx = "(out:)?([a-zA-Z$_]+[a-zA-Z0-9$_]*)(\\[[0-9]+\\])?$";
         std::string name(atom->name);
-        std::regex regex(rgx);
-        std::smatch matches;
+        vtr::Regex regex(rgx);
+        std::vector<std::string> matches;
 
         if (dir == PortType::INPUT) {
             VTR_ASSERT(pb_graph_node->num_output_ports == 1);                                // One output port
@@ -2579,7 +2579,7 @@ class MergedNetlistWriterVisitor : public NetlistWriterVisitor {
             io_name = "";
             indexed_io_name = atom->name;
 
-            if (std::regex_match(name, matches, regex)) {
+            if (regex.match(name, matches)) {
                 if (std::find(inputs_.begin(), inputs_.end(), matches[2]) == inputs_.end()) { //Skip already existing multi-bit port names
                     io_name = matches[2];
                     portmap[matches[2]] = 0;
@@ -2599,7 +2599,7 @@ class MergedNetlistWriterVisitor : public NetlistWriterVisitor {
             io_name = "";
             indexed_io_name = atom->name.substr(4);
 
-            if (std::regex_search(name, matches, regex)) {
+            if (regex.search(name, matches)) {
                 if (std::find(outputs_.begin(), outputs_.end(), matches[2]) == outputs_.end()) { //Skip already existing multi-bit port names
                     portmap[matches[2]] = 0;
                     io_name = matches[2];
