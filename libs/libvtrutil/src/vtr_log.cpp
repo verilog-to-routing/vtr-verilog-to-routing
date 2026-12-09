@@ -1,6 +1,7 @@
 #include <string>
 #include <fstream>
 #include <cstdarg>
+#include <unordered_set>
 
 #include "vtr_util.h"
 #include "vtr_log.h"
@@ -18,6 +19,11 @@ void set_log_file(const char* filename) {
 }
 
 } // namespace vtr
+
+/// @brief Names of functions whose warnings are redirected to noisy_warn_log_file (if any).
+static std::unordered_set<std::string> warnings_to_suppress;
+/// @brief File suppressed warnings are appended to. Empty if suppressed warnings are discarded.
+static std::string noisy_warn_log_file;
 
 void add_warnings_to_suppress(std::string function_name) {
     warnings_to_suppress.insert(function_name);
