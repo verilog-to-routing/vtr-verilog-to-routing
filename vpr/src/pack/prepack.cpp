@@ -18,6 +18,7 @@
 #include <map>
 #include <queue>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -120,7 +121,7 @@ static void update_chain_root_pins(t_pack_patterns* chain_pattern,
  * @param connected_primitive_pins Vector to store connected primitive pins
  */
 static void get_all_connected_primitive_pins(const t_pb_graph_pin* cluster_input_pin,
-                                             const std::unordered_set<t_pb_type*>& pattern_blocks,
+                                             const std::unordered_set<const t_pb_type*>& pattern_blocks,
                                              std::vector<t_pb_graph_pin*>& connected_primitive_pins);
 
 static void init_molecule_chain_info(const AtomBlockId blk_id,
@@ -140,11 +141,21 @@ static AtomBlockId get_driving_block(const AtomBlockId block_id,
 
 /**
  * @brief Get an unordered set of all pb_types in the given pack pattern
- * 
+ *
  * @param pack_pattern Pack pattern to get pb_types from
- * @return std::unordered_set<t_pb_type*> Set of pb_types in the pack pattern
+ * @return std::unordered_set<const t_pb_type*> Set of pb_types in the pack pattern
  */
-static std::unordered_set<t_pb_type*> get_pattern_blocks(const t_pack_patterns& pack_pattern);
+static std::unordered_set<const t_pb_type*> get_pattern_blocks(const t_pack_patterns& pack_pattern);
+
+/**
+ * @brief Verify loaded pack patterns.
+ *
+ * Checks that the pattern has a valid root block and that all blocks in the
+ * pattern form a single connected graph reachable from the root block.
+ *
+ * @param pack_pattern Pack pattern to verify.
+ */
+static void verify_pack_pattern(const t_pack_patterns& pack_pattern);
 
 static void print_chain_starting_points(t_pack_patterns* chain_pattern);
 
@@ -206,6 +217,7 @@ static std::vector<t_pack_patterns> alloc_and_load_pack_patterns(const std::vect
              * particular block inside the chain */
             packing_patterns[i].is_block_optional.assign(L_num_blocks, false);
             for (int k = 0; k < L_num_blocks; k++) {
+                VTR_ASSERT(packing_patterns[i].root_block != nullptr);
                 if (packing_patterns[i].is_chain && packing_patterns[i].root_block->block_id != k) {
                     packing_patterns[i].is_block_optional[k] = true;
                 }
@@ -223,11 +235,8 @@ static std::vector<t_pack_patterns> alloc_and_load_pack_patterns(const std::vect
         }
     }
 
-    //Sanity check, every pattern should have a root block
-    for (size_t i = 0; i < pattern_names.size(); ++i) {
-        if (packing_patterns[i].root_block == nullptr) {
-            VPR_FATAL_ERROR(VPR_ERROR_ARCH, "Failed to find root block for pack pattern %s", packing_patterns[i].name.c_str());
-        }
+    for (const t_pack_patterns& pack_pattern : packing_patterns) {
+        verify_pack_pattern(pack_pattern);
     }
 
     return packing_patterns;
@@ -1255,46 +1264,78 @@ static AtomBlockId get_driving_block(const AtomBlockId block_id,
     return AtomBlockId::INVALID();
 }
 
-static std::unordered_set<t_pb_type*> get_pattern_blocks(const t_pack_patterns& pack_pattern) {
-    std::unordered_set<t_pb_type*> pattern_blocks;
+static std::unordered_set<const t_pb_type*> get_pattern_blocks(const t_pack_patterns& pack_pattern) {
+    VTR_ASSERT(pack_pattern.root_block != nullptr);
 
-    const std::vector<t_pack_pattern_connections>& root_connections = pack_pattern.root_block->connections;
-    if (root_connections.empty()) {
-        return pattern_blocks;
-    }
-    std::unordered_set<t_pb_graph_pin*> visited_from_pins;
-    std::unordered_set<t_pb_graph_pin*> visited_to_pins;
-    std::queue<t_pack_pattern_block*> pack_pattern_blocks;
-    pack_pattern_blocks.push(root_connections.front().from_block);
+    std::unordered_set<const t_pb_type*> pattern_blocks;
+    std::unordered_set<const t_pack_pattern_block*> visited;
+    std::queue<const t_pack_pattern_block*> queue;
 
-    /** Start from the root block of the pack pattern and add the connected block to the queue */
-    while (!pack_pattern_blocks.empty()) {
-        t_pack_pattern_block* current_pattern_block = pack_pattern_blocks.front();
-        pack_pattern_blocks.pop();
-        /*
-         * Iterate through all the connections of the current pattern block to
-         * add the connected block to the queue
-         */
-        for (const t_pack_pattern_connections& current_connenction : current_pattern_block->connections) {
-            if (visited_from_pins.find(current_connenction.from_pin) != visited_from_pins.end()) {
-                if (visited_to_pins.find(current_connenction.to_pin) != visited_to_pins.end()) {
-                    /* We've already seen this connection */
-                    continue;
-                }
+    // BFS over the pattern's blocks in both directions, starting from the root.
+    visited.insert(pack_pattern.root_block);
+    queue.push(pack_pattern.root_block);
+
+    while (!queue.empty()) {
+        const t_pack_pattern_block* current_pattern_block = queue.front();
+        queue.pop();
+
+        VTR_ASSERT_SAFE(current_pattern_block != nullptr);
+
+        pattern_blocks.insert(current_pattern_block->pb_type);
+
+        for (const t_pack_pattern_connections& conn : current_pattern_block->connections) {
+            // Track visited blocks so we traverse both directions without visiting the same block twice.
+            if (visited.insert(conn.from_block).second) {
+                queue.push(conn.from_block);
             }
-            /*
-             * To avoid visiting the same connection twice, since it is both stored in from_pin and to_pin,
-             * add the from_pin and to_pin to the visited sets
-             */
-            visited_from_pins.insert(current_connenction.from_pin);
-            visited_to_pins.insert(current_connenction.to_pin);
-
-            /* The from_pin block belongs to the pattern block */
-            pattern_blocks.insert(current_connenction.from_pin->port->parent_pb_type);
-            pack_pattern_blocks.push(current_connenction.to_block);
+            if (visited.insert(conn.to_block).second) {
+                queue.push(conn.to_block);
+            }
         }
     }
+
     return pattern_blocks;
+}
+
+static void verify_pack_pattern(const t_pack_patterns& pack_pattern) {
+    // every pattern should have a root block.
+    if (pack_pattern.root_block == nullptr) {
+        VPR_FATAL_ERROR(VPR_ERROR_ARCH,
+                        "Failed to find root block for pack pattern %s",
+                        pack_pattern.name.c_str());
+    }
+
+    // Verify that the pack pattern is a single connected graph: every block
+    // in the pattern must be reachable from the root block via its connections.
+    std::unordered_set<const t_pack_pattern_block*> visited;
+    std::queue<const t_pack_pattern_block*> queue;
+
+    visited.insert(pack_pattern.root_block);
+    queue.push(pack_pattern.root_block);
+
+    while (!queue.empty()) {
+        const t_pack_pattern_block* current_block = queue.front();
+        queue.pop();
+
+        for (const t_pack_pattern_connections& conn : current_block->connections) {
+            VTR_ASSERT(conn.from_block != nullptr && conn.to_block != nullptr);
+            if (visited.insert(conn.from_block).second) {
+                queue.push(conn.from_block);
+            }
+            if (visited.insert(conn.to_block).second) {
+                queue.push(conn.to_block);
+            }
+        }
+    }
+
+    if (static_cast<int>(visited.size()) != pack_pattern.num_blocks) {
+        VPR_FATAL_ERROR(VPR_ERROR_ARCH,
+                        "Pack pattern '%s' is not a single connected graph: reached %zu of %d blocks from root block '%s'",
+                        pack_pattern.name.c_str(),
+                        visited.size(),
+                        pack_pattern.num_blocks,
+                        pack_pattern.root_block->pb_type->name);
+    }
 }
 
 static void print_pack_molecules(const char* fname,
@@ -1657,7 +1698,7 @@ static void update_chain_root_pins(t_pack_patterns* chain_pattern,
                                    const std::vector<t_pb_graph_pin*>& chain_input_pins) {
     std::vector<std::vector<t_pb_graph_pin*>> primitive_input_pins;
 
-    std::unordered_set<t_pb_type*> pattern_blocks = get_pattern_blocks(*chain_pattern);
+    std::unordered_set<const t_pb_type*> pattern_blocks = get_pattern_blocks(*chain_pattern);
     for (t_pb_graph_pin* pin_ptr : chain_input_pins) {
         std::vector<t_pb_graph_pin*> connected_primitive_pins;
         get_all_connected_primitive_pins(pin_ptr, pattern_blocks, connected_primitive_pins);
@@ -1685,7 +1726,7 @@ static void update_chain_root_pins(t_pack_patterns* chain_pattern,
  *  will be only one pin connected to the very first adder in the cluster.
  */
 static void get_all_connected_primitive_pins(const t_pb_graph_pin* cluster_input_pin,
-                                             const std::unordered_set<t_pb_type*>& pattern_blocks,
+                                             const std::unordered_set<const t_pb_type*>& pattern_blocks,
                                              std::vector<t_pb_graph_pin*>& connected_primitive_pins) {
     /* Skip pins for modes that are disabled for packing*/
     if ((nullptr != cluster_input_pin->parent_node->pb_type->parent_mode)

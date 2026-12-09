@@ -1,0 +1,36 @@
+##############################################
+# Configuration file for running experiments
+##############################################
+
+# Regression test for chain pack patterns with a single primitive per cluster.
+#
+# k4_N1_chain_130nm.xml has N = 1 BLE per CLB and a carry chain
+# ("chain" pack pattern) with only a single adder primitive per CLB (so
+# pack_pattern.root_block->connections is empty). This exercises prepacker
+# chain handling in get_pattern_blocks() and update_chain_root_pins().
+
+# Path to directory of circuits to use
+circuits_dir=benchmarks/microbenchmarks
+
+# Path to directory of architectures to use
+archs_dir=arch/reg_test_archs
+
+# Add circuits to list to sweep
+circuit_list_add=adder_chains.blif
+
+# Add architectures to list to sweep
+arch_list_add=k4_N1_chain_130nm.xml
+
+# Parse info and how to parse
+parse_file=vpr_fixed_chan_width.txt
+
+# How to parse QoR info
+qor_parse_file=qor_standard.txt
+
+# Pass requirements
+pass_requirements_file=pass_requirements_fixed_chan_width.txt
+
+# Script parameters
+# Use --device_width 28 so the 20 carry chains of 12 adders (12 CLBs each) fit
+# cleanly on the grid.
+script_params=-starting_stage vpr -track_memory_usage --device_width 28 --route_chan_width 50
