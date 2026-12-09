@@ -4,6 +4,9 @@
 #include "draw_global.h"
 #include "draw_types.h"
 #include "globals.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
 #include "physical_types_util.h"
 #include "vpr_utils.h"
 

@@ -6,6 +6,7 @@
 #include "draw_global.h"
 #include "vtr_assert.h"
 #include "globals.h"
+#include "device_context.h"
 
 void draw_interposer_cuts(ezgl::renderer* g) {
     const t_draw_state* draw_state = get_draw_state_vars();

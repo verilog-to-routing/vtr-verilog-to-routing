@@ -23,6 +23,12 @@
 #include "place_checkpoint.h"
 #include "tatum/echo_writer.hpp"
 #include "vtr_math.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "floorplanning_context.h"
+#include "placement_context.h"
+#include "timing_context.h"
 #include "timing_util.h"
 
 #ifndef NO_GRAPHICS

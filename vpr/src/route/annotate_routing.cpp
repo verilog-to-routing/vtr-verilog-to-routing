@@ -11,6 +11,9 @@
 #include "route_utils.h"
 
 #include "annotate_routing.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
 
 vtr::vector<RRNodeId, ClusterNetId> annotate_rr_node_nets(const ClusteringContext& cluster_ctx,
                                                           const DeviceContext& device_ctx,

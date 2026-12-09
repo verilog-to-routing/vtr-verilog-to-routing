@@ -3,6 +3,7 @@
 
 #include "router_lookahead_map_utils.h"
 #include "globals.h"
+#include "device_context.h"
 #include "echo_files.h"
 #include "vtr_geometry.h"
 

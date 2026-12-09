@@ -21,6 +21,8 @@
 #include "routing_predictor.h"
 #include "rr_graph_fwd.h"
 #include "vtr_dynamic_bitset.h"
+#include "device_context.h"
+#include "routing_context.h"
 
 /**
  * @brief Attempt to route a single net.

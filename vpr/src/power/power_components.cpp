@@ -33,6 +33,8 @@
 #include "power_util.h"
 #include "power_calibrate.h"
 #include "globals.h"
+#include "clustering_context.h"
+#include "power_context.h"
 
 /************************* STRUCTS **********************************/
 

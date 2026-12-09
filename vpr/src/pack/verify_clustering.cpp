@@ -23,6 +23,9 @@
 #include "user_place_constraints.h"
 #include "user_relative_macros.h"
 #include "vpr_context.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "floorplanning_context.h"
 #include "vtr_log.h"
 #include "vtr_vector.h"
 

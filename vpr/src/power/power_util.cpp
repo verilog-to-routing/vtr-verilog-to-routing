@@ -29,6 +29,8 @@
 
 #include "power_util.h"
 #include "globals.h"
+#include "clustering_context.h"
+#include "power_context.h"
 #include "atom_netlist.h"
 #include "atom_netlist_utils.h"
 

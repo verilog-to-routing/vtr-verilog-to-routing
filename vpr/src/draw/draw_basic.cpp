@@ -16,6 +16,11 @@
 #include "vpr_utils.h"
 
 #include "globals.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
+#include "routing_context.h"
 #include "draw_color.h"
 #include "draw.h"
 #include "draw_rr.h"

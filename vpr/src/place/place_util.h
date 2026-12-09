@@ -7,6 +7,7 @@
 
 #include "vpr_types.h"
 #include "globals.h"
+#include "device_context.h"
 
 /**
  * @brief The error tolerance due to round off for the total cost computation.

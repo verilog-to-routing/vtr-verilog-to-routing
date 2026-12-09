@@ -14,6 +14,11 @@
 #include "router_lookahead_report.h"
 #include "vtr_time.h"
 #include "vtr_expr_eval.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
+#include "routing_context.h"
 
 bool route(const RoutingNetlist& net_list,
            int width_fac,

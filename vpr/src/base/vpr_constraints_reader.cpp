@@ -5,6 +5,8 @@
 #include "vtr_time.h"
 
 #include "globals.h"
+#include "floorplanning_context.h"
+#include "routing_context.h"
 #include "pugixml.hpp"
 #include "pugixml_util.hpp"
 #include "echo_files.h"

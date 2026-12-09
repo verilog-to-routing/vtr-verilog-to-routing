@@ -1,5 +1,6 @@
 #include "crr_edge_builder.h"
 #include "globals.h"
+#include "device_context.h"
 
 #include <unordered_map>
 

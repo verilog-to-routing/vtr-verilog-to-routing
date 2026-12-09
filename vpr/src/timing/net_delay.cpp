@@ -3,6 +3,7 @@
 #include "vpr_error.h"
 
 #include "globals.h"
+#include "routing_context.h"
 #include "net_delay.h"
 #include "vtr_assert.h"
 #include "vtr_math.h"

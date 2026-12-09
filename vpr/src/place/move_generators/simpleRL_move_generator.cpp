@@ -2,6 +2,7 @@
 #include "simpleRL_move_generator.h"
 
 #include "globals.h"
+#include "device_context.h"
 #include "vtr_random.h"
 #include "vtr_time.h"
 

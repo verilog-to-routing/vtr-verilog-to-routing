@@ -57,6 +57,7 @@
 #include "relative_macro_packing.h"
 #include "logical_ram_infer.h"
 #include "vpr_context.h"
+#include "device_context.h"
 #include "vtr_math.h"
 
 namespace {

@@ -11,6 +11,8 @@
 #include "connection_router_interface.h"
 #include "d_ary_heap.h"
 #include "globals.h"
+#include "device_context.h"
+#include "routing_context.h"
 #include "router_lookahead.h"
 #include "rr_graph_view.h"
 #include "serial_connection_router.h"

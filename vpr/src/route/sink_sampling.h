@@ -13,6 +13,8 @@
 #include <vector>
 #include "routing_netlist_fwd.h"
 #include "globals.h"
+#include "device_context.h"
+#include "routing_context.h"
 #include "partition_tree.h"
 #include "route_common.h"
 

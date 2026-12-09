@@ -4,6 +4,8 @@
 #include "device_grid.h"
 #include "move_transactions.h"
 #include "globals.h"
+#include "clustering_context.h"
+#include "device_context.h"
 #include "physical_types_util.h"
 #include "vpr_context.h"
 #include "vpr_utils.h"

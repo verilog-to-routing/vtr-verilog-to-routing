@@ -3,6 +3,8 @@
 #include <optional>
 
 #include "globals.h"
+#include "clustering_context.h"
+#include "device_context.h"
 #include "interposer_cost_handler.h"
 #include "net_cost_handler.h"
 #include "noc_place_utils.h"

@@ -9,6 +9,8 @@
 #include "clustered_netlist.h"
 #include "echo_files.h"
 #include "globals.h"
+#include "atom_context.h"
+#include "device_context.h"
 #include "logic_types.h"
 #include "output_clustering.h"
 #include "prepack.h"

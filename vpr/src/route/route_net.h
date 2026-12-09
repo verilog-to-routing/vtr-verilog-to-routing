@@ -11,6 +11,7 @@
 #include "vpr_utils.h"
 
 #include "NetPinTimingInvalidator.h"
+#include "device_context.h"
 #include "connection_based_routing_fwd.h"
 #include "route_tree.h"
 

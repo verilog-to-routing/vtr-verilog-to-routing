@@ -4,6 +4,8 @@
 #include "vpr_error.h"
 #include "vpr_utils.h"
 #include "globals.h"
+#include "clustering_context.h"
+#include "timing_context.h"
 
 #include "vtr_assert.h"
 

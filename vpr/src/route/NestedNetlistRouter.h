@@ -8,6 +8,8 @@
 #include "vtr_thread_pool.h"
 #include "serial_connection_router.h"
 #include "parallel_connection_router.h"
+#include "device_context.h"
+#include "routing_context.h"
 #include <memory>
 #include <unordered_map>
 

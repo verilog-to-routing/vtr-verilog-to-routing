@@ -75,6 +75,8 @@
 #include "atom_netlist.h"
 #include "atom_netlist_utils.h"
 #include "globals.h"
+#include "atom_context.h"
+#include "timing_context.h"
 #include "logic_vec.h"
 #include "netlist_walker.h"
 #include "read_blif.h"

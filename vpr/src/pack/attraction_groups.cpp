@@ -1,5 +1,7 @@
 #include "attraction_groups.h"
 #include "globals.h"
+#include "atom_context.h"
+#include "floorplanning_context.h"
 
 AttractionInfo::AttractionInfo(bool attraction_groups_on) {
     const FloorplanningContext& floorplanning_ctx = g_vpr_ctx.floorplanning();

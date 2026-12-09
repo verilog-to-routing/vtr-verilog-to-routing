@@ -1,6 +1,9 @@
 #include "feasible_region_move_generator.h"
 
 #include "globals.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
 #include "physical_types_util.h"
 #include "place_constraints.h"
 #include "place_macro.h"

@@ -13,6 +13,7 @@
 #include <fstream>
 #include <ranges>
 #include "globals.h"
+#include "device_context.h"
 #include "physical_types.h"
 #include "physical_types_util.h"
 #include "rr_graph_fwd.h"

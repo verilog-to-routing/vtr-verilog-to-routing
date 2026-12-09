@@ -11,6 +11,7 @@
 #include "atom_netlist.h"
 #include "cluster_legalizer.h"
 #include "globals.h"
+#include "atom_context.h"
 #include "physical_types.h"
 
 #include "packing_signature_tree.h"

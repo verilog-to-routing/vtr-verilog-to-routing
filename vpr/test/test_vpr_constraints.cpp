@@ -11,6 +11,9 @@
 #include "catch2/matchers/catch_matchers_string.hpp"
 
 #include "globals.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "placement_context.h"
 #include "user_place_constraints.h"
 #include "user_relative_macros.h"
 #include "relative_macro_packing.h"

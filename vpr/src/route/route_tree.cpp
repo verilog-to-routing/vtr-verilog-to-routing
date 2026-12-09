@@ -2,6 +2,8 @@
 
 #include "connection_based_routing.h"
 #include "globals.h"
+#include "device_context.h"
+#include "routing_context.h"
 #include "route_debug.h"
 #include "route_common.h"
 #include "bus_mux_routing.h"

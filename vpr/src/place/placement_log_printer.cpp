@@ -3,6 +3,11 @@
 
 #include "echo_files.h"
 #include "globals.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
+#include "timing_context.h"
 #include "place_macro.h"
 #include "timing_util.h"
 #include "vtr_log.h"

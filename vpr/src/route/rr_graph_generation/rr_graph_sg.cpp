@@ -5,6 +5,7 @@
 #include "rr_rc_data.h"
 #include "build_scatter_gathers.h"
 #include "globals.h"
+#include "device_context.h"
 #include "get_parallel_segs.h"
 
 //

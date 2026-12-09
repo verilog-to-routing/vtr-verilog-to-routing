@@ -29,6 +29,7 @@
 
 #include "physical_types.h"
 #include "globals.h"
+#include "device_context.h"
 #include "vpr_utils.h"
 #include "pb_type_graph.h"
 #include "pb_type_graph_annotations.h"

@@ -9,6 +9,7 @@
 #include "router_lookahead_map_utils.h"
 #include "router_lookahead_sampling.h"
 #include "globals.h"
+#include "device_context.h"
 #include "vpr_utils.h"
 #include "vtr_time.h"
 #include "vtr_geometry.h"

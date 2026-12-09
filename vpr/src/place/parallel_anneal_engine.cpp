@@ -2,6 +2,7 @@
 
 #include "RL_agent_util.h"
 #include "globals.h"
+#include "clustering_context.h"
 #include "move_utils.h"
 #include "place_timing_update.h"
 #include "place_util.h"

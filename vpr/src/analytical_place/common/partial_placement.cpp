@@ -13,6 +13,7 @@
 #include "atom_netlist.h"
 #include "flat_placement_types.h"
 #include "globals.h"
+#include "atom_context.h"
 #include "prepack.h"
 
 double PartialPlacement::get_hpwl(const APNetlist& netlist) const {

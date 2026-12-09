@@ -2,6 +2,9 @@
 #include "catch2/catch_test_macros.hpp"
 
 #include "globals.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "noc_context.h"
 #include "read_xml_noc_traffic_flows_file.h"
 
 namespace {

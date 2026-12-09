@@ -24,6 +24,8 @@
 #include "vpr_signal_handler.h"
 
 #include "globals.h"
+#include "device_context.h"
+#include "routing_context.h"
 
 #include "net_delay.h"
 #include "place_and_route.h"

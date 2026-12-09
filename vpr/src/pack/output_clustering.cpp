@@ -15,6 +15,9 @@
 #include "physical_types_util.h"
 #include "prepack.h"
 #include "vpr_context.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
 #include "vtr_assert.h"
 #include "vtr_log.h"
 

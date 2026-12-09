@@ -17,6 +17,8 @@
 #include "flat_placement_utils.h"
 #include "flat_placement_types.h"
 #include "globals.h"
+#include "atom_context.h"
+#include "device_context.h"
 #include "vpr_context.h"
 #include "vpr_error.h"
 #include "vpr_types.h"

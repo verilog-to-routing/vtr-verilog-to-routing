@@ -29,6 +29,12 @@
 
 #include "move_utils.h"
 #include "vpr_types.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
+#include "routing_context.h"
+#include "server_context.h"
 
 #ifndef NO_GRAPHICS
 

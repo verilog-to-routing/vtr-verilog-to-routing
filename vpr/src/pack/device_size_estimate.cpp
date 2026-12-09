@@ -27,6 +27,8 @@
 #include "cluster_placement.h"
 #include "cluster_util.h"
 #include "globals.h"
+#include "atom_context.h"
+#include "device_context.h"
 #include "prepack.h"
 #include "pugixml.hpp"
 #include "setup_grid.h"

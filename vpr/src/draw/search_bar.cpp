@@ -24,6 +24,10 @@
 #include "route_utils.h"
 
 #include "globals.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "routing_context.h"
 #include "draw.h"
 #include "draw_rr.h"
 #include "draw_searchbar.h"

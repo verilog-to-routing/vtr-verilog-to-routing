@@ -7,6 +7,7 @@
 #include "vpr_error.h"
 #include "vpr_utils.h"
 #include "globals.h"
+#include "device_context.h"
 #include "vtr_math.h"
 #include "vtr_assert.h"
 #include "vtr_time.h"

@@ -13,6 +13,10 @@
 #include "vtr_assert.h"
 
 #include "globals.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
 #include "vpr_utils.h"
 #include "route_utils.h"
 

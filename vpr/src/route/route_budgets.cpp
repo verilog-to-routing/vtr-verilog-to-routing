@@ -19,6 +19,9 @@
 
 #include <algorithm>
 #include "vpr_context.h"
+#include "atom_context.h"
+#include "routing_context.h"
+#include "timing_context.h"
 #include <fstream>
 #include "vpr_error.h"
 #include "globals.h"

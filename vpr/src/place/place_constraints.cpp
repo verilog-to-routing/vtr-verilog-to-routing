@@ -9,6 +9,10 @@
  */
 
 #include "globals.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "floorplanning_context.h"
+#include "placement_context.h"
 #include "place_constraints.h"
 #include "physical_types_util.h"
 #include "place_util.h"

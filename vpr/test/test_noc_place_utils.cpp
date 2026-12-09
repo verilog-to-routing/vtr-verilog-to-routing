@@ -4,6 +4,8 @@
 #include "noc_place_utils.h"
 #include "xy_routing.h"
 #include "vtr_math.h"
+#include "noc_context.h"
+#include "placement_context.h"
 
 // test parameters
 #define NUM_OF_ROUTERS_NOC_PLACE_UTILS_TEST 100

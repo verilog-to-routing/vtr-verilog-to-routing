@@ -17,6 +17,11 @@
 #include "vpr_utils.h"
 #include "route_utilization.h"
 #include "vtr_vector.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
+#include "routing_context.h"
 
 #include <ranges>
 #include <utility>

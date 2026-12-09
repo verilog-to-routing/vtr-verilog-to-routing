@@ -6,6 +6,8 @@
 
 #include "ap_flow_enums.h"
 #include "globals.h"
+#include "clustering_context.h"
+#include "device_context.h"
 #include "physical_types.h"
 #include "physical_types_util.h"
 #include "vpr_error.h"

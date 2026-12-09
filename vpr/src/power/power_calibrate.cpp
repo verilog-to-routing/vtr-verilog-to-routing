@@ -26,6 +26,7 @@
 #include "power_components.h"
 #include "power_util.h"
 #include "globals.h"
+#include "power_context.h"
 
 #include <cstring>
 

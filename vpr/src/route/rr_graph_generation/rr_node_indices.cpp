@@ -6,6 +6,7 @@
 #include "build_scatter_gathers.h"
 #include "describe_rr_node.h"
 #include "globals.h"
+#include "device_context.h"
 #include "physical_types.h"
 #include "physical_types_util.h"
 #include "rr_graph_chan_seg_details.h"

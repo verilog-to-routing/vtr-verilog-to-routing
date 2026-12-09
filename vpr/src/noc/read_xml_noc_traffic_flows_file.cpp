@@ -4,6 +4,9 @@
 #include "show_setup.h"
 #include "echo_files.h"
 #include "globals.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "noc_context.h"
 #include "physical_types_util.h"
 #include "pugixml_util.hpp"
 

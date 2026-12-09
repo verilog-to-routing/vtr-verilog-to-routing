@@ -1,6 +1,8 @@
 #include "swap_evaluator.h"
 
 #include "globals.h"
+#include "noc_context.h"
+#include "placement_context.h"
 #include "interposer_cost_handler.h"
 #include "move_transactions.h"
 #include "placer_state.h"

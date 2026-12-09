@@ -47,6 +47,8 @@
 #include "partition.h"
 #include "partition_region.h"
 #include "vpr_context.h"
+#include "atom_context.h"
+#include "device_context.h"
 #include "vpr_utils.h"
 #include "vtr_log.h"
 #include "globals.h" //for the g_vpr_ctx

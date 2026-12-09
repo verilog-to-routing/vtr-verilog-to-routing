@@ -16,6 +16,7 @@
 #include <queue>
 #include <fstream>
 #include "globals.h"
+#include "device_context.h"
 #include "vtr_time.h"
 #include "router_lookahead.h"
 #include "router_lookahead_simple.h"

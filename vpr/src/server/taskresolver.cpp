@@ -4,6 +4,7 @@
 
 #include "commconstants.h"
 #include "globals.h"
+#include "server_context.h"
 #include "pathhelper.h"
 #include "telegramoptions.h"
 #include <ezgl/application.hpp>

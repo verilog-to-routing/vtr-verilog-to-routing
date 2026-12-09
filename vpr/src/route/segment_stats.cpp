@@ -3,6 +3,8 @@
 
 #include "vtr_log.h"
 #include "globals.h"
+#include "device_context.h"
+#include "routing_context.h"
 #include "route_common.h"
 
 /*************** Variables and defines local to this module ****************/

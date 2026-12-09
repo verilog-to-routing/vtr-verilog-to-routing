@@ -7,6 +7,7 @@
 #include "place_delay_model.h"
 
 #include "globals.h"
+#include "clustering_context.h"
 #include "physical_types_util.h"
 #include "placer_state.h"
 #include "vpr_error.h"

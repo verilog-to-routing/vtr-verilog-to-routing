@@ -10,6 +10,7 @@
 #include "vpr_error.h"
 
 #include "globals.h"
+#include "routing_context.h"
 #include "draw.h"
 #include "draw_toggle_functions.h"
 

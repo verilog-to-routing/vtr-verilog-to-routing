@@ -2,6 +2,7 @@
 #include "noc_aware_cluster_util.h"
 #include "atom_netlist.h"
 #include "globals.h"
+#include "device_context.h"
 #include "logic_types.h"
 #include "vpr_types.h"
 #include "vpr_utils.h"

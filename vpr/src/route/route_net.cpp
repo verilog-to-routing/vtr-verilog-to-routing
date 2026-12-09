@@ -4,6 +4,8 @@
 #include "bus_mux_routing.h"
 #include "connection_based_routing.h"
 #include "timing_util.h"
+#include "device_context.h"
+#include "routing_context.h"
 
 bool check_hold(const t_router_opts& router_opts, float worst_neg_slack) {
     if (router_opts.routing_budgets_algorithm != YOYO) {

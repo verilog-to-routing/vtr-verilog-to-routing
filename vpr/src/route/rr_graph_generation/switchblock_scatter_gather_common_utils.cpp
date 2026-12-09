@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "globals.h"
+#include "device_context.h"
 #include "parse_switchblocks.h"
 #include "vpr_error.h"
 #include "rr_node_types.h"

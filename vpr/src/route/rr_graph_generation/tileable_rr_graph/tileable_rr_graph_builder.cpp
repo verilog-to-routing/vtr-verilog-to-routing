@@ -29,6 +29,7 @@
 #include "tileable_rr_graph_builder.h"
 
 #include "globals.h"
+#include "device_context.h"
 
 /**
  * @brief Remove dangling chan nodes (chan nodes with no incoming edges) from the rr_graph

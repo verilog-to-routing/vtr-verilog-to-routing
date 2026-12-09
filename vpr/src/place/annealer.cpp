@@ -6,6 +6,9 @@
 #include <limits>
 
 #include "globals.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
 #include "parallel_anneal_engine.h"
 #include "place_macro.h"
 #include "vpr_context.h"

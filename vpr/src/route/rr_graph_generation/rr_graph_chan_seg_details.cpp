@@ -2,6 +2,7 @@
 #include "device_grid.h"
 #include "rr_graph_type.h"
 #include "globals.h"
+#include "device_context.h"
 
 /// @brief Initializes per-location channel segment details for one routing axis.
 ///

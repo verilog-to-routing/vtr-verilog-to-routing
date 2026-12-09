@@ -1,5 +1,6 @@
 #include "clock_modeling.h"
 #include "globals.h"
+#include "device_context.h"
 #include "vpr_utils.h"
 #include "vtr_assert.h"
 

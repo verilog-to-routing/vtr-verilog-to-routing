@@ -6,6 +6,8 @@
 #include "netlist_routers.h"
 #include "serial_connection_router.h"
 #include "parallel_connection_router.h"
+#include "device_context.h"
+#include "routing_context.h"
 
 template<typename HeapType>
 class SerialNetlistRouter : public NetlistRouter {

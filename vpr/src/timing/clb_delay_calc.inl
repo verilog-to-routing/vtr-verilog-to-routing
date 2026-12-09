@@ -1,6 +1,7 @@
 #include "clb_delay_calc.h"
 
 #include "globals.h"
+#include "clustering_context.h"
 
 /*
  * ClbDelayCalc

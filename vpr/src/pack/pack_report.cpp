@@ -4,6 +4,8 @@
 
 #include "vpr_utils.h"
 #include "histogram.h"
+#include "clustering_context.h"
+#include "device_context.h"
 
 #include <algorithm>
 #include <iostream>

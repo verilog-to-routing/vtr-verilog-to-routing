@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "globals.h"
+#include "device_context.h"
 #include "router_lookahead_map_utils.h"
 #include "rr_graph_view.h"
 #include "vpr_context.h"

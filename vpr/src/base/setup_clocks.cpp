@@ -1,6 +1,7 @@
 #include "setup_clocks.h"
 
 #include "globals.h"
+#include "device_context.h"
 #include "vtr_expr_eval.h"
 
 #include "vtr_assert.h"

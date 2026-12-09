@@ -2,6 +2,7 @@
 
 #include "device_grid.h"
 #include "globals.h"
+#include "device_context.h"
 #include "place_delay_model.h"
 #include "router_lookahead.h"
 #include "vpr_context.h"

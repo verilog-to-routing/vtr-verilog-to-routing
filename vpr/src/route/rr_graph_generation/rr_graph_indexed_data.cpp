@@ -1,4 +1,5 @@
 #include "globals.h"
+#include "device_context.h"
 #include "rr_graph_indexed_data.h"
 
 void load_rr_index_segments(const int num_segment) {

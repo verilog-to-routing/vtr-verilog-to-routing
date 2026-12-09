@@ -1,6 +1,7 @@
 #include "clock_connection_builders.h"
 
 #include "globals.h"
+#include "device_context.h"
 #include "arch_util.h"
 #include "rr_graph_builder.h"
 #include "rr_rc_data.h"

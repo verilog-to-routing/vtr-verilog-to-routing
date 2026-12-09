@@ -6,6 +6,7 @@
 #include "clb2clb_directs.h"
 #include "physical_types_util.h"
 #include "vpr_context.h"
+#include "device_context.h"
 #include "vpr_utils.h"
 
 namespace {

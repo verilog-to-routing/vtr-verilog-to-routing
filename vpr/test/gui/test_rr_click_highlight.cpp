@@ -58,6 +58,8 @@
 #include "draw_rr.h"
 #include "draw_types.h"
 #include "globals.h"
+#include "device_context.h"
+#include "placement_context.h"
 #include "rr_graph_view.h"
 #include "search_bar.h"
 #include "test_app_singleton.hpp"

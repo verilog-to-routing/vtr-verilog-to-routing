@@ -19,6 +19,7 @@
 #include "clb2clb_directs.h"
 #include "device_grid.h"
 #include "globals.h"
+#include "device_context.h"
 #include "partial_placement.h"
 #include "pb_type_graph.h"
 #include "physical_types.h"

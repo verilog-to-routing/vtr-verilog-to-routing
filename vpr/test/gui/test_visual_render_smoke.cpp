@@ -76,6 +76,8 @@
 #include "draw_rr.h"
 #include "draw_types.h"
 #include "globals.h"
+#include "device_context.h"
+#include "placement_context.h"
 #include "rr_graph_view.h"
 #include "test_app_singleton.hpp"
 #include "test_ezgl_app_fixture.hpp"

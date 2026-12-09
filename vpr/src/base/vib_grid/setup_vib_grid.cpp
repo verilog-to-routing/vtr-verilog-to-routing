@@ -13,6 +13,7 @@
 #include "vpr_utils.h"
 
 #include "globals.h"
+#include "device_context.h"
 #include "setup_grid.h"
 #include "setup_vib_grid.h"
 #include "vtr_expr_eval.h"

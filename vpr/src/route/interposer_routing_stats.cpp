@@ -8,6 +8,8 @@
 
 #include "device_grid.h"
 #include "globals.h"
+#include "device_context.h"
+#include "routing_context.h"
 #include "interposer_types.h"
 #include "route_tree.h"
 #include "rr_node_types.h"

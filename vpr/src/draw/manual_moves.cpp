@@ -17,6 +17,8 @@
 #include "manual_moves.h"
 #include "draw_debug.h"
 #include "globals.h"
+#include "clustering_context.h"
+#include "device_context.h"
 #include "draw.h"
 #include "draw_global.h"
 #include "draw_searchbar.h"

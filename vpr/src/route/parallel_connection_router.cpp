@@ -4,6 +4,7 @@
 #include "d_ary_heap.h"
 #include "route_tree.h"
 #include "rr_graph_fwd.h"
+#include "device_context.h"
 
 /** Post-target pruning: Prune a given node (do not explore it) if the cost of
  * the best possible path from the source, through the node, to the target is

@@ -33,6 +33,8 @@
 #include "clustered_netlist_fwd.h"
 #include "device_grid.h"
 #include "globals.h"
+#include "clustering_context.h"
+#include "device_context.h"
 #include "physical_types.h"
 #include "placer_state.h"
 #include "move_utils.h"

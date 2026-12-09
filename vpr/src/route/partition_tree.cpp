@@ -4,6 +4,8 @@
 #include <stack>
 #include <unordered_set>
 #include "globals.h"
+#include "device_context.h"
+#include "routing_context.h"
 #include "routing_netlist.h"
 
 /** Minimum number of nets inside a partition to continue further partitioning.

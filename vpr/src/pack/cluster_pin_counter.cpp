@@ -22,6 +22,7 @@
 #include "atom_netlist.h"
 #include "atom_pb_bimap.h"
 #include "globals.h"
+#include "atom_context.h"
 #include "physical_types.h"
 #include "vpr_context.h"
 #include "vpr_error.h"

@@ -55,6 +55,8 @@
 #include "draw_global.h"
 #include "draw_types.h"
 #include "globals.h"
+#include "clustering_context.h"
+#include "placement_context.h"
 #include "test_runstage_fixture.hpp"
 #include "vpr_types.h"
 

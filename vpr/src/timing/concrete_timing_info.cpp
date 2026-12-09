@@ -3,10 +3,13 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+
+#include "atom_context.h"
 #include "globals.h"
 #include "slack_evaluation.h"
 #include "tatum/analyzer_factory.hpp"
 #include "tatum/timing_paths.hpp"
+#include "timing_context.h"
 #include "timing_util.h"
 #include "vtr_assert.h"
 #include "vtr_log.h"

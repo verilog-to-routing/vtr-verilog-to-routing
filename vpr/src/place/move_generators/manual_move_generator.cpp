@@ -15,6 +15,9 @@
 #include "physical_types_util.h"
 #include "place_macro.h"
 #include "placer_state.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
 #include "globals.h"
 
 #ifndef NO_GRAPHICS

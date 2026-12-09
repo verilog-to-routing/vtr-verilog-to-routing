@@ -12,6 +12,8 @@
 #include "routing_netlist.h"
 #include "netlist_routers.h"
 #include "vtr_optional.h"
+#include "device_context.h"
+#include "routing_context.h"
 
 #include <tbb/enumerable_thread_specific.h>
 #include <tbb/task_group.h>

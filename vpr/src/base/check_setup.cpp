@@ -5,6 +5,7 @@
 #include "vpr_types.h"
 #include "vpr_error.h"
 #include "globals.h"
+#include "device_context.h"
 #include "setup_grid.h"
 
 static constexpr int DYMANIC_PORT_RANGE_MIN = 49152;

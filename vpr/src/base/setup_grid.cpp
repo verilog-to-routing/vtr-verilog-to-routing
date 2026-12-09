@@ -23,6 +23,7 @@
 #include "vpr_utils.h"
 
 #include "globals.h"
+#include "device_context.h"
 #include "setup_grid.h"
 #include "vpr_types.h"
 #include "vtr_expr_eval.h"

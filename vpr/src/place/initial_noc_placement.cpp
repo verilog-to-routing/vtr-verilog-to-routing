@@ -10,6 +10,11 @@
 
 #include "vtr_random.h"
 #include "vtr_time.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "floorplanning_context.h"
+#include "noc_context.h"
+#include "placement_context.h"
 
 /**
  * @brief Evaluates whether a NoC router swap should be accepted or not.

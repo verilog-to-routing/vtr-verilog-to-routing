@@ -7,6 +7,7 @@
 #include "physical_types_util.h"
 #include "vpr_utils.h"
 #include "globals.h"
+#include "device_context.h"
 
 void add_classes_rr_graph(RRGraphBuilder& rr_graph_builder,
                           const std::vector<int>& class_num_vec,

@@ -15,6 +15,11 @@
 
 #include "post_routing_pb_pin_fixup.h"
 #include "sync_netlists_to_routing_flat.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
+#include "routing_context.h"
 
 static constexpr const char kArchFile[] = "test_fasm_arch.xml";
 static constexpr const char kRrGraphFile[] = "test_fasm_rrgraph.xml";

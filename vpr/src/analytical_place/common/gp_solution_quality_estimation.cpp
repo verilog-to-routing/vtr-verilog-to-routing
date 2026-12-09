@@ -21,6 +21,8 @@
 #include "device_grid.h"
 #include "echo_files.h"
 #include "globals.h"
+#include "atom_context.h"
+#include "timing_context.h"
 #include "net_cost_handler.h"
 #include "partial_placement.h"
 #include "physical_types.h"

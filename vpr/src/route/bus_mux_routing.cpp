@@ -3,6 +3,7 @@
 #include <optional>
 
 #include "globals.h"
+#include "routing_context.h"
 #include "route_common.h"
 #include "route_tree.h"
 #include "rr_graph_intra_cluster.h"

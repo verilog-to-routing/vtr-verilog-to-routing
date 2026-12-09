@@ -3,6 +3,8 @@
 #include "setup_noc.h"
 
 #include "globals.h"
+#include "device_context.h"
+#include "noc_context.h"
 #include "vpr_error.h"
 #include "vtr_math.h"
 #include "echo_files.h"

@@ -8,6 +8,7 @@
 #include "bus_mux_routing.h"
 #include "rr_graph_fwd.h"
 #include "vpr_context.h"
+#include "device_context.h"
 #include "vpr_utils.h"
 
 /** Used for the flat router. The node isn't relevant to the target if

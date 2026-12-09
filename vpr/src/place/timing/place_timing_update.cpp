@@ -13,6 +13,7 @@
 #include "place_util.h"
 #include "vtr_math.h"
 #include "vtr_time.h"
+#include "clustering_context.h"
 #include "timing_info.h"
 
 // Routines local to place_timing_update.cpp

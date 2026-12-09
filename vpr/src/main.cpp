@@ -28,6 +28,7 @@
 #include "vpr_tatum_error.h"
 
 #include "globals.h"
+#include "timing_context.h"
 
 /**
  * VPR program

@@ -13,6 +13,8 @@
 
 #include "vpr_signal_handler.h"
 #include "globals.h"
+#include "placement_context.h"
+#include "routing_context.h"
 
 #include "read_place.h"
 #include "read_route.h"

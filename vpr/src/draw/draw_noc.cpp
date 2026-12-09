@@ -6,6 +6,8 @@
 #include "draw_global.h"
 #include "draw_noc.h"
 #include "globals.h"
+#include "device_context.h"
+#include "noc_context.h"
 #include "noc_storage.h"
 #include "physical_types_util.h"
 #include "vtr_math.h"

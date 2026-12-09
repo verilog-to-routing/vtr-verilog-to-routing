@@ -26,6 +26,8 @@
 #include "pugixml_util.hpp"
 
 #include "vpr_context.h"
+#include "atom_context.h"
+#include "device_context.h"
 #include "vtr_assert.h"
 #include "vtr_time.h"
 #include "vtr_util.h"

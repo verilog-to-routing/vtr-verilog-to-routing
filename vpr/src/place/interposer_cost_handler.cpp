@@ -3,6 +3,8 @@
 #include "clustered_netlist.h"
 #include "device_grid.h"
 #include "globals.h"
+#include "clustering_context.h"
+#include "device_context.h"
 #include "vpr_context.h"
 #include "vpr_types.h"
 #include "vtr_assert.h"

@@ -18,6 +18,12 @@
 #include "stats.h"
 #include "timing_util.h"
 #include "vpr_types.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
+#include "routing_context.h"
+#include "timing_context.h"
 
 #ifdef VPR_USE_TBB
 #include <tbb/combinable.h>

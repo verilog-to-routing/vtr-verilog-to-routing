@@ -1,6 +1,7 @@
 #include "clb2clb_directs.h"
 
 #include "globals.h"
+#include "device_context.h"
 #include "vpr_utils.h"
 #include "physical_types_util.h"
 

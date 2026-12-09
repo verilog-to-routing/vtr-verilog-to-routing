@@ -1,5 +1,7 @@
 #include "clustered_netlist_utils.h"
 #include "globals.h"
+#include "atom_context.h"
+#include "clustering_context.h"
 ClusteredPinAtomPinsLookup::ClusteredPinAtomPinsLookup(const ClusteredNetlist& clustered_netlist, const AtomNetlist& atom_netlist) {
     init_lookup(clustered_netlist, atom_netlist);
 }

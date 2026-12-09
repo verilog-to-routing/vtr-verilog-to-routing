@@ -13,6 +13,7 @@
 #include "build_scatter_gathers.h"
 
 #include "globals.h"
+#include "device_context.h"
 #include "physical_types_util.h"
 
 static void build_bidir_rr_opins(RRGraphBuilder& rr_graph_builder,

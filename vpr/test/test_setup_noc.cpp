@@ -4,6 +4,8 @@
 
 #include "setup_noc.h"
 #include "globals.h"
+#include "device_context.h"
+#include "noc_context.h"
 #include "physical_types.h"
 
 // for comparing floats

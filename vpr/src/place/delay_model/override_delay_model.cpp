@@ -4,6 +4,7 @@
 #include "compute_delta_delays_utils.h"
 #include "physical_types.h"
 #include "physical_types_util.h"
+#include "device_context.h"
 #include "globals.h"
 #include "router_delay_profiling.h"
 

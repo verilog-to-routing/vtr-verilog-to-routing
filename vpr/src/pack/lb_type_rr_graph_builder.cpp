@@ -23,6 +23,7 @@
 #include "vtr_assert.h"
 #include "physical_types.h"
 #include "globals.h"
+#include "device_context.h"
 #include "echo_files.h"
 #include "lb_type_rr_graph_builder.h"
 

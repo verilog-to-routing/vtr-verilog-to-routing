@@ -4,6 +4,7 @@
 #include "gateio.h"
 #include "taskresolver.h"
 #include "globals.h"
+#include "server_context.h"
 #include "ezgl/application.hpp"
 
 namespace server {

@@ -23,6 +23,10 @@
 
 #include "ezgl/application.hpp"
 #include "globals.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "routing_context.h"
 
 #include <QCheckBox>
 #include <QComboBox>

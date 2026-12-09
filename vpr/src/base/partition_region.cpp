@@ -2,6 +2,7 @@
 
 #include "region.h"
 #include "globals.h"
+#include "device_context.h"
 
 #include <utility>
 

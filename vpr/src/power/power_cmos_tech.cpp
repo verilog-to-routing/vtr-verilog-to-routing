@@ -32,6 +32,7 @@
 #include "vpr_error.h"
 
 #include "globals.h"
+#include "power_context.h"
 #include "power_cmos_tech.h"
 #include "power.h"
 #include "power_util.h"

@@ -17,6 +17,7 @@
 #include "vpr_utils.h"
 
 #include "globals.h"
+#include "device_context.h"
 #include "read_xml_arch_file.h"
 #include "pb_type_graph.h"
 #include "pack_types.h"

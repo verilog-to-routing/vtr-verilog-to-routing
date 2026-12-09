@@ -32,6 +32,8 @@
 #include "power_sizing.h"
 #include "power.h"
 #include "globals.h"
+#include "device_context.h"
+#include "power_context.h"
 #include "power_util.h"
 #include "vpr_utils.h"
 

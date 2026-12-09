@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "globals.h"
+#include "device_context.h"
 #include "place_util.h"
 #include "grid_util.h"
 #include "rr_types.h"

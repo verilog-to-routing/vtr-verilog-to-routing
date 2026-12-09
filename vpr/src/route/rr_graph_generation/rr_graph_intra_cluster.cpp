@@ -7,6 +7,9 @@
 
 #include "bus_mux_route_types.h"
 #include "globals.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
 #include "vtr_time.h"
 #include "vpr_utils.h"
 #include "physical_types_util.h"

@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "globals.h"
+#include "device_context.h"
 #include "vpr_types.h"
 #include "vtr_math.h"
 #include "vtr_geometry.h"

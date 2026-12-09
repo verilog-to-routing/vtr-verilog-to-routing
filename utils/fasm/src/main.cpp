@@ -15,6 +15,10 @@ using namespace std;
 #include "vpr_signal_handler.h"
 
 #include "globals.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
 
 #include "fasm.h"
 

@@ -1,6 +1,7 @@
 #include "rr_graph_clock.h"
 
 #include "globals.h"
+#include "device_context.h"
 #include "vpr_error.h"
 
 #include "vtr_assert.h"

@@ -1,4 +1,5 @@
 #include "globals.h"
+#include "timing_context.h"
 #include "timing_fail_error.h"
 
 /* Sets terminate_if_timing_fails in the timing context if the user has indicated

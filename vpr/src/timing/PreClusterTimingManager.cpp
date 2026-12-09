@@ -23,6 +23,8 @@
 #include "vpr_types.h"
 #include "vtr_assert.h"
 #include "vtr_time.h"
+#include "device_context.h"
+#include "timing_context.h"
 #include "globals.h"
 #include "timing_util.h"
 

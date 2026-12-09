@@ -1,5 +1,6 @@
 #include <vector>
 #include "globals.h"
+#include "device_context.h"
 #include "vpr_types.h"
 #include "route_profiling.h"
 #include "rr_graph.h"

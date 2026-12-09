@@ -9,6 +9,8 @@
 #include "vtr_math.h"
 
 #include "globals.h"
+#include "atom_context.h"
+#include "timing_context.h"
 #include "timing_info.h"
 #include "timing_util.h"
 

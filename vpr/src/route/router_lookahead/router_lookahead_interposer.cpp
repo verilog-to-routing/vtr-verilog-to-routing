@@ -11,6 +11,7 @@
 #include "rr_graph_view.h"
 #include "rr_node_types.h"
 #include "vpr_context.h"
+#include "device_context.h"
 #include "vtr_assert.h"
 #include "vtr_ndmatrix.h"
 #include "vtr_time.h"

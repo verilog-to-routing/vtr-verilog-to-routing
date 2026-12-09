@@ -9,6 +9,7 @@
 #include "connection_router_interface.h"
 #include "device_grid.h"
 #include "globals.h"
+#include "device_context.h"
 #include "router_lookahead_map.h"
 #include "router_lookahead_map_utils.h"
 #include "router_lookahead_sampling_utils.h"

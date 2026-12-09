@@ -6,6 +6,7 @@
 #include "netlist_routers.h"
 #include "route_net.h"
 #include "vtr_time.h"
+#include "routing_context.h"
 
 template<typename HeapType>
 inline RouteIterResults ParallelNetlistRouter<HeapType>::route_netlist(int itry, float pres_fac, float worst_neg_slack) {

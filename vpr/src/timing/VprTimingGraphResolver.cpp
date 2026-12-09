@@ -7,6 +7,10 @@
 #include "logic_types.h"
 #include "route_utils.h"
 #include "vpr_error.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "routing_context.h"
 #include "blk_loc_registry.h"
 
 VprTimingGraphResolver::VprTimingGraphResolver(const AtomNetlist& netlist,

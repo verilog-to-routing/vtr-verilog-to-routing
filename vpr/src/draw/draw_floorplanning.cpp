@@ -3,6 +3,9 @@
 #include <vector>
 
 #include "globals.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "floorplanning_context.h"
 
 #include "draw_floorplanning.h"
 #include "user_place_constraints.h"

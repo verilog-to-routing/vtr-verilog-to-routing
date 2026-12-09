@@ -15,6 +15,9 @@
 #include <unistd.h>
 
 #include "globals.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
 #include "vpr_error.h"
 
 #ifndef VPR_TEST_ARCH_XML

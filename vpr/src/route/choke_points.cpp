@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "globals.h"
+#include "device_context.h"
+#include "routing_context.h"
 #include "physical_types_util.h"
 #include "vpr_utils.h"
 #include "vtr_assert.h"

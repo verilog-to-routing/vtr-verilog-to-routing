@@ -1,5 +1,9 @@
 /*draw_searchbar.cpp contains all functions related to searchbar actions.*/
 #include "physical_types.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "routing_context.h"
 #ifndef NO_GRAPHICS
 
 #include <cstdio>

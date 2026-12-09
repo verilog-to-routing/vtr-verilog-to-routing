@@ -30,6 +30,7 @@
 #include "primitive_dim_manager.h"
 #include "primitive_vector.h"
 #include "globals.h"
+#include "device_context.h"
 #include "vpr_error.h"
 #include "vtr_assert.h"
 #include "vtr_geometry.h"

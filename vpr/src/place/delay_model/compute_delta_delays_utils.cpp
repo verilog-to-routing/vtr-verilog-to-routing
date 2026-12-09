@@ -5,6 +5,7 @@
 #include "vtr_math.h"
 #include "physical_types.h"
 #include "globals.h"
+#include "device_context.h"
 #include "router_delay_profiling.h"
 
 /// Indicates the delta delay value has not been calculated

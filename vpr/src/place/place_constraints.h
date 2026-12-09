@@ -8,6 +8,7 @@
  *      Author: khalid88
  */
 #include "globals.h"
+#include "placement_context.h"
 #include "move_transactions.h"
 #include "region.h"
 #include "partition_region.h"

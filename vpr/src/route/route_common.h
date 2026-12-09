@@ -7,6 +7,8 @@
 #include "routing_netlist_fwd.h"
 #include "router_stats.h"
 #include "globals.h"
+#include "device_context.h"
+#include "routing_context.h"
 #include "route_tree_fwd.h"
 #include "rr_graph_fwd.h"
 #include "rr_graph_view.h"

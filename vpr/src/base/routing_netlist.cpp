@@ -1,6 +1,8 @@
 #include "routing_netlist.h"
 
 #include "globals.h"
+#include "atom_context.h"
+#include "clustering_context.h"
 
 RoutingNetlist::RoutingNetlist(const AtomNetlist& atom_nlist,
                                const ClusteredNetlist& clb_nlist,

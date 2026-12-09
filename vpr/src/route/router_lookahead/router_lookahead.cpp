@@ -8,6 +8,8 @@
 #include "router_lookahead_separable.h"
 #include "vpr_error.h"
 #include "globals.h"
+#include "device_context.h"
+#include "routing_context.h"
 
 /**
  * Assuming inode is CHANX or CHANY, this function calculates the number of required wires of the same type as inode

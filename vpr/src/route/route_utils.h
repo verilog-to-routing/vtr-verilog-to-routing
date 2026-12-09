@@ -9,6 +9,8 @@
 #include "vpr_net_pins_matrix.h"
 
 #include "RoutingDelayCalculator.h"
+#include "atom_context.h"
+#include "routing_context.h"
 
 /** Identifies the two breakpoint types in routing */
 typedef enum router_breakpoint_type {

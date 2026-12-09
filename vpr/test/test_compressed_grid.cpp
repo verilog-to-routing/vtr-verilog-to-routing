@@ -3,6 +3,7 @@
 
 #include "compressed_grid.h"
 #include "globals.h"
+#include "device_context.h"
 #include "physical_types.h"
 
 namespace {

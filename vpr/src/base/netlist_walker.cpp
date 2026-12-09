@@ -1,5 +1,7 @@
 #include "netlist_walker.h"
 #include "globals.h"
+#include "atom_context.h"
+#include "clustering_context.h"
 #include "atom_netlist.h"
 
 void NetlistWalker::walk() {

@@ -4,6 +4,8 @@
 
 #include "DecompNetlistRouter.h"
 #include "globals.h"
+#include "device_context.h"
+#include "routing_context.h"
 #include "netlist_routers.h"
 #include "route_net.h"
 #include "sink_sampling.h"

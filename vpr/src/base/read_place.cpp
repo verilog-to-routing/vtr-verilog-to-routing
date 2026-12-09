@@ -9,6 +9,9 @@
 #include "vpr_error.h"
 
 #include "globals.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
 #include "hash.h"
 #include "read_place.h"
 #include "read_xml_arch_file.h"

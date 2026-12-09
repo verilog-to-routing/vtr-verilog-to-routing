@@ -1,5 +1,6 @@
 #include "route_path_manager.h"
 #include "vpr_context.h"
+#include "routing_context.h"
 #include "route_common.h"
 #include "route_tree.h"
 #include "vtr_assert.h"

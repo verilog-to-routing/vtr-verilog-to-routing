@@ -7,6 +7,7 @@
 #include "arch_util.h"
 #include "vpr_api.h"
 #include "echo_files.h"
+#include "device_context.h"
 #include <cstring>
 #include <random>
 #include <vector>

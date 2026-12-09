@@ -8,6 +8,7 @@
 #include "vpr_error.h"
 
 #include "globals.h"
+#include "device_context.h"
 #include "rr_graph.h"
 #include "rr_graph_utils.h"
 #include "rr_graph_area.h"

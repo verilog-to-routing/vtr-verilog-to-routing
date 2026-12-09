@@ -1,5 +1,8 @@
 #include "vpr_tatum_error.h"
 #include "globals.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "timing_context.h"
 #include "tatum/TimingGraph.hpp"
 
 std::string format_tatum_error(const tatum::Error& error) {

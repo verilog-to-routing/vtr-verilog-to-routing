@@ -64,6 +64,8 @@
 #include "draw_global.h"
 #include "draw_types.h"
 #include "globals.h"
+#include "clustering_context.h"
+#include "placement_context.h"
 #include "search_bar.h"
 #include "test_app_singleton.hpp"
 #include "test_ezgl_app_fixture.hpp"

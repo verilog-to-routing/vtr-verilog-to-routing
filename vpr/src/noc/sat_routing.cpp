@@ -4,6 +4,9 @@
 #include "turn_model_routing.h"
 
 #include "globals.h"
+#include "clustering_context.h"
+#include "noc_context.h"
+#include "placement_context.h"
 #include "vtr_time.h"
 
 #include <unordered_map>

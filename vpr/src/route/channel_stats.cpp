@@ -2,6 +2,7 @@
 #include "route_utilization.h"
 #include "histogram.h"
 #include "globals.h"
+#include "device_context.h"
 
 void print_channel_stats() {
     const auto& device_ctx = g_vpr_ctx.device();

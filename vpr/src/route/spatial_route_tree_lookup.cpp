@@ -1,6 +1,7 @@
 #include "spatial_route_tree_lookup.h"
 
 #include "globals.h"
+#include "device_context.h"
 #include "routing_netlist.h"
 #include "route_tree.h"
 

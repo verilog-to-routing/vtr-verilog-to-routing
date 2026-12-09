@@ -1,6 +1,7 @@
 #include "clock_network_builders.h"
 
 #include "globals.h"
+#include "device_context.h"
 
 #include "get_parallel_segs.h"
 #include "parse_switchblocks.h"

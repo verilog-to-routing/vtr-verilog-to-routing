@@ -2,6 +2,7 @@
 #include "move_utils.h"
 
 #include "globals.h"
+#include "clustering_context.h"
 #include "grid_block.h"
 #include "vtr_assert.h"
 #include "blk_loc_registry.h"

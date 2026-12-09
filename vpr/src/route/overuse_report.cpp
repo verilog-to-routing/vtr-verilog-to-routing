@@ -3,6 +3,11 @@
 #include <algorithm>
 #include <fstream>
 #include "globals.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
+#include "routing_context.h"
 #include "route_common.h"
 #include "bus_mux_routing.h"
 #include "physical_types.h"

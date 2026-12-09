@@ -13,6 +13,7 @@
 #include "vpr_error.h"
 
 #include "globals.h"
+#include "device_context.h"
 #include "draw_color.h"
 #include "draw.h"
 #include "draw_rr.h"

@@ -1,5 +1,6 @@
 #include "clustered_netlist.h"
 #include "globals.h"
+#include "atom_context.h"
 #include "logic_types.h"
 #include "physical_types_util.h"
 #include "vpr_utils.h"

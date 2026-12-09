@@ -17,6 +17,7 @@
 #include "rr_rc_data.h"
 #include "switchblock_types.h"
 #include "vpr_context.h"
+#include "device_context.h"
 #include "vtr_assert.h"
 
 #include "vtr_util.h"

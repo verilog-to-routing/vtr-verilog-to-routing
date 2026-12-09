@@ -16,6 +16,7 @@
 #include "flat_placement_types.h"
 #include "windowed_bi_matching_dp.h"
 #include "globals.h"
+#include "placement_context.h"
 #include "physical_types.h"
 #include "place_and_route.h"
 #include "place_delay_model.h"

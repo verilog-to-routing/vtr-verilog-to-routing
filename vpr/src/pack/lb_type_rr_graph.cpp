@@ -12,6 +12,7 @@
 #include "vtr_util.h"
 #include "physical_types.h"
 #include "globals.h"
+#include "device_context.h"
 #include "lb_type_rr_graph.h"
 
 /// @brief Prints one graph to fp.

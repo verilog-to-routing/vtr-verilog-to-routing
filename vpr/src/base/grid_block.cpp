@@ -3,6 +3,8 @@
 
 #include "device_grid.h"
 #include "globals.h"
+#include "clustering_context.h"
+#include "device_context.h"
 #include "physical_types.h"
 
 void GridBlock::init_grid_blocks(const DeviceGrid& device_grid) {

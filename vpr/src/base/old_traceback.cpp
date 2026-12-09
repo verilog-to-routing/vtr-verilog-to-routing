@@ -2,6 +2,8 @@
 
 #include "clustered_netlist_fwd.h"
 #include "globals.h"
+#include "device_context.h"
+#include "routing_context.h"
 #include "vtr_assert.h"
 #include "route_common.h"
 

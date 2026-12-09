@@ -3,6 +3,7 @@
 
 #include "clustered_netlist.h"
 #include "globals.h"
+#include "clustering_context.h"
 #include "vpr_context.h"
 
 PlacerTimingContext::PlacerTimingContext(bool placement_is_timing_driven, bool placement_uses_setup_slacks) {

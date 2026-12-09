@@ -11,6 +11,7 @@
 #include "build_switchblocks.h"
 #include "build_scatter_gathers.h"
 #include "globals.h"
+#include "device_context.h"
 
 //
 // Static function declarations

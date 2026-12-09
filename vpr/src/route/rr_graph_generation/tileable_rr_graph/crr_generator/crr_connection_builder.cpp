@@ -3,6 +3,7 @@
 #include <string>
 
 #include "globals.h"
+#include "device_context.h"
 #include "physical_types_util.h"
 #include "vtr_log.h"
 #include "vtr_util.h"

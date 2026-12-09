@@ -18,6 +18,10 @@
 #include "vpr_error.h"
 
 #include "globals.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
+#include "routing_context.h"
 
 #include "rr_graph.h"
 #include "check_rr_graph.h"

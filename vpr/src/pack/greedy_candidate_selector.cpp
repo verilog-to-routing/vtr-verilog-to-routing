@@ -20,6 +20,7 @@
 #include "cluster_legalizer.h"
 #include "cluster_placement.h"
 #include "globals.h"
+#include "device_context.h"
 #include "greedy_clusterer.h"
 #include "logic_types.h"
 #include "physical_types.h"

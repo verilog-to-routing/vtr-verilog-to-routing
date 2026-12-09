@@ -4,6 +4,8 @@
 #include "d_ary_heap.h"
 #include "rr_graph_fwd.h"
 #include "vpr_context.h"
+#include "device_context.h"
+#include "routing_context.h"
 
 /** Used to update router statistics for serial connection router */
 inline void update_serial_router_stats(RouterStats* router_stats,

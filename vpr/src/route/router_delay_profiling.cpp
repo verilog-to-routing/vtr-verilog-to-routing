@@ -1,5 +1,7 @@
 #include "router_delay_profiling.h"
 #include "globals.h"
+#include "device_context.h"
+#include "routing_context.h"
 #include "route_common.h"
 #include "route_net.h"
 #include "route_export.h"

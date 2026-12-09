@@ -8,6 +8,9 @@
 #include "vpr_constraints_uxsdcxx.h"
 
 #include "vpr_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "placement_context.h"
 
 #include "globals.h"
 #include "pugixml.hpp"

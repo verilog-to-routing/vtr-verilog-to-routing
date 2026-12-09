@@ -8,6 +8,11 @@
 
 #include "vpr_types.h"
 #include "globals.h"
+#include "atom_context.h"
+#include "device_context.h"
+#include "placement_context.h"
+#include "routing_context.h"
+#include "timing_context.h"
 
 #include "timing_info.h"
 #include "timing_util.h"

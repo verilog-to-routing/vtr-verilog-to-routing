@@ -4,6 +4,11 @@
 #include "commconstants.h"
 
 #include "globals.h"
+#include "atom_context.h"
+#include "device_context.h"
+#include "placement_context.h"
+#include "timing_context.h"
+#include "server_context.h"
 #include "VprTimingGraphResolver.h"
 #include "tatum/TimingReporter.hpp"
 #include "RoutingDelayCalculator.h"
