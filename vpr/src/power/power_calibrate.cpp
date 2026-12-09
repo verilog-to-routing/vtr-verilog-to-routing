@@ -27,6 +27,8 @@
 #include "power_util.h"
 #include "globals.h"
 
+#include <cstring>
+
 /************************* FUNCTION DECLARATIONS ********************/
 static char binary_not(char c);
 

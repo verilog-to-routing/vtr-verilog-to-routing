@@ -9,6 +9,7 @@
 
 #include "place_delay_model.h"
 #include "place_timing_update.h"
+#include "grid_block.h"
 
 class NocCostHandler;
 class NetCostHandler;

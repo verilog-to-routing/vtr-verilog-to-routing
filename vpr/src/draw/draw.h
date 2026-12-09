@@ -35,6 +35,7 @@
 #include "rr_graph_fwd.h"
 #include "vtr_color_map.h"
 #include "vtr_ndoffsetmatrix.h"
+#include "route_tree.h"
 
 extern ezgl::application::settings settings;
 extern ezgl::application* application;

@@ -22,6 +22,7 @@
 #include "vtr_log.h"
 
 #include "ezgl/application.hpp"
+#include "globals.h"
 
 #include <QCheckBox>
 #include <QComboBox>

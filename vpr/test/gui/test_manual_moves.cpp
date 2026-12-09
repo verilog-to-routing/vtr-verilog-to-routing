@@ -81,6 +81,7 @@
 #include "test_ezgl_app_fixture.hpp"
 #include "test_runstage_fixture.hpp"
 #include "vpr_types.h"
+#include "blk_loc_registry.h"
 
 using vpr_gui_test::EzglAppFixture;
 using vpr_gui_test::Stage;
