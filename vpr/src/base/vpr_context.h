@@ -1,17 +1,18 @@
 #pragma once
 
-#include "atom_context.h"
-#include "clustering_context.h"
 #include "context.h"
-#include "device_context.h"
-#include "floorplanning_context.h"
-#include "noc_context.h"
-#include "packing_multithreading_context.h"
-#include "placement_context.h"
-#include "power_context.h"
-#include "routing_context.h"
-#include "server_context.h"
-#include "timing_context.h"
+
+struct AtomContext;
+struct ClusteringContext;
+struct DeviceContext;
+struct FloorplanningContext;
+struct NocContext;
+struct PackingMultithreadingContext;
+struct PlacementContext;
+struct PowerContext;
+struct RoutingContext;
+struct ServerContext;
+struct TimingContext;
 
 /**
  * @brief This object encapsulates VPR's state.
@@ -59,11 +60,18 @@
  * ```
  *
  *
+ * @note This header only forward declares the sub-contexts, so that code which only needs one of them does not pay to
+ *       compile all of the others. Include the header of each sub-context you access (e.g. device_context.h to use
+ *       g_vpr_ctx.device()).
+ *
  * @note The returned contexts are not copyable, so they must be taken by reference.
  */
 class VprContext : public Context {
   public:
     VprContext();
+    ~VprContext();
+    VprContext(const VprContext&) = delete;
+    VprContext& operator=(const VprContext&) = delete;
 
     const AtomContext& atom() const { return atom_; }
     AtomContext& mutable_atom() { return atom_; }
@@ -101,17 +109,23 @@ class VprContext : public Context {
 #endif // NO_SERVER
 
   private:
-    DeviceContext device_;
-    AtomContext atom_;
-    TimingContext timing_;
-    PowerContext power_;
-    ClusteringContext clustering_;
-    PlacementContext placement_;
-    RoutingContext routing_;
-    FloorplanningContext constraints_;
-    NocContext noc_;
+    /// Storage for all the contexts. Only defined in vpr_context.cpp, so that this header does not need their definitions.
+    struct t_contexts;
+
+    t_contexts* contexts_; ///< Owned by this class.
+
+    // References into contexts_, so that the accessors above can be inlined.
+    DeviceContext& device_;
+    AtomContext& atom_;
+    TimingContext& timing_;
+    PowerContext& power_;
+    ClusteringContext& clustering_;
+    PlacementContext& placement_;
+    RoutingContext& routing_;
+    FloorplanningContext& constraints_;
+    NocContext& noc_;
 #ifndef NO_SERVER
-    ServerContext server_;
+    ServerContext& server_;
 #endif // NO_SERVER
-    PackingMultithreadingContext packing_multithreading_;
+    PackingMultithreadingContext& packing_multithreading_;
 };

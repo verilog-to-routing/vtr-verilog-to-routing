@@ -37,7 +37,44 @@ PlacementContext::~PlacementContext() = default;
 
 NocContext::~NocContext() = default;
 
-VprContext::VprContext() = default;
+struct VprContext::t_contexts {
+    DeviceContext device;
+    AtomContext atom;
+    TimingContext timing;
+    PowerContext power;
+    ClusteringContext clustering;
+    PlacementContext placement;
+    RoutingContext routing;
+    FloorplanningContext constraints;
+    NocContext noc;
+#ifndef NO_SERVER
+    ServerContext server;
+#endif // NO_SERVER
+    PackingMultithreadingContext packing_multithreading;
+};
+
+// Note: The contexts are value-initialized (by the "()"), so members without an initializer start out zeroed. Contexts rely
+// on this, and must therefore not have user-provided default constructors.
+VprContext::VprContext()
+    : contexts_(new t_contexts())
+    , device_(contexts_->device)
+    , atom_(contexts_->atom)
+    , timing_(contexts_->timing)
+    , power_(contexts_->power)
+    , clustering_(contexts_->clustering)
+    , placement_(contexts_->placement)
+    , routing_(contexts_->routing)
+    , constraints_(contexts_->constraints)
+    , noc_(contexts_->noc)
+#ifndef NO_SERVER
+    , server_(contexts_->server)
+#endif // NO_SERVER
+    , packing_multithreading_(contexts_->packing_multithreading) {
+}
+
+VprContext::~VprContext() {
+    delete contexts_;
+}
 
 void FloorplanningContext::update_floorplanning_context_post_pack() {
     // Initialize the cluster_constraints using the constraints loaded from the
