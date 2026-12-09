@@ -3,21 +3,24 @@
 #include "vtr_log.h"
 #include "vtr_rusage.h"
 
+#include <chrono>
 #include <utility>
 
 namespace vtr {
 
 int f_timer_depth = 0;
 
+using t_clock = std::chrono::steady_clock;
+
 ///@brief Constructor
 Timer::Timer()
-    : start_(clock::now())
+    : start_(t_clock::now().time_since_epoch().count())
     , initial_max_rss_(get_max_rss()) {
 }
 
 ///@brief Returns the elapsed seconds since construction
 float Timer::elapsed_sec() const {
-    return std::chrono::duration<float>(clock::now() - start_).count();
+    return std::chrono::duration<float>(t_clock::now().time_since_epoch() - t_clock::duration(start_)).count();
 }
 
 ///@brief Returns the maximum resident size (rss) in bytes
