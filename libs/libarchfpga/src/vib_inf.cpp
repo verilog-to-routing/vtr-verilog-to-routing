@@ -1,4 +1,6 @@
 #include "vib_inf.h"
+#include "vtr_log.h"
+#include "vtr_assert.h"
 
 VibInf::VibInf() {
     name_.clear();
@@ -119,4 +121,16 @@ size_t VibInf::mux_index_by_name(const std::string& name) const {
 VibDeviceGrid::VibDeviceGrid(std::string grid_name, vtr::NdMatrix<const VibInf*, 3> vib_grid)
     : name_(std::move(grid_name))
     , vib_grid_(std::move(vib_grid)) {
+}
+
+size_t VibDeviceGrid::num_mux_nodes(size_t layer, size_t x, size_t y) const {
+    return vib_grid_[layer][x][y]->get_first_stages().size();
+}
+
+std::string VibDeviceGrid::mux_node_name(size_t layer, size_t x, size_t y, size_t mux_index) const {
+    return vib_grid_[layer][x][y]->get_first_stages()[mux_index].mux_name;
+}
+
+std::string VibDeviceGrid::vib_pbtype_name(size_t layer, size_t x, size_t y) const {
+    return vib_grid_[layer][x][y]->get_pbtype_name();
 }
