@@ -57,28 +57,7 @@ constexpr vtr::array<e_rr_type, const char*, (size_t)e_rr_type::NUM_RR_TYPES> rr
                                                                                                "CHANX", "CHANY", "CHANZ",
                                                                                                "MUX"};
 
-inline e_rr_type get_rr_type(const std::string& type_name) {
-    if (type_name == "SOURCE") {
-        return e_rr_type::SOURCE;
-    } else if (type_name == "SINK") {
-        return e_rr_type::SINK;
-    } else if (type_name == "IPIN") {
-        return e_rr_type::IPIN;
-    } else if (type_name == "OPIN") {
-        return e_rr_type::OPIN;
-    } else if (type_name == "CHANX") {
-        return e_rr_type::CHANX;
-    } else if (type_name == "CHANY") {
-        return e_rr_type::CHANY;
-    } else if (type_name == "CHANZ") {
-        return e_rr_type::CHANZ;
-    } else if (type_name == "MUX") {
-        return e_rr_type::MUX;
-    } else {
-        VPR_FATAL_ERROR(VPR_ERROR_ROUTE, "Invalid RR type name: %s\n", type_name.c_str());
-        return e_rr_type::NUM_RR_TYPES;
-    }
-}
+e_rr_type get_rr_type(const std::string& type_name);
 
 /**
  * @enum Direction
@@ -95,7 +74,7 @@ enum class Direction : unsigned char {
 constexpr std::array<const char*, static_cast<int>(Direction::NUM_DIRECTIONS)> DIRECTION_STRING = {{"INC_DIRECTION", "DEC_DIRECTION", "BI_DIRECTION", "NONE"}};
 
 //this array is used in rr_graph_storage.cpp so that node_direction_string() can return a const std::string&
-const std::array<std::string, static_cast<int>(Direction::NUM_DIRECTIONS)> CONST_DIRECTION_STRING = {{"INC_DIR", "DEC_DIR", "BI_DIR", "NONE"}};
+extern const std::array<std::string, static_cast<int>(Direction::NUM_DIRECTIONS)> CONST_DIRECTION_STRING;
 
 /**
  * @enum e_rr_node_reorder_algorithm
