@@ -23,6 +23,7 @@ class RRGraphBuilder {
   public:
     /* See detailed comments about the data structures in the internal data storage section of this file */
     RRGraphBuilder();
+    ~RRGraphBuilder();
 
     /* Disable copy constructors and copy assignment operator
      * This is to avoid accidental copy because it could be an expensive operation considering that the 
@@ -50,44 +51,24 @@ class RRGraphBuilder {
     MetadataStorage<std::tuple<int, int, short>>& rr_edge_metadata();
 
     /** @brief Return the size for rr_node_metadata */
-    inline size_t rr_node_metadata_size() const {
-        return rr_node_metadata_.size();
-    }
+    size_t rr_node_metadata_size() const;
     /** @brief Return the size for rr_edge_metadata */
-    inline size_t rr_edge_metadata_size() const {
-        return rr_edge_metadata_.size();
-    }
+    size_t rr_edge_metadata_size() const;
     /** @brief Find the node in rr_node_metadata */
-    inline vtr::flat_map<int, t_metadata_dict>::const_iterator find_rr_node_metadata(const int& lookup_key) const {
-        return rr_node_metadata_.find(lookup_key);
-    }
+    vtr::flat_map<int, t_metadata_dict>::const_iterator find_rr_node_metadata(const int& lookup_key) const;
     /** @brief Find the edge in rr_edge_metadata */
-    inline vtr::flat_map<std::tuple<int, int, short int>, t_metadata_dict>::const_iterator find_rr_edge_metadata(const std::tuple<int, int, short int>& lookup_key) const {
-        return rr_edge_metadata_.find(lookup_key);
-    }
+    vtr::flat_map<std::tuple<int, int, short int>, t_metadata_dict>::const_iterator find_rr_edge_metadata(const std::tuple<int, int, short int>& lookup_key) const;
     /** @brief Return the last node in rr_node_metadata */
-    inline vtr::flat_map<int, t_metadata_dict>::const_iterator end_rr_node_metadata() const {
-        return rr_node_metadata_.end();
-    }
+    vtr::flat_map<int, t_metadata_dict>::const_iterator end_rr_node_metadata() const;
 
     /** @brief Return the last edge in rr_edge_metadata */
-    inline vtr::flat_map<std::tuple<int, int, short int>, t_metadata_dict>::const_iterator end_rr_edge_metadata() const {
-        return rr_edge_metadata_.end();
-    }
+    vtr::flat_map<std::tuple<int, int, short int>, t_metadata_dict>::const_iterator end_rr_edge_metadata() const;
 
     /** @brief Add a rr_segment to the routing resource graph. Return an valid id if successful.
      *  - Each rr_segment contains the detailed information of a routing track, which is denoted by a node in CHANX or CHANY type.
      * - It is frequently used by client functions in timing and routability prediction.
      */
-    inline RRSegmentId add_rr_segment(const t_segment_inf& segment_info) {
-        //Allocate an ID
-        RRSegmentId segment_id = RRSegmentId(segment_ids_.size());
-        segment_ids_.push_back(segment_id);
-
-        rr_segments_.push_back(segment_info);
-
-        return segment_id;
-    }
+    RRSegmentId add_rr_segment(const t_segment_inf& segment_info);
     /** 
      * \internal
      * TODO
@@ -103,14 +84,7 @@ class RRGraphBuilder {
      *  - Each rr_switch contains the detailed information of a routing switch interconnecting two routing resource nodes.
      * - It is frequently used by client functions in timing prediction.
      */
-    inline RRSwitchId add_rr_switch(const t_rr_switch_inf& switch_info) {
-        //Allocate an ID
-        RRSwitchId switch_id = RRSwitchId(rr_switch_inf_.size());
-
-        rr_switch_inf_.push_back(switch_info);
-
-        return switch_id;
-    }
+    RRSwitchId add_rr_switch(const t_rr_switch_inf& switch_info);
     /**
      * \internal 
      * TODO 
@@ -411,22 +385,15 @@ class RRGraphBuilder {
     inline void reserve_nodes(size_t size) {
         node_storage_.reserve(size);
     }
-    inline void reserve_segments(size_t num_segments) {
-        this->segment_ids_.reserve(num_segments);
-        this->rr_segments_.reserve(num_segments);
-    }
-    inline void reserve_switches(size_t num_switches) {
-        this->rr_switch_inf_.reserve(num_switches);
-    }
+    void reserve_segments(size_t num_segments);
+    void reserve_switches(size_t num_switches);
     /** @brief This function resize node storage to accommodate size RR nodes. */
     inline void resize_nodes(size_t size) {
         node_storage_.resize(size);
     }
 
     /** @brief This function resize rr_switch to accommodate size RR Switch. */
-    inline void resize_switches(size_t size) {
-        rr_switch_inf_.resize(size);
-    }
+    void resize_switches(size_t size);
 
     /** @brief Validate that edge data is partitioned correctly. This function should be called
      * when all edges in cache are added.
@@ -434,9 +401,7 @@ class RRGraphBuilder {
      * of graph attributes. Strongly recommend to call it when you finish the building a routing resource
      * graph. If you need more advance checks, which are related to architecture features, you should
      * consider to use the check_rr_graph() function or build your own check_rr_graph() function. */
-    inline bool validate() const {
-        return node_storage_.validate(rr_switch_inf_) && edges_to_build_.empty();
-    }
+    bool validate() const;
 
     /** @brief Sorts edge data such that configurable edges appears before
      *  non-configurable edges. */
