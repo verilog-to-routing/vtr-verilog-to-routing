@@ -7,14 +7,37 @@
  */
 
 #include "vpr_context.h"
+#include "atom_context.h"
+#include "clustering_context.h"
+#include "device_context.h"
+#include "floorplanning_context.h"
+#include "noc_context.h"
+#include "packing_multithreading_context.h"
+#include "placement_context.h"
+#include "power_context.h"
+#include "routing_context.h"
+#include "server_context.h"
+#include "timing_context.h"
 #include <memory>
 #include "compressed_grid.h"
+#include "clock_connection_builders.h"
+#include "clock_network_builders.h"
 #include "globals.h"
+#include "noc_routing.h"
+#include "route_common.h"
 #include "physical_types.h"
 #include "place_constraints.h"
 #include "place_macro.h"
 #include "vpr_types.h"
 #include "vtr_memory.h"
+
+DeviceContext::~DeviceContext() = default;
+
+PlacementContext::~PlacementContext() = default;
+
+NocContext::~NocContext() = default;
+
+VprContext::VprContext() = default;
 
 void FloorplanningContext::update_floorplanning_context_post_pack() {
     // Initialize the cluster_constraints using the constraints loaded from the
