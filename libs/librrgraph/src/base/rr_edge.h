@@ -1,8 +1,10 @@
 #pragma once
 
-#include "physical_types.h"
+#include <vector>
+
 #include "librrgraph_types.h"
 #include "rr_graph_fwd.h"
+#include "vtr_assert.h"
 
 struct t_rr_edge_info {
     t_rr_edge_info(RRNodeId from, RRNodeId to, short type, bool is_remapped) noexcept
@@ -18,19 +20,18 @@ struct t_rr_edge_info {
 
     friend bool operator<(const t_rr_edge_info& lhs, const t_rr_edge_info& rhs) {
         VTR_ASSERT(lhs.remapped == rhs.remapped);
-        return std::tie(lhs.from_node, lhs.to_node, lhs.switch_type) < std::tie(rhs.from_node, rhs.to_node, rhs.switch_type);
+        return lhs.from_node != rhs.from_node ? lhs.from_node < rhs.from_node
+               : lhs.to_node != rhs.to_node   ? lhs.to_node < rhs.to_node
+                                              : lhs.switch_type < rhs.switch_type;
     }
 
     friend bool operator==(const t_rr_edge_info& lhs, const t_rr_edge_info& rhs) {
         VTR_ASSERT(lhs.remapped == rhs.remapped);
-        return std::tie(lhs.from_node, lhs.to_node, lhs.switch_type) == std::tie(rhs.from_node, rhs.to_node, rhs.switch_type);
+        return lhs.from_node == rhs.from_node && lhs.to_node == rhs.to_node && lhs.switch_type == rhs.switch_type;
     }
 };
 
 typedef std::vector<t_rr_edge_info> t_rr_edge_info_set;
 
 /// @brief Sorts and removes duplicate RR edges in-place.
-inline void uniquify_edges(t_rr_edge_info_set& rr_edges_to_create) {
-    std::stable_sort(rr_edges_to_create.begin(), rr_edges_to_create.end());
-    rr_edges_to_create.erase(std::unique(rr_edges_to_create.begin(), rr_edges_to_create.end()), rr_edges_to_create.end());
-}
+void uniquify_edges(t_rr_edge_info_set& rr_edges_to_create);
