@@ -85,7 +85,7 @@ def _valgrind_cmd(tool):
         "--log-file=valgrind.log",
         "--error-limit=no",
     ]
-    if PurePath(tool).name != "vpr":
+    if PurePath(tool).name != paths.vpr_exe_path.name:
         valgrind_cmd.append("--errors-for-leak-kinds=none")
     return valgrind_cmd
 
