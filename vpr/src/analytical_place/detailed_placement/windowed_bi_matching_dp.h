@@ -31,7 +31,7 @@ class WindowedBiMatchingDetailedPlacer : public DetailedPlacer {
     /// @brief Side length of window size that is swept across compressed grid
     static constexpr int window_size_ = 2;
     /// @brief Maximum number of permutations that are explored per window
-    size_t max_perms_ = 524288;
+    static constexpr size_t max_perms_ = 524288;
     /// @brief RNG used to shuffle window starting permutation, seed is an argument
     vtr::RngContainer rng_;
     /// @brief Device layer processed by placer, forced to 0 temporarily

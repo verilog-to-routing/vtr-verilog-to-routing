@@ -23,12 +23,6 @@ circuit_constraint_list_add=(seq.pre-vpr.blif,      device=mcnc_medium)
 circuit_constraint_list_add=(des.pre-vpr.blif,      device=mcnc_large)
 circuit_constraint_list_add=(ex1010.pre-vpr.blif,   device=mcnc_large)
 
-# Constrain the IOs
-# circuit_constraint_list_add=(apex4.pre-vpr.blif,    constraints=../../../../../mcnc/constraints/apex4_io_constraint.xml)
-# circuit_constraint_list_add=(seq.pre-vpr.blif,      constraints=../../../../../mcnc/constraints/seq_io_constraint.xml)
-# circuit_constraint_list_add=(des.pre-vpr.blif,      constraints=../../../../../mcnc/constraints/des_io_constraint.xml)
-# circuit_constraint_list_add=(ex1010.pre-vpr.blif,   constraints=../../../../../mcnc/constraints/ex1010_io_constraint.xml)
-
 # Constrain the circuits to their channel widths
 #       1.3 * minW
 circuit_constraint_list_add=(apex4.pre-vpr.blif,    route_chan_width=78)

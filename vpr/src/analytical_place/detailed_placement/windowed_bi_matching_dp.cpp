@@ -3,6 +3,14 @@
  * @author  Athavan Balakumar
  * @date    May 2026
  * @brief   Implementation of the Windowed Bipartite Matching Detailed Placer.
+ *
+ * Current limitations:
+ * - only 1x1 tiles are supported
+ * - IO blocks not optimized
+ * - blocks in placement macros skipped
+ * - empty sub-tiles not utilized
+ * - only layer 0 processed
+ * - only bounding-box cost considered, no timing
  */
 
 #include "windowed_bi_matching_dp.h"
@@ -21,19 +29,30 @@
 #include "compressed_grid.h"
 #include "place_macro.h"
 #include <algorithm>
+#include <unordered_set>
+
+/**
+ * @brief Square window in compressed grid
+ */
+struct WindowShape {
+    int start_cx;
+    int start_cy;
+    int size;
+    int layer_num;
+};
+
+/**
+ * @brief Movable blocks in a window, with locs[i] being the current location of blocks[i]
+ */
+struct WindowBlocks {
+    std::vector<ClusterBlockId> blocks;
+    std::vector<t_pl_loc> locs;
+};
 
 /**
  * @brief Creates a placement location from grid coordinates.
  */
 static t_pl_loc make_pl_loc(int x, int y, int sub_tile, int layer);
-
-/**
- * @brief Returns true if the physical tile location is the root of a tile.
- */
-static bool is_root_physical_tile(const DeviceGrid& grid,
-                                  const t_physical_tile_loc& loc) {
-    return grid.get_width_offset(loc) == 0 && grid.get_height_offset(loc) == 0;
-}
 
 /**
  * @brief Returns true if target placement location can legally hold the block.
@@ -50,7 +69,7 @@ static bool location_can_hold_block(t_pl_loc loc,
 
     VTR_ASSERT_MSG(physical_type != nullptr, "No physical tile type at location");
     VTR_ASSERT_MSG(!physical_type->is_empty(), "Location is an empty tile");
-    VTR_ASSERT_MSG(is_root_physical_tile(grid, physical_loc), "Location is not the root of its tile");
+    VTR_ASSERT_MSG(grid.is_root_location(physical_loc), "Location is not the root of its tile");
 
     // TODO: Relax temporary 1x1 restriction after adding support for
     // multi-tile physical types
@@ -69,86 +88,70 @@ static bool location_can_hold_block(t_pl_loc loc,
  * @brief Returns true if block belongs to a placement macro.
  */
 static bool block_is_in_placement_macro(ClusterBlockId block_id) {
-    const auto& place_macros_ptr = g_vpr_ctx.placement().place_macros;
+    const std::unique_ptr<PlaceMacros>& place_macros_ptr = g_vpr_ctx.placement().place_macros;
+    VTR_ASSERT_MSG(place_macros_ptr != nullptr, "Placement macros are not built");
 
-    if (!place_macros_ptr) {
-        return false;
-    }
     return place_macros_ptr->get_imacro_from_iblk(block_id) != UNDEFINED;
 }
 
-static void collect_window_blocks(const t_compressed_block_grid& compressed_grid,
-                                  const DeviceGrid& grid,
-                                  const GridBlock& grid_blocks,
-                                  const ClusteredNetlist& clb_nlist,
-                                  t_logical_block_type_ptr logical_type,
-                                  int start_cx,
-                                  int start_cy,
-                                  int layer_num,
-                                  int window_size,
-                                  std::vector<ClusterBlockId>& blocks,
-                                  std::vector<t_pl_loc>& locs) {
-    blocks.clear();
-    locs.clear();
+/**
+ * @brief Collects the moveable blocks of one logical type inside a window
+ */
+static WindowBlocks collect_window_blocks_of_type(const WindowShape& window,
+                                                  t_logical_block_type_ptr logical_type,
+                                                  const t_compressed_block_grid& compressed_grid,
+                                                  const DeviceGrid& grid,
+                                                  const GridBlock& grid_blocks,
+                                                  const ClusteredNetlist& clb_nlist) {
+    WindowBlocks window_blocks;
 
     // each of the compressed grid columns
-    for (int cx = start_cx; cx < start_cx + window_size; cx++) {
+    for (int cx = window.start_cx; cx < window.start_cx + window.size; cx++) {
         const auto& column_block_map =
-            compressed_grid.get_column_block_map(cx, layer_num);
+            compressed_grid.get_column_block_map(cx, window.layer_num);
 
-        // now iterating over every row in the column
-        for (const auto& [cy, physical_loc] : column_block_map) {
-            if (cy < start_cy || cy >= start_cy + window_size) {
-                continue;
-            }
+        // jumping right to the rows inside the window
+        auto row_begin = column_block_map.lower_bound(window.start_cy);
+        auto row_end = column_block_map.upper_bound(window.start_cy + window.size - 1);
 
-            // inspect FPGA tile once we are in the correct location
+        for (auto row_iter = row_begin; row_iter != row_end; row_iter++) {
+            const t_physical_tile_loc& physical_loc = row_iter->second;
+            t_physical_tile_type_ptr physical_type = grid.get_physical_type(physical_loc);
+            // Compressed grid should only have real, non-empty tiles
+            VTR_ASSERT_MSG(physical_type != nullptr && !physical_type->is_empty(),
+                           "Compressed grid location is not a real tile");
 
-            t_physical_tile_type_ptr physical_type =
-                grid.get_physical_type(physical_loc);
+            // Collect blocks in each sub-tile that can hold the logical type
+            for (int sub_tile = 0; sub_tile < physical_type->capacity; sub_tile++) {
+                if (!is_sub_tile_compatible(physical_type, logical_type, sub_tile)) {
+                    continue;
+                }
 
-            if (!physical_type || physical_type->is_empty()) {
-                continue;
-            }
-
-            if (physical_type->is_io()) {
-                continue;
-            }
-
-            // find compatible subtiles
-            auto compatible_sub_tile_iter =
-                compressed_grid.compatible_sub_tiles_for_tile.find(physical_type->index);
-            if (compatible_sub_tile_iter == compressed_grid.compatible_sub_tiles_for_tile.end()) {
-                continue;
-            }
-
-            // create full placement location for each compatible subtile
-            for (int sub_tile : compatible_sub_tile_iter->second) {
-                t_pl_loc loc = make_pl_loc(physical_loc.x,
-                                           physical_loc.y,
-                                           sub_tile,
-                                           physical_loc.layer_num);
-
+                t_pl_loc loc = make_pl_loc(physical_loc.x, physical_loc.y, sub_tile, physical_loc.layer_num);
                 ClusterBlockId block_id = grid_blocks.block_at_location(loc);
-
+                // TODO: empty sub-tiles are not considered yet
                 if (block_id == ClusterBlockId::INVALID()) {
                     continue;
                 }
+                // subtile holds different block type
                 if (clb_nlist.block_type(block_id) != logical_type) {
                     continue;
                 }
+                // TODO: macros not supported yet
                 if (block_is_in_placement_macro(block_id)) {
                     continue;
                 }
-                if (!location_can_hold_block(loc, block_id, grid, clb_nlist)) {
-                    continue;
-                }
 
-                blocks.push_back(block_id);
-                locs.push_back(loc);
+                // Only fails if the tile breaks an assumption this placer relies on (e.g. not 1x1).
+                VTR_ASSERT_MSG(location_can_hold_block(loc, block_id, grid, clb_nlist),
+                               "Block's current location cannot hold it");
+
+                window_blocks.blocks.push_back(block_id);
+                window_blocks.locs.push_back(loc);
             }
         }
     }
+    return window_blocks;
 }
 
 WindowedBiMatchingDetailedPlacer::WindowedBiMatchingDetailedPlacer(
@@ -194,6 +197,7 @@ static size_t num_perms_to_explore(size_t num_blocks, size_t max_perms) {
     }
     return num_perms;
 }
+
 bool WindowedBiMatchingDetailedPlacer::exhaustive_window(
     BlkLocRegistry& blk_loc_registry,
     const std::vector<ClusterBlockId>& blocks,
@@ -277,9 +281,11 @@ bool WindowedBiMatchingDetailedPlacer::exhaustive_window(
     }
     // Applying best permutation otherwise
     for (size_t i = 0; i < blocks.size(); i++) {
-        blocks_affected.record_block_move(blocks[i],
-                                          locs[best_perm[i]],
-                                          blk_loc_registry);
+        e_block_move_result result = blocks_affected.record_block_move(blocks[i],
+                                                                       locs[best_perm[i]],
+                                                                       blk_loc_registry);
+        VTR_ASSERT_MSG(result == e_block_move_result::VALID,
+                       "Best permutation no longer valid when reapplied");
     }
     blk_loc_registry.apply_move_blocks(blocks_affected);
 
@@ -315,37 +321,36 @@ void WindowedBiMatchingDetailedPlacer::optimize_placement() {
     const double initial_bb_wirelength_estimate =
         net_cost_handler_.get_total_wirelength_estimate();
 
-    int num_committed_moves = 0;
+    int num_improved_windows = 0;
 
     const ClusteredNetlist& clb_nlist = g_vpr_ctx.clustering().clb_nlist;
     const auto& compressed_block_grids = g_vpr_ctx.placement().compressed_block_grids;
 
     const GridBlock& grid_blocks = blk_loc_registry.grid_blocks();
 
-    // building a unique list of block types
-    std::vector<t_logical_block_type_ptr> logical_types;
-    std::vector<int> seen_type_indices;
+    // Indices of logical block types present in netlist
+    std::unordered_set<int> seen_logical_type_indices;
 
     for (ClusterBlockId block_id : clb_nlist.blocks()) {
-        t_logical_block_type_ptr logical_type = clb_nlist.block_type(block_id);
-
-        if (std::find(seen_type_indices.begin(),
-                      seen_type_indices.end(),
-                      logical_type->index)
-            != seen_type_indices.end()) {
-            continue;
-        }
-
-        seen_type_indices.push_back(logical_type->index);
-        logical_types.push_back(logical_type);
+        seen_logical_type_indices.insert(clb_nlist.block_type(block_id)->index);
     }
+    const std::vector<t_logical_block_type>& logical_block_types = g_vpr_ctx.device().logical_block_types;
 
     int num_windows_seen = 0;
     int num_windows_with_blocks = 0;
-    size_t max_window_size = 0;
 
     // doing the actual window sweep
-    for (t_logical_block_type_ptr logical_type : logical_types) {
+    for (const t_logical_block_type& logical_block_type : logical_block_types) {
+
+        if (seen_logical_type_indices.count(logical_block_type.index) == 0) {
+            continue;
+        }
+        t_logical_block_type_ptr logical_type = &logical_block_type;
+
+        // TODO: do not optimize for IO yet
+        if (logical_type->is_io()) {
+            continue;
+        }
         const t_compressed_block_grid& compressed_grid =
             compressed_block_grids[logical_type->index];
 
@@ -356,6 +361,7 @@ void WindowedBiMatchingDetailedPlacer::optimize_placement() {
         const int num_rows =
             static_cast<int>(compressed_grid.get_num_rows(layer_num));
 
+        // TODO: Currently skipping types whose compressed grid is smaller than the window
         if (num_columns < window_size_ || num_rows < window_size_) {
             continue;
         }
@@ -363,39 +369,25 @@ void WindowedBiMatchingDetailedPlacer::optimize_placement() {
         // sliding window
         for (int start_cx = 0; start_cx + window_size_ <= num_columns; start_cx++) {
             for (int start_cy = 0; start_cy + window_size_ <= num_rows; start_cy++) {
-                std::vector<ClusterBlockId> blocks;
-                std::vector<t_pl_loc> locs;
-
                 num_windows_seen++;
 
-                collect_window_blocks(compressed_grid,
-                                      grid,
-                                      grid_blocks,
-                                      clb_nlist,
-                                      logical_type,
-                                      start_cx,
-                                      start_cy,
-                                      layer_num,
-                                      window_size_,
-                                      blocks,
-                                      locs);
-
-                if (blocks.size() > max_window_size) {
-                    max_window_size = blocks.size();
-
-                    VTR_LOG("new max window size: %zu \n",
-                            max_window_size);
-                }
+                WindowShape window{start_cx, start_cy, window_size_, layer_num};
+                WindowBlocks window_blocks = collect_window_blocks_of_type(window,
+                                                                           logical_type,
+                                                                           compressed_grid,
+                                                                           grid,
+                                                                           grid_blocks,
+                                                                           clb_nlist);
 
                 //TODO: once empty locations are considered, windows with just 1 block could still be improved
-                if (blocks.size() <= 1) {
+                if (window_blocks.blocks.size() <= 1) {
                     continue;
                 }
 
                 num_windows_with_blocks++;
 
-                if (exhaustive_window(blk_loc_registry, blocks, locs)) {
-                    num_committed_moves++;
+                if (exhaustive_window(blk_loc_registry, window_blocks.blocks, window_blocks.locs)) {
+                    num_improved_windows++;
                 }
             }
         }
@@ -409,7 +401,7 @@ void WindowedBiMatchingDetailedPlacer::optimize_placement() {
     auto& placement_ctx = g_vpr_ctx.mutable_placement();
     placement_ctx.unlock_loc_vars();
     placement_ctx.mutable_blk_loc_registry() = placer_state_.blk_loc_registry();
-    if (num_committed_moves > 0) {
+    if (num_improved_windows > 0) {
         post_place_sync();
     }
     // Verify that the placement remains valid after the detailed-placement swaps.
@@ -423,6 +415,10 @@ void WindowedBiMatchingDetailedPlacer::optimize_placement() {
                   num_placement_errors);
     }
     VTR_LOG("Windowed BiMatching DP stats\n");
+
+    VTR_LOG("--Windows seen: %d\n", num_windows_seen);
+    VTR_LOG("--Windows with 2 or more blocks: %d\n", num_windows_with_blocks);
+    VTR_LOG("--Windows improved: %d\n", num_improved_windows);
 
     VTR_LOG("--Initial VPR BB cost: %g\n",
             initial_vpr_bb_cost);
