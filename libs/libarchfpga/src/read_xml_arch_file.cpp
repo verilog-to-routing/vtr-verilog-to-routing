@@ -1446,6 +1446,12 @@ static void process_pb_type(pugi::xml_node Parent,
         pb_type->num_pb = get_attribute(Parent, "num_pb", loc_data).as_int(0);
     }
 
+    pb_type->combine_pack_patterns = get_attribute(Parent, "combine_pack_patterns", loc_data, ReqOpt::OPTIONAL).as_bool(false);
+    if (pb_type->combine_pack_patterns && !is_root_pb_type) {
+        archfpga_throw(loc_data.filename_c_str(), loc_data.line(Parent),
+                       "combine_pack_patterns can only be set on a top-level pb_type");
+    }
+
     VTR_ASSERT(pb_type->num_pb > 0);
 
     const int num_in_ports = count_children(Parent, "input", loc_data, ReqOpt::OPTIONAL);
@@ -3829,7 +3835,7 @@ static void process_complex_blocks(pugi::xml_node node,
 
         t_logical_block_type logical_block_type;
 
-        expect_only_attributes(cur_block_type, {"name"}, loc_data);
+        expect_only_attributes(cur_block_type, {"name", "combine_pack_patterns"}, loc_data);
 
         // Load type name
         auto prop = get_attribute(cur_block_type, "name", loc_data).value();

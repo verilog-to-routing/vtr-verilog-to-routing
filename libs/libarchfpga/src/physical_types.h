@@ -1137,6 +1137,8 @@ struct t_pb_type {
     t_mode* parent_mode = nullptr;
     int depth = 0; /* depth of pb_type */
 
+    bool combine_pack_patterns = false; ///< Generate combined pack patterns for this block; only valid on a top-level pb_type.
+
     std::vector<t_pin_to_pin_annotation> annotations;
 
     int index_in_logical_block = 0; /* assign a unique id to each pb_type in a logical block */
