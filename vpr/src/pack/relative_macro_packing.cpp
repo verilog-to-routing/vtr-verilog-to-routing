@@ -302,7 +302,7 @@ void RelativeMacroPacker::log_locked_site_failure(PackMoleculeId molecule_id,
         for (AtomBlockId blk_id : prepacker_.get_molecule(cluster_mol_id).atom_block_ids) {
             if (!blk_id.is_valid())
                 continue;
-            const t_pb* atom_pb = cluster.atom_pb_lookup.get_atom_pb(blk_id);
+            const t_pb* atom_pb = cluster.atom_pb_lookup.atom_pb(blk_id);
             if (atom_pb != nullptr && atom_pb->pb_graph_node == site) {
                 VTR_LOG("\t\tRelative macro '%s' group %zu: atom '%s' is locked to primitive site '%s', which is already "
                         "occupied by atom '%s'. These atoms cannot share this site in the current cluster.\n",

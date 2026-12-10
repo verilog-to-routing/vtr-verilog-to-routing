@@ -20,7 +20,6 @@
 #include <utility>
 
 #include "atom_netlist.h"
-#include "cluster_atom_lookup.h"
 #include "globals.h"
 #include "physical_types.h"
 #include "vpr_context.h"
@@ -365,8 +364,8 @@ void ClusterPinCounter::compute_and_mark_pins_used_for_input_pin(AtomPinId pin_i
 
     const AtomBlockId driver_blk_id = atom_ctx.netlist().net_driver_block(net_id);
     const AtomPinId driver_pin_id = atom_ctx.netlist().net_driver(net_id);
-    const AtomBlockId prim_blk_id = atom_to_pb.get_pb_atom(primitive_pb);
-    const t_pb* driver_pb = atom_to_pb.get_atom_pb(driver_blk_id);
+    const AtomBlockId prim_blk_id = atom_to_pb.pb_atom(primitive_pb);
+    const t_pb* driver_pb = atom_to_pb.atom_pb(driver_blk_id);
 
     // If the driver atom is in the same cluster as primitive_pb, find the
     // pb_graph_pin that drives net_id. Otherwise leave it null; the driver
@@ -512,7 +511,7 @@ void ClusterPinCounter::compute_and_mark_pins_used(
     const ClusterAtomPBBimap& atom_to_pb) {
     const AtomNetlist& atom_netlist = g_vpr_ctx.atom().netlist();
 
-    const t_pb* cur_pb = atom_to_pb.get_atom_pb(blk_id);
+    const t_pb* cur_pb = atom_to_pb.atom_pb(blk_id);
     VTR_ASSERT(cur_pb != nullptr);
 
     // Walk through inputs and outputs marking pins off of the same class.
@@ -543,7 +542,7 @@ void ClusterPinCounter::full_recompute_from_molecules(
                 continue;
             }
 
-            const t_pb* primitive_pb = atom_to_pb.get_atom_pb(blk_id);
+            const t_pb* primitive_pb = atom_to_pb.atom_pb(blk_id);
             VTR_ASSERT(primitive_pb != nullptr);
             VTR_ASSERT_SAFE(primitive_pb->pb_graph_node->pb_type->is_primitive());
 
@@ -750,7 +749,7 @@ void ClusterPinCounter::apply_molecule_delta(PackMoleculeId candidate_id,
             if (!cluster_atoms.contains(sink_atom))
                 continue;
 
-            const t_pb* sink_prim_pb = atom_to_pb.get_atom_pb(sink_atom);
+            const t_pb* sink_prim_pb = atom_to_pb.atom_pb(sink_atom);
             // Sink has not been placed into a primitive pb yet.
             if (sink_prim_pb == nullptr)
                 continue;
@@ -785,7 +784,7 @@ void ClusterPinCounter::apply_molecule_delta(PackMoleculeId candidate_id,
         if (!cluster_atoms.contains(driver_atom))
             continue;
 
-        const t_pb* driver_prim_pb = atom_to_pb.get_atom_pb(driver_atom);
+        const t_pb* driver_prim_pb = atom_to_pb.atom_pb(driver_atom);
         // Driver has not been placed into a primitive pb yet.
         if (driver_prim_pb == nullptr)
             continue;
@@ -798,7 +797,7 @@ void ClusterPinCounter::apply_molecule_delta(PackMoleculeId candidate_id,
 
     // Step 3: mark every pin of every atom in the molecule.
     for (AtomBlockId blk : molecule_atoms) {
-        const t_pb* prim_pb = atom_to_pb.get_atom_pb(blk);
+        const t_pb* prim_pb = atom_to_pb.atom_pb(blk);
         VTR_ASSERT(prim_pb != nullptr);
         VTR_ASSERT(prim_pb->pb_graph_node->pb_type->blif_model != nullptr);
         compute_and_mark_pins_used(blk, cluster_atoms, atom_to_pb);

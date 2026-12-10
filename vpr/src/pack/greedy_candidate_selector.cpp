@@ -258,7 +258,7 @@ ClusterGainStats GreedyCandidateSelector::create_cluster_gain_stats(
     // with RAM packing.
     const t_pack_molecule& seed_mol = prepacker_.get_molecule(cluster_seed_mol_id);
     AtomBlockId seed_atom = seed_mol.atom_block_ids[seed_mol.root];
-    const t_pb* seed_pb = cluster.atom_pb_lookup.get_atom_pb(seed_atom);
+    const t_pb* seed_pb = cluster.atom_pb_lookup.atom_pb(seed_atom);
     if (!seed_pb) {
         VPR_FATAL_ERROR(VPR_ERROR_PACK, "Seed molecule does not exist in the cluster's atom-pb mapping.");
     }
@@ -503,12 +503,12 @@ void GreedyCandidateSelector::update_connection_gain_values(
 
     // TODO: Should investigate this. Using the atom pb bimap through is_atom_blk_in_cluster_block
     // in this class is very strange
-    const t_pb* cluster_pb = cluster.atom_pb_lookup.get_atom_pb(clustered_blk_id);
+    const t_pb* cluster_pb = cluster.atom_pb_lookup.atom_pb(clustered_blk_id);
 
     /* may wish to speed things up by ignoring clock nets since they are high fanout */
     for (AtomPinId pin_id : atom_netlist_.net_pins(net_id)) {
         AtomBlockId blk_id = atom_netlist_.pin_block(pin_id);
-        const t_pb* pin_block_pb = cluster.atom_pb_lookup.get_atom_pb(blk_id);
+        const t_pb* pin_block_pb = cluster.atom_pb_lookup.atom_pb(blk_id);
 
         // Only atoms in this cluster have a pb in its lookup, so a non-null
         // pin_block_pb means that cluster.contains_atom should also be true

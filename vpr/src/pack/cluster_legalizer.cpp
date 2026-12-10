@@ -469,7 +469,7 @@ static bool primitive_feasible(const AtomBlockId blk_id, t_pb* cur_pb, const Clu
 
     VTR_ASSERT(cur_pb_type->is_primitive()); /* primitive */
 
-    AtomBlockId cur_pb_blk_id = atom_to_pb.get_pb_atom(cur_pb);
+    AtomBlockId cur_pb_blk_id = atom_to_pb.pb_atom(cur_pb);
     if (cur_pb_blk_id && cur_pb_blk_id != blk_id) {
         /* This pb already has a different logical block */
         return false;
@@ -481,7 +481,7 @@ static bool primitive_feasible(const AtomBlockId blk_id, t_pb* cur_pb, const Clu
 
         /* find sibling if one exists */
         const t_pb* sibling_memory_pb = find_memory_sibling(cur_pb);
-        AtomBlockId sibling_memory_blk_id = atom_to_pb.get_pb_atom(sibling_memory_pb);
+        AtomBlockId sibling_memory_blk_id = atom_to_pb.pb_atom(sibling_memory_pb);
 
         if (sibling_memory_blk_id) {
             //There is a sibling, see if the current block is feasible with it
@@ -582,8 +582,8 @@ try_place_atom_block_rec(const t_pb_graph_node* pb_graph_node,
     }
 
     if (pb_type->is_primitive()) {
-        VTR_ASSERT(!cluster.atom_pb_lookup.get_pb_atom(pb)
-                   && cluster.atom_pb_lookup.get_atom_pb(blk_id) == nullptr
+        VTR_ASSERT(!cluster.atom_pb_lookup.pb_atom(pb)
+                   && cluster.atom_pb_lookup.atom_pb(blk_id) == nullptr
                    && !cluster.contains_atom(blk_id));
         /* try pack to location */
         VTR_ASSERT(pb->name.empty());
@@ -592,7 +592,7 @@ try_place_atom_block_rec(const t_pb_graph_node* pb_graph_node,
         // Record the trial placement in the locally owned cluster.
         cluster.atoms.insert(blk_id);
         // NOTE: This pb is the leaf pb of the primitive the atom is being placed at
-        cluster.atom_pb_lookup.update(blk_id, pb);
+        cluster.atom_pb_lookup.set_atom_pb(blk_id, pb);
 
         cluster.cluster_router.add_atom_as_target(blk_id, cluster.atom_pb_lookup);
         if (!primitive_feasible(blk_id, pb, cluster.atom_pb_lookup)) {
@@ -724,7 +724,7 @@ static void revert_place_atom_block(const AtomBlockId blk_id,
     //
     //In general most code works fine accessing cosnt t_pb*,
     //which is why we store them as such in atom_ctx.lookup()
-    t_pb* pb = const_cast<t_pb*>(atom_to_pb.get_atom_pb(blk_id));
+    t_pb* pb = const_cast<t_pb*>(atom_to_pb.atom_pb(blk_id));
 
     if (pb != nullptr) {
         /* When freeing molecules, the current block might already have been freed by a prior revert
@@ -759,7 +759,7 @@ static void revert_place_atom_block(const AtomBlockId blk_id,
 
     //Update the atom netlist mapping
     cluster_atoms.erase(blk_id);
-    atom_to_pb.erase(blk_id);
+    atom_to_pb.set_atom_pb(blk_id, nullptr);
 }
 
 /**
@@ -1185,7 +1185,7 @@ e_block_pack_status ClusterLegalizer::try_pack_molecule(PackMoleculeId molecule_
                     /* Chained molecules often take up lots of area and are important,
                      * if a chain is packed in, want to rename logic block to match chain name */
                     AtomBlockId chain_root_blk_id = molecule.atom_block_ids[molecule.pack_pattern->root_block->block_id];
-                    const t_pb* chain_root_pb = cluster.atom_pb_lookup.get_atom_pb(chain_root_blk_id);
+                    const t_pb* chain_root_pb = cluster.atom_pb_lookup.atom_pb(chain_root_blk_id);
                     if (chain_root_pb == nullptr) {
                         VPR_FATAL_ERROR(VPR_ERROR_PACK, "Packed chain root atom has no primitive pb.\n");
                     }
@@ -1237,7 +1237,7 @@ e_block_pack_status ClusterLegalizer::try_pack_molecule(PackMoleculeId molecule_
                     commit_primitive(cluster.placement_stats.get(), cluster.primitives_list[i]);
 
                     // Update the num child blocks in pb
-                    const t_pb* atom_pb = cluster.atom_pb_lookup.get_atom_pb(atom_blk_id);
+                    const t_pb* atom_pb = cluster.atom_pb_lookup.atom_pb(atom_blk_id);
                     if (atom_pb == nullptr) {
                         VPR_FATAL_ERROR(VPR_ERROR_PACK, "Packed atom has no primitive pb.\n");
                     }
@@ -1421,7 +1421,7 @@ LegalizationClusterId ClusterLegalizer::commit_cluster(LegalizationCluster&& clu
     VTR_ASSERT(num_atoms == cluster.atoms.size());
     for (AtomBlockId atom : cluster.atoms) {
         VTR_ASSERT(!is_atom_clustered(atom) && atom_pb_lookup_.atom_pb(atom) == nullptr);
-        VTR_ASSERT(cluster.atom_pb_lookup.get_atom_pb(atom) != nullptr);
+        VTR_ASSERT(cluster.atom_pb_lookup.atom_pb(atom) != nullptr);
     }
     // Check that local chain choices agree with any committed choices.
     // The choices are published below, after the cluster is moved into storage.
@@ -1439,7 +1439,7 @@ LegalizationClusterId ClusterLegalizer::commit_cluster(LegalizationCluster&& clu
         molecule_cluster_[molecule] = cluster_id;
     for (AtomBlockId atom : committed.atoms) {
         atom_cluster_[atom] = cluster_id;
-        atom_pb_lookup_.set_atom_pb(atom, committed.atom_pb_lookup.get_atom_pb(atom));
+        atom_pb_lookup_.set_atom_pb(atom, committed.atom_pb_lookup.atom_pb(atom));
     }
     // Publish new chain choices and keep existing matching entries, including
     // their first_packed_molecule. The local copies are no longer needed.
@@ -1484,7 +1484,7 @@ void ClusterLegalizer::load_packing_signature(const LegalizationCluster& cluster
     packing_signature_tree_->start_packing_signature(cluster.type, cluster.candidate_id);
     for (PackMoleculeId molecule : cluster.molecules) {
         for (AtomBlockId atom : prepacker_.get_molecule(molecule).atom_block_ids) {
-            if (atom.is_valid()) packing_signature_tree_->add_lcn(cluster.atom_pb_lookup.get_atom_pb_graph_node(atom), atom);
+            if (atom.is_valid()) packing_signature_tree_->add_lcn(cluster.atom_pb_lookup.atom_pb_graph_node(atom), atom);
         }
     }
 }

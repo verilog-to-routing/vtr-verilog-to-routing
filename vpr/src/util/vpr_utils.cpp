@@ -820,11 +820,14 @@ AtomPinId find_atom_pin(ClusterBlockId blk_id, const t_pb_graph_pin* pb_gpin) {
     return atom_pin;
 }
 
-/** @brief Find the pb graph pin for the given atom pin and its pb graph node. */
-static const t_pb_graph_pin* find_atom_pb_graph_pin(const AtomNetlist& netlist, const t_pb_graph_node* pb_gnode, const AtomPinId pin_id) {
+template<template<typename...> class AtomMap>
+const t_pb_graph_pin* find_pb_graph_pin(const AtomNetlist& netlist, const AtomPBBimapTemplate<AtomMap>& atom_pb_lookup, const AtomPinId pin_id) {
     VTR_ASSERT(pin_id);
-    VTR_ASSERT(pb_gnode);
+
+    //Get the graph node
     AtomBlockId blk_id = netlist.pin_block(pin_id);
+    const t_pb_graph_node* pb_gnode = atom_pb_lookup.atom_pb_graph_node(blk_id);
+    VTR_ASSERT(pb_gnode);
 
     //The graph node and pin/block should agree on the model they represent
     VTR_ASSERT(netlist.block_model(blk_id) == pb_gnode->pb_type->model_id);
@@ -840,23 +843,8 @@ static const t_pb_graph_pin* find_atom_pb_graph_pin(const AtomNetlist& netlist, 
     return get_pb_graph_node_pin_from_model_port_pin(model_port, ipin, pb_gnode);
 }
 
-/** @brief  Retrieves the pb_graph_pin associated with an AtomPinId using the global cluster mappings. */
-const t_pb_graph_pin* find_pb_graph_pin(const AtomNetlist& netlist, const AtomPBBimap& atom_pb_lookup, const AtomPinId pin_id) {
-    VTR_ASSERT(pin_id);
-
-    //Get the graph node
-    AtomBlockId blk_id = netlist.pin_block(pin_id);
-    const t_pb_graph_node* pb_gnode = atom_pb_lookup.atom_pb_graph_node(blk_id);
-    return find_atom_pb_graph_pin(netlist, pb_gnode, pin_id);
-}
-
-/** @brief Retrieve the pb_graph_pin associated with an AtomPinId using local cluster mappings. */
-const t_pb_graph_pin* find_pb_graph_pin(const AtomNetlist& netlist, const ClusterAtomPBBimap& atom_pb_lookup, const AtomPinId pin_id) {
-    VTR_ASSERT(pin_id);
-    AtomBlockId blk_id = netlist.pin_block(pin_id);
-    const t_pb_graph_node* pb_gnode = atom_pb_lookup.get_atom_pb_graph_node(blk_id);
-    return find_atom_pb_graph_pin(netlist, pb_gnode, pin_id);
-}
+template const t_pb_graph_pin* find_pb_graph_pin(const AtomNetlist& netlist, const AtomPBBimap& atom_pb_lookup, const AtomPinId pin_id);
+template const t_pb_graph_pin* find_pb_graph_pin(const AtomNetlist& netlist, const ClusterAtomPBBimap& atom_pb_lookup, const AtomPinId pin_id);
 
 t_pb_graph_pin* get_pb_graph_node_pin_from_pb_graph_node(t_pb_graph_node* pb_graph_node,
                                                          int ipin) {
@@ -1200,7 +1188,7 @@ void free_pb(t_pb* pb,
             lookup.set_atom_pb(AtomBlockId::INVALID(), pb);
         } else if (cluster_atom_pb_bimap) {
             // Otherwise it's an uncommitted cluster, can just erase the mapping from the local data structures.
-            cluster_atom_pb_bimap->erase(pb);
+            cluster_atom_pb_bimap->set_atom_pb(AtomBlockId::INVALID(), pb);
         }
     }
     free_pb_stats(pb);

@@ -34,7 +34,7 @@
 #include "pb_type_graph.h"
 #include "lb_type_rr_graph.h"
 #include "cluster_router.h"
-#include "cluster_atom_lookup.h"
+#include "atom_pb_bimap.h"
 
 // #define PRINT_INTRA_LB_ROUTE
 
@@ -288,7 +288,7 @@ void ClusterRouter::add_atom_as_target(const AtomBlockId blk_id, const ClusterAt
         VPR_FATAL_ERROR(VPR_ERROR_PACK, "Atom %s added twice to router\n", atom_ctx.netlist().block_name(blk_id).c_str());
     }
 
-    const t_pb* pb = atom_to_pb.get_atom_pb(blk_id);
+    const t_pb* pb = atom_to_pb.atom_pb(blk_id);
 
     VTR_ASSERT(pb);
 
@@ -321,7 +321,7 @@ void ClusterRouter::remove_atom_from_target(const AtomBlockId blk_id, const Clus
         return;
     }
 
-    const t_pb* pb = atom_to_pb.get_atom_pb(blk_id);
+    const t_pb* pb = atom_to_pb.atom_pb(blk_id);
     set_reset_pb_modes(pb, false);
 
     for (AtomPinId pin_id : atom_ctx.netlist().block_pins(blk_id)) {
@@ -395,7 +395,7 @@ static void load_expected_pb_modes(const t_pb* pb,
 
     if (pb->pb_graph_node->is_primitive()) {
         // Primitive modes are set when its atom is added as a routing target.
-        if (atom_to_pb.get_pb_atom(pb).is_valid())
+        if (atom_to_pb.pb_atom(pb).is_valid())
             for_each_pb_mode_rr_node(pb, record_mode);
         return;
     }

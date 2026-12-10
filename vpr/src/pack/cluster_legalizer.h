@@ -22,7 +22,6 @@
 #include "cluster_legalizer_fwd.h"
 #include "cluster_pin_counter.h"
 #include "cluster_placement.h"
-#include "cluster_atom_lookup.h"
 #include "cluster_router.h"
 #include "lb_type_rr_graph.h"
 #include "noc_data_types.h"

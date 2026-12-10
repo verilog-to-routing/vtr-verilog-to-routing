@@ -13,7 +13,7 @@
 #include <unordered_set>
 #include <vector>
 #include "atom_netlist_fwd.h"
-#include "cluster_atom_lookup.h"
+#include "atom_pb_bimap.h"
 #include "cluster_router_lookahead.h"
 #include "lb_type_rr_graph.h"
 #include "vpr_types.h"

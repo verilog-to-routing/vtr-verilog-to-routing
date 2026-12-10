@@ -25,12 +25,12 @@
 #include <vector>
 
 #include "atom_netlist_fwd.h"
+#include "atom_pb_bimap.h"
 #include "cluster_legalizer_fwd.h"
 #include "prepack.h"
 #include "vpr_types.h"
 #include "vtr_vector_map.h"
 
-class ClusterAtomPBBimap;
 class t_pb;
 class t_pb_graph_pin;
 

@@ -1,5 +1,4 @@
 #pragma once
-#include "cluster_atom_lookup.h"
 
 #include "routing_netlist_fwd.h"
 #include "arch_util.h"
@@ -99,10 +98,13 @@ const t_port* find_pb_graph_port(const t_pb_graph_node* pb_gnode, const std::str
 //Returns the graph pin matching name at pin index
 const t_pb_graph_pin* find_pb_graph_pin(const t_pb_graph_node* pb_gnode, const std::string& port_name, int index);
 
-const t_pb_graph_pin* find_pb_graph_pin(const AtomNetlist& netlist, const AtomPBBimap& atom_pb_lookup, const AtomPinId pin_id);
-
-/** @brief Find a primitive pin using cluster-local atom mappings. */
-const t_pb_graph_pin* find_pb_graph_pin(const AtomNetlist& netlist, const ClusterAtomPBBimap& atom_pb_lookup, AtomPinId pin_id);
+/**
+ * @brief Retrieves the pb_graph_pin associated with an AtomPinId.
+ *
+ * Instantiated for AtomPBBimap and ClusterAtomPBBimap.
+ */
+template<template<typename...> class AtomMap>
+const t_pb_graph_pin* find_pb_graph_pin(const AtomNetlist& netlist, const AtomPBBimapTemplate<AtomMap>& atom_pb_lookup, const AtomPinId pin_id);
 
 /**
  * @brief Retrieves the atom pin associated with a specific CLB and pb_graph_pin. Warning: Not all pb_graph_pins are associated with an atom pin! Only pb_graph_pins on primitives are associated with an AtomPinId. Returns AtomPinId::INVALID() if no atom pin is found.
