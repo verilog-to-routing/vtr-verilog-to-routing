@@ -227,7 +227,6 @@ static std::vector<t_pack_patterns> alloc_and_load_pack_patterns(const std::vect
             // are multiple equivalent chains with different starting and ending points
             if (packing_patterns[i].is_chain) {
                 find_all_equivalent_chains(&packing_patterns[i], type.pb_graph_head);
-                print_chain_starting_points(&packing_patterns[i]);
             }
 
             // if pack pattern i is found to belong to current block type, go to next pack pattern
@@ -1841,6 +1840,11 @@ Prepacker::Prepacker(const AtomNetlist& atom_nlist,
 
     // Allocate the pack patterns from the logical block types.
     list_of_pack_patterns = alloc_and_load_pack_patterns(logical_block_types);
+    for (t_pack_patterns& pack_pattern : list_of_pack_patterns) {
+        if (pack_pattern.is_chain) {
+            print_chain_starting_points(&pack_pattern);
+        }
+    }
     // Use the pack patterns to allocate and load the pack molecules.
     std::multimap<AtomBlockId, PackMoleculeId> atom_molecules_multimap;
     expected_lowest_cost_pb_gnode.resize(atom_nlist.blocks().size(), nullptr);
