@@ -9,6 +9,7 @@
 #include "detailed_placer.h"
 #include "net_cost_handler.h"
 #include "placer_state.h"
+#include "vtr_random.h"
 
 /**
  * @brief Detailed placer that optimizes legalized placements using local bipartite matching.
@@ -27,37 +28,19 @@ class WindowedBiMatchingDetailedPlacer : public DetailedPlacer {
   private:
     PlacerState placer_state_;
     NetCostHandler net_cost_handler_;
-    int window_size_ = 2;        ///< Size of local placement window, forced to 2 temporarily
-    int placement_layer_ = 0;    ///< Device layer processed by placer, forced to 0 temporarily
-    int placement_sub_tile_ = 0; ///< Sub-tile processed by placer, forced to 0 temporarily
+    /// @brief Side length of window size that is swept across compressed grid
+    static constexpr int window_size_ = 2;
+    /// @brief Maximum number of permutations that are explored per window
+    static constexpr size_t max_perms_ = 524288;
+    /// @brief RNG used to shuffle window starting permutation, seed is an argument
+    vtr::RngContainer rng_;
+    /// @brief Device layer processed by placer, forced to 0 temporarily
+    int placement_layer_ = 0;
 
     /**
-     * @brief Returns true if every physical tile in the 2x2 window is not empty.
+     * @brief Permutes within a window up to the max_perms, keeps perm with lowest cost
      */
-    bool window_has_no_empty_physical_tiles(const DeviceGrid& grid,
-                                            int x,
-                                            int y,
-                                            int layer);
-    /**
-     * @brief Returns true if every checked sub-tile location in the window contains a placed block.
-     */
-    bool window_has_all_placed_blocks(const BlkLocRegistry& blk_loc_registry,
-                                      int x,
-                                      int y,
-                                      int layer);
-    /**
-     * @brief Returns true if two blocks can be swapped by this pass.
-     */
-    bool blocks_are_swappable(const BlkLocRegistry& blk_loc_registry,
-                              const ClusteredNetlist& clb_nlist,
-                              ClusterBlockId block_a,
-                              ClusterBlockId block_b);
-    /**
-     * @brief Attempts to commit a swap between two placed blocks.
-     */
-    bool try_swap_blocks(BlkLocRegistry& blk_loc_registry,
-                         ClusterBlockId block_a,
-                         t_pl_loc loc_a,
-                         ClusterBlockId block_b,
-                         t_pl_loc loc_b);
+    bool exhaustive_window(BlkLocRegistry& blk_loc_registry,
+                           const std::vector<ClusterBlockId>& blocks,
+                           const std::vector<t_pl_loc>& locs);
 };
