@@ -6,6 +6,7 @@
 #include "place_timing_update.h"
 
 #include "NetPinTimingInvalidator.h"
+#include "move_transactions.h"
 #include "PlacerCriticalities.h"
 #include "PlacerSetupSlacks.h"
 #include "placer_state.h"
@@ -38,7 +39,7 @@ void initialize_timing_info(const PlaceCritParams& crit_params,
                             const PlaceDelayModel* delay_model,
                             PlacerCriticalities* criticalities,
                             std::optional<PlacerSetupSlacks>& setup_slacks,
-                            NetPinTimingInvalidator* pin_timing_invalidator,
+                            ClusterPinTimingInvalidator* pin_timing_invalidator,
                             SetupTimingInfo* timing_info,
                             t_placer_costs* costs,
                             PlacerState& placer_state) {
@@ -90,7 +91,7 @@ void perform_full_timing_update(const PlaceCritParams& crit_params,
                                 const PlaceDelayModel* delay_model,
                                 PlacerCriticalities* criticalities,
                                 std::optional<PlacerSetupSlacks>& setup_slacks,
-                                NetPinTimingInvalidator* pin_timing_invalidator,
+                                ClusterPinTimingInvalidator* pin_timing_invalidator,
                                 SetupTimingInfo* timing_info,
                                 t_placer_costs* costs,
                                 PlacerState& placer_state) {
@@ -140,14 +141,14 @@ void perform_full_timing_update(const PlaceCritParams& crit_params,
  * we wish to compare the new slack values to the original ones.
  *
  * All the pins with changed connection delays have already been added into
- * the NetPinTimingInvalidator to allow incremental STA update. These
+ * the ClusterPinTimingInvalidator to allow incremental STA update. These
  * changed connection delays are a direct result of moved blocks in try_swap().
  */
 void update_timing_classes(const PlaceCritParams& crit_params,
                            SetupTimingInfo* timing_info,
                            PlacerCriticalities* criticalities,
                            std::optional<PlacerSetupSlacks>& setup_slacks,
-                           NetPinTimingInvalidator* pin_timing_invalidator) {
+                           ClusterPinTimingInvalidator* pin_timing_invalidator) {
     // Run STA to update slacks and adjusted/relaxed criticalities.
     timing_info->update();
 
@@ -161,6 +162,23 @@ void update_timing_classes(const PlaceCritParams& crit_params,
 
     // Clear invalidation state.
     pin_timing_invalidator->reset();
+}
+
+/**
+ * @brief Invalidates the connections affected by the specified block moves.
+ *
+ * All the connections recorded in blocks_affected.affected_pins have a proposed
+ * delay that differs from their committed connection_delay.
+ *
+ * Invalidate all the timing graph edges associated with these connections via
+ * the ClusterPinTimingInvalidator class.
+ */
+void invalidate_affected_connections(const t_pl_blocks_to_be_moved& blocks_affected,
+                                     ClusterPinTimingInvalidator* pin_timing_invalidator) {
+    // Invalidate timing graph edges affected by the move
+    for (ClusterPinId pin : blocks_affected.affected_pins) {
+        pin_timing_invalidator->invalidate_connection(pin);
+    }
 }
 
 /**

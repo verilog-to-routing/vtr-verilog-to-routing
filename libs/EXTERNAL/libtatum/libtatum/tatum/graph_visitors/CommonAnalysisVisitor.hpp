@@ -1,6 +1,10 @@
 #ifndef TATUM_COMMON_ANALYSIS_VISITOR_HPP
 #define TATUM_COMMON_ANALYSIS_VISITOR_HPP
+#include <array>
+#include <vector>
+
 #include "tatum/error.hpp"
+#include "tatum/util/tatum_range.hpp"
 #include "tatum/TimingGraph.hpp"
 #include "tatum/TimingConstraints.hpp"
 #include "tatum/tags/TimingTags.hpp"
@@ -57,7 +61,7 @@ class CommonAnalysisVisitor : public GraphVisitor {
         AnalysisOps ops_;
 
     private:
-        bool do_arrival_traverse_edge(const TimingGraph& tg, const TimingConstraints& tc, const DelayCalculator& dc, const NodeId node_id, const EdgeId edge_id);
+        bool do_arrival_traverse_edge(const TimingGraph& tg, const DelayCalculator& dc, const NodeId node_id, const EdgeId edge_id);
 
         bool do_required_traverse_edge(const TimingGraph& tg, const DelayCalculator& dc, const NodeId node_id, const EdgeId edge_id);
 
@@ -65,7 +69,7 @@ class CommonAnalysisVisitor : public GraphVisitor {
 
         bool mark_sink_required_times(const TimingGraph& tg, const TimingConstraints& tc, const DelayCalculator& dc, const NodeId node);
 
-        bool should_propagate_clocks(const TimingGraph& tg, const TimingConstraints& tc, const EdgeId edge_id) const;
+        bool should_propagate_clocks(const TimingGraph& tg, const EdgeId edge_id) const;
         bool should_propagate_clock_launch_tags(const TimingGraph& tg, const EdgeId edge_id) const;
         bool should_propagate_clock_capture_tags(const TimingGraph& tg, const EdgeId edge_id) const;
         bool should_propagate_data(const TimingGraph& tg, const EdgeId edge_id) const;
@@ -282,7 +286,7 @@ bool CommonAnalysisVisitor<AnalysisOps>::do_arrival_traverse_node(const TimingGr
 
         if(tg.edge_disabled(edge_id)) continue;
 
-        node_modified |= do_arrival_traverse_edge(tg, tc, dc, node_id, edge_id);
+        node_modified |= do_arrival_traverse_edge(tg, dc, node_id, edge_id);
     }
 
     if(tg.node_type(node_id) == NodeType::SINK) {
@@ -293,13 +297,13 @@ bool CommonAnalysisVisitor<AnalysisOps>::do_arrival_traverse_node(const TimingGr
 }
 
 template<class AnalysisOps>
-bool CommonAnalysisVisitor<AnalysisOps>::do_arrival_traverse_edge(const TimingGraph& tg, const TimingConstraints& tc, const DelayCalculator& dc, const NodeId node_id, const EdgeId edge_id) {
+bool CommonAnalysisVisitor<AnalysisOps>::do_arrival_traverse_edge(const TimingGraph& tg, const DelayCalculator& dc, const NodeId node_id, const EdgeId edge_id) {
     bool timing_modified = false;
 
     //Pulling values from upstream source node
     NodeId src_node_id = tg.edge_src_node(edge_id);
 
-    if(should_propagate_clocks(tg, tc, edge_id)) {
+    if(should_propagate_clocks(tg, edge_id)) {
         /*
          * Clock tags
          */
@@ -512,11 +516,35 @@ bool CommonAnalysisVisitor<AnalysisOps>::mark_sink_required_times(const TimingGr
     TATUM_ASSERT(tg.node_type(node_id) == NodeType::SINK);
     bool timing_modified = false;
 
-    //Note: since we add tags at the current node (and the tags are all stored together),
-    //we must *copy* the data arrival tags before adding any new tags (since adding new 
-    //tags may invalidate the old tag references)
-    auto data_arr_range = ops_.get_tags(node_id, TagType::DATA_ARRIVAL);
-    std::vector<TimingTag> node_data_arr_tags(data_arr_range.begin(), data_arr_range.end());
+    // Note: since we add tags at the current node (and the tags are all stored together),
+    // we must *copy* the data arrival tags before adding any new tags (since adding new 
+    // tags may invalidate the old tag references)
+    TimingTags::tag_range data_arr_range = ops_.get_tags(node_id, TagType::DATA_ARRIVAL);
+
+    // Copy the tags into a fixed-size local array, so the copy does not allocate memory
+    // for every sink. A sink usually has one or two data arrival tags, one per launch
+    // domain. If the sink has more tags than the array holds, the copy goes into a
+    // vector instead.
+    constexpr size_t FIXED_TAG_ARRAY_SIZE = 8;
+    std::array<TimingTag, FIXED_TAG_ARRAY_SIZE> fixed_data_arr_tags;
+    std::vector<TimingTag> overflow_data_arr_tags;
+    size_t num_data_arr_tags = 0;
+    for (const TimingTag& data_arr_tag : data_arr_range) {
+        if (num_data_arr_tags < FIXED_TAG_ARRAY_SIZE) {
+            fixed_data_arr_tags[num_data_arr_tags] = data_arr_tag;
+        } else {
+            // The array is full. Move its tags to the vector the first time this happens.
+            if (overflow_data_arr_tags.empty()) {
+                overflow_data_arr_tags.assign(fixed_data_arr_tags.begin(), fixed_data_arr_tags.end());
+            }
+            overflow_data_arr_tags.push_back(data_arr_tag);
+        }
+        ++num_data_arr_tags;
+    }
+
+    // Iterate over whichever of the array or the vector holds the copy
+    const TimingTag* data_arr_tags_begin = overflow_data_arr_tags.empty() ? fixed_data_arr_tags.data() : overflow_data_arr_tags.data();
+    tatum::util::Range<const TimingTag*> node_data_arr_tags = tatum::util::make_range(data_arr_tags_begin, data_arr_tags_begin + num_data_arr_tags);
 
     EdgeId clock_capture_edge = tg.node_clock_capture_edge(node_id);
 
@@ -650,26 +678,12 @@ bool CommonAnalysisVisitor<AnalysisOps>::mark_sink_required_times(const TimingGr
 }
 
 template<class AnalysisOps>
-bool CommonAnalysisVisitor<AnalysisOps>::should_propagate_clocks(const TimingGraph& tg, const TimingConstraints& tc, const EdgeId edge_id) const {
-    //We want to propagate clock tags through the arbitrary nodes making up the clock network until 
-    //we hit another source node (i.e. a FF's output source).
-    //
-    //To allow tags to propagte from the original source (i.e. the input clock pin) we also allow
-    //propagation from defined clock sources
-    NodeId src_node_id = tg.edge_src_node(edge_id);
+bool CommonAnalysisVisitor<AnalysisOps>::should_propagate_clocks(const TimingGraph& tg, const EdgeId edge_id) const {
+    // We want to propagate clock tags through the arbitrary nodes making up the clock network until
+    // we hit another source node (i.e. a FF's output source).
     NodeId sink_node_id = tg.edge_sink_node(edge_id);
 
-    if (tg.node_type(sink_node_id) != NodeType::SOURCE) {
-        //Not a source, allow propagation
-
-        if (tc.node_is_clock_source(src_node_id)) {
-            //The source is a clock source
-            TATUM_ASSERT_MSG(tg.node_type(src_node_id) == NodeType::SOURCE, "Only SOURCEs can be clock sources");
-            TATUM_ASSERT_MSG(tg.node_in_edges(src_node_id).empty(), "Clock sources should have no incoming edges");
-        }
-        return true;
-    }
-    return false;
+    return tg.node_type(sink_node_id) != NodeType::SOURCE;
 }
 
 template<class AnalysisOps>
