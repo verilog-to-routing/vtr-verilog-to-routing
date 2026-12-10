@@ -194,9 +194,14 @@ Detailed Command-line Options
     options:
 
         * --leak-check=full
-        * --errors-for-leak-kinds=none
+        * --suppressions=vpr/valgrind.supp
         * --error-exitcode=1
         * --track-origins=yes
+        * --log-file=valgrind.log
+        * --error-limit=no
+
+    Memory leaks are reported as errors only for VPR. All other tools are
+    run with ``--errors-for-leak-kinds=none``.
 
 .. option:: -min_hard_mult_size <int>
 
