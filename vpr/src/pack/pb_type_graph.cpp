@@ -33,6 +33,7 @@
 #include "pb_type_graph.h"
 #include "pb_type_graph_annotations.h"
 #include "cluster_feasibility_filter.h"
+#include "prepack.h"
 
 /* TODO: Software engineering decision needed: Move this file to libarch?
  *
@@ -237,6 +238,10 @@ void alloc_and_load_all_pb_graphs(bool load_power_structures, bool is_flat) {
             load_pb_graph_pin_to_pin_annotations(type.pb_graph_head);
         }
     }
+
+    // Generate combined patterns after all XML annotations are loaded. Every
+    // Prepacker instance, including in analytical placement, sees these names.
+    add_combined_pack_patterns(device_ctx.logical_block_types);
 }
 
 /**

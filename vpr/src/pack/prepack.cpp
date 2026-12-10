@@ -14,9 +14,12 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <queue>
+#include <set>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -33,6 +36,7 @@
 #include "vtr_assert.h"
 #include "vtr_range.h"
 #include "vtr_time.h"
+#include "vtr_util.h"
 #include "vtr_vector.h"
 
 /*****************************************/
@@ -158,6 +162,56 @@ static std::unordered_set<const t_pb_type*> get_pattern_blocks(const t_pack_patt
 static void verify_pack_pattern(const t_pack_patterns& pack_pattern);
 
 static void print_chain_starting_points(t_pack_patterns* chain_pattern);
+
+/**
+ * @brief Primitives and pins used to check whether pack patterns can be combined.
+ *
+ * A footprint starts with one architecture pattern. Combining two footprints
+ * takes the union of their primitives and pins and keeps both lists of members.
+ */
+struct t_pack_pattern_footprint {
+    std::vector<int> members;                    ///< Original pattern indices, sorted to give each combination a consistent name.
+    std::set<const t_pb_graph_node*> primitives; ///< Primitives in the pattern instances built by the loader.
+    std::set<const t_pb_graph_pin*> pins;        ///< Pins on annotated edges in enabled block types, plus primitive connection endpoints.
+};
+
+/**
+ * @brief Collects the primitives and pins used by a pack pattern.
+ *
+ * The primitives come from the first instance built by the pattern loader.
+ * The pins include both the endpoints of that instance's connections and the
+ * annotated edge pins in every block type with combine_pack_patterns enabled.
+ *
+ * @param pack_pattern A pack pattern built by alloc_and_load_pack_patterns.
+ * @param pattern_edges Edges annotated with this pattern in enabled block types.
+ */
+static t_pack_pattern_footprint get_pack_pattern_footprint(const t_pack_patterns& pack_pattern,
+                                                           const std::vector<t_pb_graph_edge*>& pattern_edges);
+
+/**
+ * @brief Returns true if the two sets have an element in common.
+ */
+template<typename T>
+static bool have_common_element(const std::set<T>& set_a, const std::set<T>& set_b);
+
+/**
+ * @brief Checks whether two footprints share a primitive without sharing pins
+ *        or requiring different modes of the same pb.
+ */
+static bool can_combine_pack_patterns(const t_pack_pattern_footprint& footprint_a,
+                                      const t_pack_pattern_footprint& footprint_b);
+
+/**
+ * @brief Appends every valid combination of the input footprints.
+ *
+ * Newly added combinations are also considered, so the result includes groups
+ * of more than two patterns. A combination is skipped if its pin set already
+ * belongs to an input footprint or a previously added combination.
+ *
+ * @param footprints Original pattern footprints on entry; combinations are
+ *                   appended without changing the original entries.
+ */
+static void add_footprint_combinations(std::vector<t_pack_pattern_footprint>& footprints);
 
 /*****************************************/
 /*Function Definitions					 */
@@ -795,6 +849,196 @@ static void backward_expand_pack_pattern_from_edge(const t_pb_graph_edge* expans
             }
         }
     }
+}
+
+// A multiplier may have separate pack patterns for its input registers:
+//   A: registers on input a + multiplier
+//   B: registers on input b + multiplier
+//
+// Only one of these patterns can form a molecule with a given multiplier atom,
+// because an atom can belong to only one molecule.
+//
+// Add a combined pattern A+B containing the multiplier and both register banks.
+// To create it, add the name "A+B" to the edges of both A and B.
+// The prepacker tries A+B first because it contains more primitives.
+// Keep A and B for netlists where only one input port has registers.
+void add_combined_pack_patterns(std::vector<t_logical_block_type>& logical_block_types) {
+    // Only block types that opt in receive the generated annotations.
+    std::vector<t_pb_graph_edge*> edges;
+    for (t_logical_block_type& type : logical_block_types) {
+        if (type.pb_type != nullptr && type.pb_type->combine_pack_patterns) {
+            for (t_pb_graph_edge& edge : type.pb_graph_edges) {
+                edges.push_back(&edge);
+            }
+        }
+    }
+    if (edges.empty()) {
+        return;
+    }
+    vtr::ScopedStartFinishTimer timer("Combining pack patterns");
+
+    // Load the original patterns to find their primitives and connections.
+    // This also assigns the pattern indices used to group the edges below.
+    std::vector<t_pack_patterns> pack_patterns = alloc_and_load_pack_patterns(logical_block_types);
+
+    // Group annotated edges by pattern across all enabled block types. Reused
+    // pattern names must receive the combined name in each of these blocks.
+    std::vector<std::vector<t_pb_graph_edge*>> pattern_edges(pack_patterns.size());
+    for (t_pb_graph_edge* edge : edges) {
+        for (int pattern_index : edge->pack_pattern_indices) {
+            pattern_edges[pattern_index].push_back(edge);
+        }
+    }
+
+    // Consider only patterns used in enabled block types. Carry chains have
+    // their own matching rules and are excluded from combinations.
+    std::vector<t_pack_pattern_footprint> footprints;
+    for (const t_pack_patterns& pack_pattern : pack_patterns) {
+        if (pack_pattern.is_chain || pattern_edges[pack_pattern.index].empty()) {
+            continue;
+        }
+        t_pack_pattern_footprint footprint = get_pack_pattern_footprint(pack_pattern, pattern_edges[pack_pattern.index]);
+        // Patterns without connections between primitives cannot be combined.
+        if (!footprint.primitives.empty()) {
+            footprints.push_back(std::move(footprint));
+        }
+    }
+    size_t num_architecture_patterns = footprints.size();
+    add_footprint_combinations(footprints);
+
+    // Add a name such as A+B to every edge annotated with A or B. The original
+    // names stay on the edges, so the prepacker can still match A or B alone.
+    std::set<std::string> pattern_names;
+    for (const t_pack_patterns& pack_pattern : pack_patterns) {
+        pattern_names.insert(pack_pattern.name);
+    }
+    for (size_t i = num_architecture_patterns; i < footprints.size(); i++) {
+        std::vector<std::string> member_names;
+        for (int member : footprints[i].members) {
+            member_names.push_back(pack_patterns[member].name);
+        }
+        std::string name = vtr::join(member_names, "+");
+        if (!pattern_names.insert(name).second) {
+            VPR_FATAL_ERROR(VPR_ERROR_ARCH,
+                            "The name of the combined pack pattern '%s' is already used by another pack pattern.\n"
+                            "Rename that pack pattern: a combined pack pattern is named by joining the names of its pack patterns with '+'.\n",
+                            name.c_str());
+        }
+
+        // Members share no pins, so each edge belongs to at most one member.
+        // Preserve that member's fanout setting on the edge.
+        for (int member : footprints[i].members) {
+            for (t_pb_graph_edge* edge : pattern_edges[member]) {
+                edge->add_pack_pattern(name, edge_allows_multi_fanout(edge, member));
+            }
+        }
+    }
+    VTR_LOG("Combined pack patterns: %zu\n", footprints.size() - num_architecture_patterns);
+
+    free_list_of_pack_patterns(pack_patterns);
+}
+
+static void add_footprint_combinations(std::vector<t_pack_pattern_footprint>& footprints) {
+    // Use the pin set to identify patterns that are already present. This
+    // avoids adding both (A+B)+C and (A+C)+B, or duplicating a combination
+    // that the architecture already defines.
+    std::set<std::set<const t_pb_graph_pin*>> known_pins;
+    for (const t_pack_pattern_footprint& footprint : footprints) {
+        known_pins.insert(footprint.pins);
+    }
+
+    // Visit appended entries too, so pairs can grow into larger combinations.
+    // Pair each entry only with earlier entries to avoid trying both orders.
+    for (size_t i = 0; i < footprints.size(); i++) {
+        for (size_t j = 0; j < i; j++) {
+            if (!can_combine_pack_patterns(footprints[i], footprints[j])) {
+                continue;
+            }
+            t_pack_pattern_footprint combined;
+            // Keep member indices sorted so naming is independent of merge order.
+            std::ranges::merge(footprints[i].members, footprints[j].members, std::back_inserter(combined.members));
+            std::ranges::set_union(footprints[i].primitives, footprints[j].primitives,
+                                   std::inserter(combined.primitives, combined.primitives.end()));
+            std::ranges::set_union(footprints[i].pins, footprints[j].pins,
+                                   std::inserter(combined.pins, combined.pins.end()));
+            if (known_pins.insert(combined.pins).second) {
+                footprints.push_back(std::move(combined));
+            }
+        }
+    }
+}
+
+static t_pack_pattern_footprint get_pack_pattern_footprint(const t_pack_patterns& pack_pattern,
+                                                           const std::vector<t_pb_graph_edge*>& pattern_edges) {
+    t_pack_pattern_footprint footprint;
+    footprint.members = {pack_pattern.index};
+
+    for (const t_pb_graph_edge* edge : pattern_edges) {
+        footprint.pins.insert(edge->input_pin());
+        footprint.pins.insert(edge->output_pin());
+    }
+
+    // Annotated edges may stop at intermediate pb pins. The loaded connections
+    // give us the primitive pins at both ends, including those reached through
+    // inferred edges. Walk each block once; connections are stored at both ends.
+    std::set<const t_pack_pattern_block*> visited_blocks = {pack_pattern.root_block};
+    std::queue<const t_pack_pattern_block*> block_queue;
+    block_queue.push(pack_pattern.root_block);
+    while (!block_queue.empty()) {
+        const t_pack_pattern_block* block = block_queue.front();
+        block_queue.pop();
+
+        for (const t_pack_pattern_connections& connection : block->connections) {
+            for (const t_pb_graph_pin* pin : {connection.from_pin, connection.to_pin}) {
+                footprint.pins.insert(pin);
+                footprint.primitives.insert(pin->parent_node);
+            }
+            for (const t_pack_pattern_block* connected_block : {connection.from_block, connection.to_block}) {
+                if (visited_blocks.insert(connected_block).second) {
+                    block_queue.push(connected_block);
+                }
+            }
+        }
+    }
+
+    return footprint;
+}
+
+template<typename T>
+static bool have_common_element(const std::set<T>& set_a, const std::set<T>& set_b) {
+    for (const T& element : set_a) {
+        if (set_b.contains(element)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool can_combine_pack_patterns(const t_pack_pattern_footprint& footprint_a,
+                                      const t_pack_pattern_footprint& footprint_b) {
+    // A shared primitive joins the two patterns into one molecule. A shared
+    // pin means they reuse a connection or compete for the same input or wire,
+    // so they are not treated as independent parts of a larger pattern.
+    if (!have_common_element(footprint_a.primitives, footprint_b.primitives)
+        || have_common_element(footprint_a.pins, footprint_b.pins)) {
+        return false;
+    }
+
+    // Each child exists in one mode of its parent. Walk to the root and
+    // require every use of a parent to select the same mode.
+    std::map<const t_pb_graph_node*, const t_mode*> mode_of_pb;
+    for (const std::set<const t_pb_graph_node*>* primitives : {&footprint_a.primitives, &footprint_b.primitives}) {
+        for (const t_pb_graph_node* primitive : *primitives) {
+            for (const t_pb_graph_node* node = primitive; !node->is_root(); node = node->parent_pb_graph_node) {
+                const t_mode* mode = node->pb_type->parent_mode;
+                auto [mode_iter, is_new_pb] = mode_of_pb.try_emplace(node->parent_pb_graph_node, mode);
+                if (!is_new_pb && mode_iter->second != mode) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
 }
 
 t_pb_graph_node* Prepacker::get_expected_lowest_cost_primitive_for_atom_block(const AtomBlockId blk_id,
