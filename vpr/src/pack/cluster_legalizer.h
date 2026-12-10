@@ -515,47 +515,10 @@ class ClusterLegalizer {
     bool is_molecule_compatible(PackMoleculeId molecule_id,
                                 const LegalizationCluster& cluster) const;
 
-    /// @brief Gets the top-level pb of the given cluster.
-    inline t_pb* get_cluster_pb(LegalizationClusterId cluster_id) const {
+    /// @brief Gets the committed cluster with the given ID.
+    inline const LegalizationCluster& get_cluster(LegalizationClusterId cluster_id) const {
         VTR_ASSERT_SAFE(cluster_id.is_valid() && (size_t)cluster_id < legalization_clusters_.size());
-        const LegalizationCluster& cluster = legalization_clusters_[cluster_id];
-        return cluster.pb.get();
-    }
-
-    /// @brief Gets the name of the given cluster.
-    inline const std::string& get_cluster_name(LegalizationClusterId cluster_id) const {
-        VTR_ASSERT_SAFE(cluster_id.is_valid() && (size_t)cluster_id < legalization_clusters_.size());
-        const LegalizationCluster& cluster = legalization_clusters_[cluster_id];
-        return cluster.pb->name;
-    }
-
-    /// @brief Gets the logical block type of the given cluster.
-    inline t_logical_block_type_ptr get_cluster_type(LegalizationClusterId cluster_id) const {
-        VTR_ASSERT_SAFE(cluster_id.is_valid() && (size_t)cluster_id < legalization_clusters_.size());
-        const LegalizationCluster& cluster = legalization_clusters_[cluster_id];
-        return cluster.type;
-    }
-
-    /// @brief Gets the current partition region (the intersection of all
-    ///        contained atoms) of the given cluster.
-    inline const PartitionRegion& get_cluster_pr(LegalizationClusterId cluster_id) const {
-        VTR_ASSERT_SAFE(cluster_id.is_valid() && (size_t)cluster_id < legalization_clusters_.size());
-        const LegalizationCluster& cluster = legalization_clusters_[cluster_id];
-        return cluster.pr;
-    }
-
-    /// @brief Gets the molecules currently packed within the given cluster.
-    inline const std::vector<PackMoleculeId>& get_cluster_molecules(LegalizationClusterId cluster_id) const {
-        VTR_ASSERT_SAFE(cluster_id.is_valid() && (size_t)cluster_id < legalization_clusters_.size());
-        const LegalizationCluster& cluster = legalization_clusters_[cluster_id];
-        return cluster.molecules;
-    }
-
-    /// @brief Gets the current number of molecules in the cluster.
-    inline size_t get_num_molecules_in_cluster(LegalizationClusterId cluster_id) const {
-        VTR_ASSERT_SAFE(cluster_id.is_valid() && (size_t)cluster_id < legalization_clusters_.size());
-        const LegalizationCluster& cluster = legalization_clusters_[cluster_id];
-        return cluster.molecules.size();
+        return legalization_clusters_[cluster_id];
     }
 
     /// @brief Gets the total number of cluster inputs available.

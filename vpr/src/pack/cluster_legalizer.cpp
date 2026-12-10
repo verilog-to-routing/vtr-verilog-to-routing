@@ -1737,7 +1737,7 @@ void ClusterLegalizer::verify() {
                             atom_ctx.netlist().block_name(blk_id).c_str());
         }
 
-        if (cur_pb != get_cluster_pb(cluster_id)) {
+        if (cur_pb != get_cluster(cluster_id).pb.get()) {
             VPR_FATAL_ERROR(VPR_ERROR_PACK,
                             "CLB %s does not match CLB contained by pb %s.\n",
                             cur_pb->name.c_str(), atom_pb->name.c_str());
@@ -1748,7 +1748,7 @@ void ClusterLegalizer::verify() {
     for (LegalizationClusterId cluster_id : clusters()) {
         if (!cluster_id.is_valid())
             continue;
-        check_cluster_atom_blocks(get_cluster_pb(cluster_id), atoms_checked, atom_pb_lookup());
+        check_cluster_atom_blocks(get_cluster(cluster_id).pb.get(), atoms_checked, atom_pb_lookup());
     }
 
     for (AtomBlockId blk_id : atom_ctx.netlist().blocks()) {

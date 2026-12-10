@@ -11,11 +11,11 @@ bool floorplan_constraints_regions_overfull(std::vector<PartitionRegion>& overfu
     std::unordered_map<PartitionRegion, std::vector<int>> pr_count_info;
 
     for (LegalizationClusterId cluster_id : cluster_legalizer.clusters()) {
-        const PartitionRegion& pr = cluster_legalizer.get_cluster_pr(cluster_id);
+        const PartitionRegion& pr = cluster_legalizer.get_cluster(cluster_id).pr;
         if (pr.empty())
             continue;
 
-        t_logical_block_type_ptr bt = cluster_legalizer.get_cluster_type(cluster_id);
+        t_logical_block_type_ptr bt = cluster_legalizer.get_cluster(cluster_id).type;
         auto got = pr_count_info.find(pr);
         if (got == pr_count_info.end()) {
             std::vector<int> block_type_counts(logical_block_types.size(), 0);

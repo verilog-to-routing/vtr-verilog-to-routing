@@ -234,7 +234,7 @@ GreedyClusterer::do_clustering(ClusterLegalizer& cluster_legalizer,
         VTR_ASSERT(cluster_legalizer.is_mol_clustered(seed_mol_id));
 
         // Update the clustering progress stats.
-        size_t num_molecules_in_cluster = cluster_legalizer.get_num_molecules_in_cluster(new_cluster_id);
+        size_t num_molecules_in_cluster = cluster_legalizer.get_cluster(new_cluster_id).molecules.size();
         clustering_stats.num_molecules_processed += num_molecules_in_cluster;
         clustering_stats.mols_since_last_print += num_molecules_in_cluster;
 
@@ -667,7 +667,7 @@ void GreedyClusterer::report_le_physical_block_usage_(const ClusterLegalizer& cl
 
     for (LegalizationClusterId cluster_id : cluster_legalizer.clusters()) {
         // Update the data structure holding the LE counts
-        update_le_count(cluster_legalizer.get_cluster_pb(cluster_id),
+        update_le_count(cluster_legalizer.get_cluster(cluster_id).pb.get(),
                         logic_block_type,
                         le_pb_type,
                         num_logic_le,

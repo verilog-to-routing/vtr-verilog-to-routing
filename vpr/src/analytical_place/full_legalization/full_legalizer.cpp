@@ -781,16 +781,16 @@ void FlatRecon::report_clustering_summary(ClusterLegalizer& cluster_legalizer,
     for (LegalizationClusterId cluster_id : cluster_legalizer.clusters()) {
         if (!cluster_id.is_valid()) continue;
 
-        t_logical_block_type_ptr block_type = cluster_legalizer.get_cluster_type(cluster_id);
+        t_logical_block_type_ptr block_type = cluster_legalizer.get_cluster(cluster_id).type;
         std::string block_name = block_type->name;
 
         if (orphan_window_clusters.count(cluster_id)) {
             num_of_clusters_in_orphan_window_pass++;
-            num_of_mols_clustered_in_orphan_window_pass += cluster_legalizer.get_cluster_molecules(cluster_id).size();
+            num_of_mols_clustered_in_orphan_window_pass += cluster_legalizer.get_cluster(cluster_id).molecules.size();
             cluster_type_count_orphan_window_pass[block_name]++;
         } else {
             num_of_clusters_in_self_pass++;
-            num_of_mols_clustered_in_self_pass += cluster_legalizer.get_cluster_molecules(cluster_id).size();
+            num_of_mols_clustered_in_self_pass += cluster_legalizer.get_cluster(cluster_id).molecules.size();
             cluster_type_count_self_pass[block_name]++;
         }
     }
