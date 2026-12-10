@@ -518,6 +518,11 @@ class Netlist {
     ///@brief Returns a range of all pins associated with the specified block
     pin_range block_pins(const BlockId blk_id) const;
 
+    ///@brief Returns a view over the pins of a block whose connections are routed
+    auto block_routed_pins(const BlockId blk_id) const {
+        return block_pins(blk_id) | std::views::filter([this](PinId pin_id) { return !net_is_ignored(pin_net(pin_id)) && !pin_is_ignored(pin_id); });
+    }
+
     ///@brief Returns a range of all input pins associated with the specified block
     pin_range block_input_pins(const BlockId blk_id) const;
 
