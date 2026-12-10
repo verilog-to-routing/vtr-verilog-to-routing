@@ -21,6 +21,7 @@
 #include "atom_netlist_fwd.h"
 #include "cluster_legalizer_fwd.h"
 #include "cluster_pin_counter.h"
+#include "cluster_placement.h"
 #include "cluster_atom_lookup.h"
 #include "cluster_router.h"
 #include "lb_type_rr_graph.h"
@@ -40,7 +41,6 @@
 // Forward declarations
 class Prepacker;
 class LogicalModels;
-class t_intra_cluster_placement_stats;
 class t_pb_graph_node;
 
 /**
@@ -89,25 +89,18 @@ enum class e_block_pack_status {
     BLK_STATUS_UNDEFINED       // No result has been set.
 };
 
+/// @brief Free a cluster's pb hierarchy, including the root pb.
+void free_cluster_pb(t_pb* pb);
+
 /*
  * @brief A struct containing information about the cluster.
  *
- * This contains necessary information for legalizing a cluster.
+ * This contains necessary information for legalizing a cluster. It owns its pb
+ * hierarchy and placement stats, so it can be moved but not copied.
  */
 struct LegalizationCluster {
-    /**
-     * @brief Default constructor for the LegalizationCluster class.
-     *
-     * This is needed to use this class within the vtr::vector_map class.
-     */
-    LegalizationCluster()
-        : pb(nullptr)
-        , type(nullptr)
-        , pr(PartitionRegion())
-        , noc_grp_id(NocGroupId::INVALID())
-        , cluster_router()
-        , placement_stats(nullptr)
-        , pin_counter() {}
+    /** @brief Create an empty cluster, for a caller to move a real cluster into. */
+    LegalizationCluster() = default;
 
     /**
      * @brief Constructor for the LegalizationCluster class.
@@ -129,20 +122,6 @@ struct LegalizationCluster {
                         ClusterRouterLookahead& lookahead,
                         bool enable_router_hot_start = false);
 
-    // This cluster owns pb and placement_stats and frees them on destruction.
-    // Copying would share these pointers and free the same resources twice.
-    // Move operations transfer ownership instead.
-    LegalizationCluster(const LegalizationCluster&) = delete;
-    LegalizationCluster& operator=(const LegalizationCluster&) = delete;
-    /** @brief Transfer local ownership without moving the pb hierarchy. */
-    LegalizationCluster(LegalizationCluster&& other) noexcept;
-    /** @brief Transfer ownership, leaving the source empty and destructible. */
-    LegalizationCluster& operator=(LegalizationCluster&& other) noexcept;
-    /** @brief Swap resources without relocating the owned pb hierarchy. */
-    void swap(LegalizationCluster& other) noexcept;
-    /** @brief Free local packing resources and pb mappings. */
-    ~LegalizationCluster();
-
     /** @brief Whether an atom is accepted or currently placed for a trial. */
     bool contains_atom(AtomBlockId atom) const { return atoms.count(atom) != 0; }
     /** @brief Whether a molecule has been accepted into this cluster. */
@@ -163,17 +142,11 @@ struct LegalizationCluster {
     ///        the cluster using a legalization strategy.
     std::vector<PackMoleculeId> molecules;
 
-    /// @brief The logical block of this cluster.
-    /// TODO: We should be more careful with how this is allocated. Instead of
-    ///       pointers, we really should use IDs and store them in a standard
-    ///       container. Currently this is being allocated with the new keyword
-    ///       and freed when the cluster is destroyed; however this is used
-    ///       externally to the class and it can be dangerous to pass around
-    ///       a pointer to this object.
-    t_pb* pb;
+    /// @brief The logical block of this cluster. Freed with the cluster.
+    std::unique_ptr<t_pb, decltype(&free_cluster_pb)> pb{nullptr, free_cluster_pb};
 
     /// @brief The logical block type this cluster represents.
-    t_logical_block_type_ptr type;
+    t_logical_block_type_ptr type = nullptr;
 
     /// @brief The partition region of legal positions this cluster can be placed.
     ///        Used to detect if a molecule can physically be placed in a cluster.
@@ -198,7 +171,7 @@ struct LegalizationCluster {
     /// @brief The stats on where the different atoms in the cluster are currently
     ///        placed in the cluster. This is used when the legalizer decides
     ///        what sites it should try to put a new molecule into.
-    t_intra_cluster_placement_stats* placement_stats;
+    std::unique_ptr<t_intra_cluster_placement_stats, decltype(&free_cluster_placement_stats)> placement_stats{nullptr, free_cluster_placement_stats};
 
     /// @brief Pin counting state for this cluster's pb hierarchy. Tracks the
     ///        demand of each pin class at each pb level so the legalizer can
@@ -546,7 +519,7 @@ class ClusterLegalizer {
     inline t_pb* get_cluster_pb(LegalizationClusterId cluster_id) const {
         VTR_ASSERT_SAFE(cluster_id.is_valid() && (size_t)cluster_id < legalization_clusters_.size());
         const LegalizationCluster& cluster = legalization_clusters_[cluster_id];
-        return cluster.pb;
+        return cluster.pb.get();
     }
 
     /// @brief Gets the name of the given cluster.

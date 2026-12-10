@@ -107,66 +107,21 @@ LegalizationCluster::LegalizationCluster(t_logical_block_type_ptr cluster_type,
                                          const std::unordered_set<int>& valid_feedback_pins,
                                          ClusterRouterLookahead& lookahead,
                                          bool enable_router_hot_start)
-    : pb(new t_pb)
+    : pb(new t_pb, free_cluster_pb)
     , type(cluster_type)
-    , pr(PartitionRegion())
-    , noc_grp_id(NocGroupId::INVALID())
     , cluster_router(lb_type_rr_graphs[cluster_type->index], cluster_type, valid_feedback_pins, lookahead, enable_router_hot_start)
-    , placement_stats(alloc_and_load_cluster_placement_stats(cluster_type, cluster_mode)) {
+    , placement_stats(alloc_and_load_cluster_placement_stats(cluster_type, cluster_mode), free_cluster_placement_stats) {
 
     pb->pb_graph_node = cluster_type->pb_graph_head;
-    alloc_and_load_pb_stats(pb);
-    pin_counter.allocate_pin_count_state(pb);
+    alloc_and_load_pb_stats(pb.get());
+    pin_counter.allocate_pin_count_state(pb.get());
     pb->parent_pb = nullptr;
     pb->mode = cluster_mode;
 }
 
-LegalizationCluster::LegalizationCluster(LegalizationCluster&& other) noexcept
-    : LegalizationCluster() {
-    *this = std::move(other);
-}
-
-LegalizationCluster& LegalizationCluster::operator=(LegalizationCluster&& other) noexcept {
-    if (this != &other) {
-        LegalizationCluster previous;
-        previous.swap(*this);
-        swap(other);
-    }
-    return *this;
-}
-
-void LegalizationCluster::swap(LegalizationCluster& other) noexcept {
-    using std::swap;
-    swap(molecules, other.molecules);
-    swap(atoms, other.atoms);
-    swap(candidate_id, other.candidate_id);
-    swap(molecule_ids, other.molecule_ids);
-    swap(atom_pb_lookup, other.atom_pb_lookup);
-    swap(pending_chain_info, other.pending_chain_info);
-    swap(primitives_list, other.primitives_list);
-    swap(strategy, other.strategy);
-    swap(routing_verified, other.routing_verified);
-    swap(finalized, other.finalized);
-    swap(pb, other.pb);
-    swap(type, other.type);
-    swap(pr, other.pr);
-    swap(noc_grp_id, other.noc_grp_id);
-    swap(rel_macro_state, other.rel_macro_state);
-    swap(cluster_router, other.cluster_router);
-    swap(placement_stats, other.placement_stats);
-    swap(pin_counter, other.pin_counter);
-}
-
-LegalizationCluster::~LegalizationCluster() {
-    if (pb != nullptr) {
-        pin_counter.rollback_check();
-        pin_counter.deallocate_pin_count_state_recursive(pb);
-        pin_counter.clean_state();
-        cluster_router.clean_router_data();
-        free_pb(pb, nullptr, &atom_pb_lookup);
-        delete pb;
-    }
-    if (placement_stats != nullptr) free_cluster_placement_stats(placement_stats);
+void free_cluster_pb(t_pb* pb) {
+    free_pb(pb);
+    delete pb;
 }
 
 /*
@@ -1039,7 +994,7 @@ e_block_pack_status ClusterLegalizer::try_pack_molecule(PackMoleculeId molecule_
     // Reuse the member scratch vector to avoid a heap allocation per candidate molecule.
     cluster.primitives_list.assign(max_molecule_size_, nullptr);
     e_block_pack_status block_pack_status = e_block_pack_status::BLK_STATUS_UNDEFINED;
-    LazyPopUniquePriorityQueue<t_pb_graph_node*, std::tuple<float, int, int>> primitives_alive = build_primitive_candidate_queue(cluster.placement_stats,
+    LazyPopUniquePriorityQueue<t_pb_graph_node*, std::tuple<float, int, int>> primitives_alive = build_primitive_candidate_queue(cluster.placement_stats.get(),
                                                                                                                                  molecule_id,
                                                                                                                                  cluster.primitives_list,
                                                                                                                                  prepacker_,
@@ -1061,7 +1016,7 @@ e_block_pack_status ClusterLegalizer::try_pack_molecule(PackMoleculeId molecule_
         std::pair<t_pb_graph_node*, std::tuple<float, int, int>> primitive = primitives_alive.pop();
         t_pb_graph_node* root = primitive.first;
 
-        if (!try_start_root_placement(cluster.placement_stats, molecule_id, root, cluster.primitives_list, prepacker_))
+        if (!try_start_root_placement(cluster.placement_stats.get(), molecule_id, root, cluster.primitives_list, prepacker_))
             continue;
 
         block_pack_status = e_block_pack_status::BLK_PASSED;
@@ -1077,7 +1032,7 @@ e_block_pack_status ClusterLegalizer::try_pack_molecule(PackMoleculeId molecule_
             t_pb* parent = nullptr;
             block_pack_status = try_place_atom_block_rec(cluster.primitives_list[i_mol],
                                                          atom_blk_id,
-                                                         cluster.pb,
+                                                         cluster.pb.get(),
                                                          &parent,
                                                          cluster,
                                                          molecule_id,
@@ -1101,14 +1056,14 @@ e_block_pack_status ClusterLegalizer::try_pack_molecule(PackMoleculeId molecule_
                 // effective class supplies to at least those snapshotted sizes. Otherwise
                 // a seed molecule packed with FULL_EXTERNAL_PIN_UTIL could push a class
                 // above the smaller scaled supply and every subsequent check would fail.
-                cluster.pin_counter.snapshot_root_class_sizes(cluster.pb);
+                cluster.pin_counter.snapshot_root_class_sizes(cluster.pb.get());
                 cluster.pin_counter.apply_molecule_delta(molecule_id, prepacker_, cluster.atoms, cluster.atom_pb_lookup);
 #ifdef VTR_ASSERT_DEBUG_ENABLED
                 // Verify apply_molecule_delta against a full recompute over cluster.molecules.
                 // Note: Expensive verification, do not keep in release.
                 cluster.pin_counter.verify_against_full_recompute(cluster.molecules, prepacker_, cluster.atoms, cluster.atom_pb_lookup);
 #endif
-                if (!cluster.pin_counter.check_pins_used(cluster.pb, effective_external_pin_util)) {
+                if (!cluster.pin_counter.check_pins_used(cluster.pb.get(), effective_external_pin_util)) {
                     VTR_LOGV(log_verbosity_ > 4, "\t\t\tFAILED Pin Feasibility Filter\n");
                     block_pack_status = e_block_pack_status::BLK_FAILED_FEASIBLE;
                 } else {
@@ -1279,7 +1234,7 @@ e_block_pack_status ClusterLegalizer::try_pack_molecule(PackMoleculeId molecule_
                     if (!atom_blk_id.is_valid())
                         continue;
 
-                    commit_primitive(cluster.placement_stats, cluster.primitives_list[i]);
+                    commit_primitive(cluster.placement_stats.get(), cluster.primitives_list[i]);
 
                     // Update the num child blocks in pb
                     const t_pb* atom_pb = cluster.atom_pb_lookup.get_atom_pb(atom_blk_id);
@@ -1350,7 +1305,7 @@ e_block_pack_status ClusterLegalizer::try_pack_molecule(PackMoleculeId molecule_
              * Before trying to pack next molecule the unused pbs need to be freed and, the most important,
              * their modes reset. cleanup_pb also deallocates pin counter state for the pbs it frees;
              * otherwise per_pb_state_ would keep dangling pointers as keys. */
-            cleanup_pb(cluster.pb, cluster.pin_counter);
+            cleanup_pb(cluster.pb.get(), cluster.pin_counter);
 
 #ifdef VTR_ASSERT_DEBUG_ENABLED
             // Verify pin counter after rollback and cleanup. Every per_pb_state_
@@ -1360,7 +1315,7 @@ e_block_pack_status ClusterLegalizer::try_pack_molecule(PackMoleculeId molecule_
             // the filter off, apply_molecule_delta never ran so the incremental
             // state was never maintained and the recompute would diverge.
             // Note: Expensive verification, do not keep in release.
-            cluster.pin_counter.assert_all_pbs_reachable_from(cluster.pb);
+            cluster.pin_counter.assert_all_pbs_reachable_from(cluster.pb.get());
             if (enable_pin_feasibility_filter_) {
                 cluster.pin_counter.verify_against_full_recompute(cluster.molecules, prepacker_, cluster.atoms, cluster.atom_pb_lookup);
             }
@@ -1375,12 +1330,12 @@ e_block_pack_status ClusterLegalizer::try_pack_molecule(PackMoleculeId molecule_
 
     // Reset the cluster placement stats after packing a molecule.
     // TODO: Not sure if this has to go here, but it makes sense to do it.
-    reset_tried_but_unused_cluster_placements(cluster.placement_stats);
+    reset_tried_but_unused_cluster_placements(cluster.placement_stats.get());
 
     // Whether the molecule was packed or rolled back, the router's copy of the
     // pb modes must match the pb tree. Stale modes left by freed pbs silently
     // restrict later intra-cluster routes.
-    VTR_ASSERT_SAFE_MSG(cluster.cluster_router.pb_modes_match(cluster.pb, cluster.atom_pb_lookup),
+    VTR_ASSERT_SAFE_MSG(cluster.cluster_router.pb_modes_match(cluster.pb.get(), cluster.atom_pb_lookup),
                         "Cluster router pb modes are out of sync with the cluster's pb tree");
 
     return block_pack_status;
@@ -1568,17 +1523,16 @@ void ClusterLegalizer::clean_cluster(LegalizationCluster& cluster) {
     VTR_ASSERT(!cluster.cluster_router.is_clean() && cluster.placement_stats != nullptr
                && "Should not clean an already cleaned cluster!");
     // Free the pb stats.
-    cluster.pin_counter.deallocate_pin_count_state_recursive(cluster.pb);
+    cluster.pin_counter.deallocate_pin_count_state_recursive(cluster.pb.get());
     cluster.pin_counter.clean_state();
-    free_pb_stats_recursive(cluster.pb);
+    free_pb_stats_recursive(cluster.pb.get());
     // Load the pb_route so we can free the cluster router data.
     // The pb_route is used when creating a netlist from the legalized clusters.
     cluster.pb->pb_route = cluster.cluster_router.alloc_and_load_pb_route();
     // Free the router data.
     cluster.cluster_router.clean_router_data();
     // Free the cluster placement stats.
-    free_cluster_placement_stats(cluster.placement_stats);
-    cluster.placement_stats = nullptr;
+    cluster.placement_stats.reset();
     cluster.primitives_list.clear();
     cluster.primitives_list.shrink_to_fit();
     cluster.finalized = true;
@@ -1832,7 +1786,7 @@ bool ClusterLegalizer::is_molecule_compatible(PackMoleculeId molecule_id,
         // FIXME: This assert does not make sense. Can still check this even
         //        if the atom was clustered.
         VTR_ASSERT(!is_atom_clustered(atom_blk_id, cluster));
-        if (!exists_free_primitive_for_atom_block(cluster.placement_stats,
+        if (!exists_free_primitive_for_atom_block(cluster.placement_stats.get(),
                                                   atom_blk_id)) {
             return false;
         }
@@ -1850,7 +1804,7 @@ size_t ClusterLegalizer::get_num_cluster_inputs_available(const LegalizationClus
     // Count the number of inputs available per pin class.
     size_t inputs_avail = 0;
     for (size_t class_id = 0; class_id < cluster.pb->pb_graph_node->input_pin_class_sizes.size(); class_id++) {
-        inputs_avail += cluster.pin_counter.input_size(cluster.pb, class_id);
+        inputs_avail += cluster.pin_counter.input_size(cluster.pb.get(), class_id);
     }
 
     return inputs_avail;
