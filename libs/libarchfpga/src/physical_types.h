@@ -940,6 +940,18 @@ class t_pb_graph_edge {
     /// Only valid when is_bus_mux() is true.
     const t_pb_graph_node* bus_mux_owner() const;
 
+    /**
+     * @brief Appends a pack pattern annotation to this edge.
+     *
+     * The pattern index is left undefined until the prepacker loads the
+     * annotations and assigns an index to each pattern name.
+     *
+     * @param name Pack pattern name.
+     * @param allow_multi_fanout Whether a net matched by this connection may
+     *                          have multiple sinks.
+     */
+    void add_pack_pattern(const std::string& name, bool allow_multi_fanout);
+
     /// Returns true is this edge is annotated with the given pattern_index
     ///  pattern_index : index of the packing pattern
     bool annotated_with_pattern(int pattern_index) const;
