@@ -1,8 +1,5 @@
 #pragma once
 /**
- * @file
- * @author  Amir Poolad
- * @date    March 2025
  * @brief   The declaration of the atom to pb bimap classes.
  *
  * This file declares a class template that contains a two way mapping between
@@ -24,7 +21,8 @@ class t_pb_graph_node;
  *        other way around.
  *
  * Use the AtomPBBimap and ClusterAtomPBBimap aliases instead of naming this
- * template directly.
+ * template directly. The member functions are defined and explicitly
+ * instantiated for these aliases in atom_pb_bimap.cpp.
  *
  * @tparam AtomMap The map type used for the atom to pb direction. The pb to
  *                 atom direction is always an unordered_map.
@@ -36,44 +34,26 @@ class AtomPBBimapTemplate {
      * @brief Returns the leaf pb associated with the atom blk_id, or nullptr if there is none
      * @note  this is the lowest level pb which corresponds directly to the atom block
      */
-    const t_pb* atom_pb(const AtomBlockId blk_id) const {
-        auto iter = atom_to_pb_.find(blk_id);
-        return iter == atom_to_pb_.end() ? nullptr : iter->second;
-    }
+    const t_pb* atom_pb(const AtomBlockId blk_id) const;
 
     /// @brief Returns the atom block id associated with pb, or an invalid id if there is none
-    AtomBlockId pb_atom(const t_pb* pb) const {
-        auto iter = atom_to_pb_.find(pb);
-        return iter == atom_to_pb_.inverse_end() ? AtomBlockId::INVALID() : iter->second;
-    }
+    AtomBlockId pb_atom(const t_pb* pb) const;
 
     /// @brief Convenience wrapper around atom_pb to access the associated graph node
-    const t_pb_graph_node* atom_pb_graph_node(const AtomBlockId blk_id) const {
-        const t_pb* pb = atom_pb(blk_id);
-        return pb ? pb->pb_graph_node : nullptr;
-    }
+    const t_pb_graph_node* atom_pb_graph_node(const AtomBlockId blk_id) const;
 
     /**
      * @brief Sets the bidirectional mapping between an atom and pb
      *
      * If either blk_id or pb are not valid, any existing mapping is removed
      */
-    void set_atom_pb(const AtomBlockId blk_id, const t_pb* pb) {
-        if (blk_id && pb) {
-            // If both are valid store the mapping
-            atom_to_pb_.update(blk_id, pb);
-        } else if (blk_id) {
-            atom_to_pb_.erase(blk_id);
-        } else if (pb) {
-            atom_to_pb_.erase(pb);
-        }
-    }
+    void set_atom_pb(const AtomBlockId blk_id, const t_pb* pb);
 
     /// @brief Sets the pb for all blocks in the netlist to nullptr.
-    void reset_bimap() { atom_to_pb_.clear(); }
+    void reset_bimap();
 
     /// @brief Returns if the bimap is empty
-    bool is_empty() const { return atom_to_pb_.empty(); }
+    bool is_empty() const;
 
   private:
     /// @brief Two way map between AtomBlockIds and t_pb
