@@ -45,6 +45,27 @@
 #endif
 
 // =============================================================================
+// Constants
+// =============================================================================
+
+/// @brief Cost factor of a node with more than one fanout, before the
+///        FANOUT_FACTOR_STEP / net_fanout adjustment applied in expand_edges_.
+static constexpr float HIGH_FANOUT_NODE_FACTOR = 0.85f;
+
+/// @brief Cost factor of a node with at most one fanout, before the
+///        FANOUT_FACTOR_STEP / net_fanout adjustment applied in expand_edges_.
+static constexpr float LOW_FANOUT_NODE_FACTOR = 1.15f;
+
+/// @brief Amount the node factors move with 1 / net_fanout. Nets with more
+///        sinks are pushed towards high fanout nodes.
+static constexpr float FANOUT_FACTOR_STEP = 0.25f;
+
+/// @brief Lower bound on the fanout factors applied in expand_edges_. Assumes
+///        net_fanout is at least 1.
+static constexpr float MIN_FANOUT_FACTOR = std::min(HIGH_FANOUT_NODE_FACTOR,
+                                                    LOW_FANOUT_NODE_FACTOR - FANOUT_FACTOR_STEP);
+
+// =============================================================================
 // Internal functions declarations
 // =============================================================================
 
@@ -76,14 +97,12 @@ static t_lb_trace* find_node_in_rt(t_lb_trace& rt, LbRRNodeId rt_index);
  * @param prev_pin_id ID of the previous pin in the route tree trace.
  * @param trace Current trace node in the route tree.
  * @param logic_block_type Logic block type of the current cluster.
- * @param intra_lb_pb_pin_lookup Intra-logic block pin lookup to get t_pb_graph_pin from a pin ID.
  */
 static void load_trace_to_pb_route(t_pb_routes& pb_route,
                                    const AtomNetId net_id,
                                    const int prev_pin_id,
                                    const t_lb_trace& trace,
-                                   t_logical_block_type_ptr logic_block_type,
-                                   const IntraLbPbPinLookup& intra_lb_pb_pin_lookup);
+                                   t_logical_block_type_ptr logic_block_type);
 
 /**
  * @brief Debugging function used to find congested RR nodes in the lb type
@@ -117,7 +136,9 @@ static bool is_route_mode_compatible(const t_lb_trace& rt,
 ClusterRouter::ClusterRouter(const LbTypeRRGraph& lb_type_graph,
                              t_logical_block_type_ptr type,
                              const std::unordered_set<int>& valid_feedback_pins,
-                             bool enable_hot_start) {
+                             ClusterRouterLookahead& lookahead,
+                             bool enable_hot_start)
+    : lookahead_(&lookahead) {
     lb_type_graph_ = &lb_type_graph;
     lb_type_ = type;
     valid_feedback_pins_ = &valid_feedback_pins;
@@ -406,7 +427,6 @@ bool ClusterRouter::pb_modes_match(const t_pb* root_pb, const AtomPBBimap& atom_
 }
 
 bool ClusterRouter::try_expand_nodes_(const t_intra_lb_net& lb_net,
-                                      t_expansion_node* exp_node,
                                       int itarget,
                                       bool try_other_modes,
                                       int verbosity) {
@@ -423,6 +443,7 @@ bool ClusterRouter::try_expand_nodes_(const t_intra_lb_net& lb_net,
     const LbRRNodeId ext_sink_inode = lb_type_graph_->ext_sink_node();
     const bool target_is_internal_sink = (lb_net.terminals[itarget] != ext_sink_inode);
 
+    t_expansion_node exp_node;
     do {
         if (pq_.empty()) {
             // No connection possible
@@ -446,26 +467,26 @@ bool ClusterRouter::try_expand_nodes_(const t_intra_lb_net& lb_net,
                 VTR_LOG("\n");
             }
         } else {
-            *exp_node = pq_.top();
+            exp_node = pq_.top();
             pq_.pop();
-            LbRRNodeId exp_inode = exp_node->node_index;
+            LbRRNodeId exp_inode = exp_node.node_index;
 
             if (explored_node_tb_[exp_inode].explored_id != explore_id_index_) {
                 // First time node is popped implies path to this node is the lowest cost.
                 // If the node is popped a second time, then the path to that node is higher than this path so
                 // ignore.
                 explored_node_tb_[exp_inode].explored_id = explore_id_index_;
-                explored_node_tb_[exp_inode].prev_index = exp_node->prev_index;
+                explored_node_tb_[exp_inode].prev_index = exp_node.prev_index;
                 if (exp_inode != lb_net.terminals[itarget]) {
                     if (!try_other_modes) {
-                        expand_node_(*exp_node, lb_net.terminals.size() - 1, target_is_internal_sink);
+                        expand_node_(exp_node, lb_net.terminals.size() - 1, target_is_internal_sink);
                     } else {
-                        expand_node_all_modes_(*exp_node, lb_net.terminals.size() - 1, target_is_internal_sink);
+                        expand_node_all_modes_(exp_node, lb_net.terminals.size() - 1, target_is_internal_sink);
                     }
                 }
             }
         }
-    } while (exp_node->node_index != lb_net.terminals[itarget] && !is_impossible);
+    } while (exp_node.node_index != lb_net.terminals[itarget] && !is_impossible);
 
     return is_impossible;
 }
@@ -511,8 +532,6 @@ bool ClusterRouter::try_intra_lb_route(int verbosity,
     mode_status->is_mode_conflict = false;
     mode_status->try_expand_all_modes = false;
 
-    t_expansion_node exp_node;
-
     reset_explored_node_tb_();
 
     // Reset current routing
@@ -550,11 +569,16 @@ bool ClusterRouter::try_intra_lb_route(int verbosity,
             // Route each sink of net
             for (size_t itarget = 1; itarget < intra_lb_nets_[idx].terminals.size() && !is_impossible; itarget++) {
                 pq_.clear();
-                // Get lowest cost next node, repeat until a path is found or if it is impossible to route
+
+                // Tell the lookahead which sink this search is for. Its estimate
+                // of the remaining cost to the sink is added to the path cost
+                // of each node to order the queue.
+                lookahead_->set_sink(intra_lb_nets_[idx].terminals[itarget]);
 
                 expand_rt_(idx);
 
-                is_impossible = try_expand_nodes_(intra_lb_nets_[idx], &exp_node, itarget, mode_status->expand_all_modes, verbosity);
+                // Get lowest cost next node, repeat until a path is found or if it is impossible to route
+                is_impossible = try_expand_nodes_(intra_lb_nets_[idx], itarget, mode_status->expand_all_modes, verbosity);
 
                 if (is_impossible && !mode_status->expand_all_modes) {
                     mode_status->try_expand_all_modes = true;
@@ -562,9 +586,9 @@ bool ClusterRouter::try_intra_lb_route(int verbosity,
                     break;
                 }
 
-                if (exp_node.node_index == intra_lb_nets_[idx].terminals[itarget]) {
+                if (!is_impossible) {
                     // Net terminal is routed, add this to the route tree, clear data structures, and keep going
-                    is_impossible = add_to_rt_(intra_lb_nets_[idx].rt_tree, exp_node.node_index, idx);
+                    is_impossible = add_to_rt_(intra_lb_nets_[idx].rt_tree, intra_lb_nets_[idx].terminals[itarget], idx);
                 }
 
                 if (verbosity > 5) {
@@ -648,13 +672,13 @@ bool ClusterRouter::try_intra_lb_route(int verbosity,
 // Accessor Functions
 // =============================================================================
 
-t_pb_routes ClusterRouter::alloc_and_load_pb_route(const IntraLbPbPinLookup& intra_lb_pb_pin_lookup) {
+t_pb_routes ClusterRouter::alloc_and_load_pb_route() {
     VTR_ASSERT_MSG(!is_clean_ && is_valid_, "Cannot operate on a cleaned / invalid router.");
     t_pb_routes pb_route;
 
     for (const t_intra_lb_net& lb_net : saved_lb_nets_) {
         VTR_ASSERT(lb_net.rt_tree.current_node.is_valid());
-        load_trace_to_pb_route(pb_route, lb_net.atom_net_id, UNDEFINED, lb_net.rt_tree, lb_type_, intra_lb_pb_pin_lookup);
+        load_trace_to_pb_route(pb_route, lb_net.atom_net_id, UNDEFINED, lb_net.rt_tree, lb_type_);
     }
 
     return pb_route;
@@ -667,6 +691,10 @@ void free_pb_route(t_pb_route* pb_route) {
     }
 }
 
+float cluster_router_min_cost_per_edge(const LbTypeRRGraph& lb_type_graph) {
+    return MIN_FANOUT_FACTOR * lb_type_graph.min_edge_cost();
+}
+
 // =============================================================================
 // Internal Functions
 // =============================================================================
@@ -675,8 +703,7 @@ static void load_trace_to_pb_route(t_pb_routes& pb_route,
                                    const AtomNetId net_id,
                                    const int prev_pin_id,
                                    const t_lb_trace& trace,
-                                   t_logical_block_type_ptr logic_block_type,
-                                   const IntraLbPbPinLookup& intra_lb_pb_pin_lookup) {
+                                   t_logical_block_type_ptr logic_block_type) {
     int ipin = int(trace.current_node);
     int driver_pb_pin_id = prev_pin_id;
     int cur_pin_id = UNDEFINED;
@@ -690,13 +717,13 @@ static void load_trace_to_pb_route(t_pb_routes& pb_route,
         if (inserted) {
             pin_route.atom_net_id = net_id;
             pin_route.driver_pb_pin_id = driver_pb_pin_id;
-            pin_route.pb_graph_pin = intra_lb_pb_pin_lookup.pb_gpin(logic_block_type->index, cur_pin_id);
+            pin_route.pb_graph_pin = logic_block_type->pb_graph_pin(cur_pin_id);
         } else {
             VTR_ASSERT(pin_route.atom_net_id == net_id);
         }
     }
     for (const t_lb_trace& nxt_trace : trace.next_nodes) {
-        load_trace_to_pb_route(pb_route, net_id, cur_pin_id, nxt_trace, logic_block_type, intra_lb_pb_pin_lookup);
+        load_trace_to_pb_route(pb_route, net_id, cur_pin_id, nxt_trace, logic_block_type);
     }
 }
 
@@ -1160,15 +1187,22 @@ void ClusterRouter::expand_rt_rec_(const t_lb_trace& rt, LbRRNodeId prev_index, 
     t_expansion_node enode;
 
     // Perhaps should use a cost other than zero
-    enode.cost = 0;
+    enode.path_cost = 0;
     enode.node_index = rt.current_node;
     enode.prev_index = prev_index;
-    pq_.push(enode);
     explored_node_tb_[enode.node_index].inet = irt_net;
     explored_node_tb_[enode.node_index].explored_id = UNDEFINED;
     explored_node_tb_[enode.node_index].enqueue_id = explore_id_index_;
     explored_node_tb_[enode.node_index].enqueue_cost = 0;
     explored_node_tb_[enode.node_index].prev_index = prev_index;
+
+    // Queue the node with its cost set to the lower bound on the cost to the sink.
+    // A node with no path to the sink is left out of the queue.
+    float remaining_cost = lookahead_->remaining_cost(enode.node_index);
+    if (remaining_cost != ClusterRouterLookahead::UNREACHABLE) {
+        enode.cost = remaining_cost;
+        pq_.push(enode);
+    }
 
     for (unsigned int i = 0; i < rt.next_nodes.size(); i++) {
         expand_rt_rec_(rt.next_nodes[i], rt.current_node, irt_net);
@@ -1203,7 +1237,12 @@ void ClusterRouter::expand_edges_(int mode,
         // Init new expansion node
         enode.prev_index = cur_inode;
         enode.node_index = edge.node_index;
-        enode.cost = cur_cost;
+
+        // Skip nodes with no path to the sink.
+        float remaining_cost = lookahead_->remaining_cost(enode.node_index);
+        if (remaining_cost == ClusterRouterLookahead::UNREACHABLE) {
+            continue;
+        }
 
         // Determine incremental cost of using expansion node
         int usage = lb_rr_node_stats_[enode.node_index].occ + 1 - lb_type_graph.capacity(enode.node_index);
@@ -1221,22 +1260,23 @@ void ClusterRouter::expand_edges_(int mode,
             next_mode = 0;
         }
         if (lb_type_graph.num_fanout(enode.node_index, next_mode) > 1) {
-            fanout_factor = 0.85 + (0.25 / net_fanout);
+            fanout_factor = HIGH_FANOUT_NODE_FACTOR + (FANOUT_FACTOR_STEP / net_fanout);
         } else {
-            fanout_factor = 1.15 - (0.25 / net_fanout);
+            fanout_factor = LOW_FANOUT_NODE_FACTOR - (FANOUT_FACTOR_STEP / net_fanout);
         }
 
         incr_cost *= fanout_factor;
-        enode.cost = cur_cost + incr_cost;
+        enode.path_cost = cur_cost + incr_cost;
+        enode.cost = enode.path_cost + remaining_cost;
 
-        // Add to queue if cost is lower than lowest cost path to this enode
+        // Add to queue if path cost is lower than lowest cost path to this enode
         if (explored_node_tb_[enode.node_index].enqueue_id == explore_id_index_) {
-            if (enode.cost < explored_node_tb_[enode.node_index].enqueue_cost) {
+            if (enode.path_cost < explored_node_tb_[enode.node_index].enqueue_cost) {
                 pq_.push(enode);
             }
         } else {
             explored_node_tb_[enode.node_index].enqueue_id = explore_id_index_;
-            explored_node_tb_[enode.node_index].enqueue_cost = enode.cost;
+            explored_node_tb_[enode.node_index].enqueue_cost = enode.path_cost;
             pq_.push(enode);
         }
     }
@@ -1246,7 +1286,7 @@ void ClusterRouter::expand_node_(const t_expansion_node& exp_node,
                                  int net_fanout,
                                  bool target_is_internal_sink) {
     LbRRNodeId cur_node = exp_node.node_index;
-    float cur_cost = exp_node.cost;
+    float cur_cost = exp_node.path_cost;
     int mode = lb_rr_node_stats_[cur_node].mode;
     if (mode == -1) {
         mode = 0;
@@ -1261,7 +1301,7 @@ void ClusterRouter::expand_node_all_modes_(const t_expansion_node& exp_node,
     const LbTypeRRGraph& lb_type_graph = *lb_type_graph_;
 
     LbRRNodeId cur_inode = exp_node.node_index;
-    float cur_cost = exp_node.cost;
+    float cur_cost = exp_node.path_cost;
     int cur_mode = lb_rr_node_stats_[cur_inode].mode;
     const t_pb_graph_pin* pin = lb_type_graph.pb_graph_pin(cur_inode);
 

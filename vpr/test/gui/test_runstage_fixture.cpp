@@ -167,24 +167,18 @@ void VprRunStageFixture::run_to(Stage stage) {
     //   vpr_create_device -> init_graphics (skipped here, --disp off) ->
     //   vpr_place_flow
     vpr_create_device(vpr_setup_, arch_);
-    {
-        const auto& placement_net_list =
-            (const Netlist<>&)g_vpr_ctx.clustering().clb_nlist;
-        if (!vpr_place_flow(placement_net_list, vpr_setup_, arch_)) {
-            throw std::runtime_error("VprRunStageFixture: vpr_place_flow "
-                                     "returned false (unimplementable)");
-        }
+    if (!vpr_place_flow(g_vpr_ctx.clustering().clb_nlist, vpr_setup_, arch_)) {
+        throw std::runtime_error("VprRunStageFixture: vpr_place_flow "
+                                 "returned false (unimplementable)");
     }
     reached_ = Stage::PostPlace;
     if (stage == Stage::PostPlace) return;
 
     // ---- Stage::PostRoute --------------------------------------------------
     bool is_flat = vpr_setup_.RouterOpts.flat_routing;
-    const Netlist<>& router_net_list = is_flat
-                                           ? (const Netlist<>&)g_vpr_ctx.atom().netlist()
-                                           : (const Netlist<>&)g_vpr_ctx.clustering().clb_nlist;
+    const RoutingNetlist router_net_list = make_routing_netlist(is_flat);
     RouteStatus route_status = vpr_route_flow(router_net_list, vpr_setup_,
-                                              arch_, is_flat);
+                                              arch_);
     if (!route_status.success()) {
         throw std::runtime_error("VprRunStageFixture: vpr_route_flow did not "
                                  "succeed (channel width too low or routing "

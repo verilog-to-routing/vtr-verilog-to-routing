@@ -241,7 +241,9 @@ def vtr_command_argparser(prog=None):
         default=False,
         action="store_true",
         help="Runs the flow with valgrind with the following options (--leak-check=full,"
-        + " --errors-for-leak-kinds=none, --error-exitcode=1, --track-origins=yes)",
+        + " --suppressions=vpr/valgrind.supp, --error-exitcode=1, --track-origins=yes,"
+        + " --log-file=valgrind.log, --error-limit=no). Memory leaks are errors only for VPR;"
+        + " all other tools are also run with --errors-for-leak-kinds=none.",
     )
     #
     # ABC arguments

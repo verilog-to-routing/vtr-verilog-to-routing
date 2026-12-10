@@ -1,12 +1,14 @@
 #pragma once
 
+#include <array>
+
 #include "clustered_netlist_utils.h"
-#include "netlist.h"
+#include "net_pin_timing_invalidator_fwd.h"
+#include "routing_netlist.h"
 #include "tatum/TimingGraph.hpp"
 #include "tatum/TimingGraphFwd.hpp"
 #include "timing_info.h"
 #include "vtr_range.h"
-#include "move_transactions.h"
 
 #ifdef VPR_USE_TBB
 #include <tbb/concurrent_unordered_set.h>
@@ -15,74 +17,71 @@
 #endif
 
 /** Make NetPinTimingInvalidator a virtual class since it does nothing for the general case of non-incremental
- * timing updates. It should really be templated to not pay the cost for vtable lookups, but this is the
- * best approach without putting a template on every function which uses this machine. */
+ * timing updates. It should really be templated on the type of timing update to not pay the cost for vtable
+ * lookups, but this is the best approach without putting a template on every function which uses this machine.
+ *
+ * The invalidator is templated on the type of the IDs of the pins it invalidates, so it only accepts pins of
+ * the netlist it was built for: placement uses the invalidator of the pins of the clustered netlist
+ * (ClusterPinTimingInvalidator) and routing the invalidator of the pins of a routing netlist
+ * (RoutingPinTimingInvalidator). */
+template<typename PinId>
 class NetPinTimingInvalidator {
   public:
-    typedef vtr::Range<const tatum::EdgeId*> tedge_range;
     virtual ~NetPinTimingInvalidator() = default;
-    virtual tedge_range pin_timing_edges(ParentPinId /* pin */) const = 0;
-    virtual void invalidate_connection(ParentPinId /* pin */) = 0;
-    virtual void reset() = 0;
 
-    /**
-     * @brief Invalidates the connections affected by the specified block moves.
-     *
-     * All the connections recorded in blocks_affected.affected_pins have a proposed
-     * delay that differs from their committed connection_delay.
-     *
-     * Invalidate all the timing graph edges associated with these connections via
-     * the NetPinTimingInvalidator class.
-     */
-    void invalidate_affected_connections(const t_pl_blocks_to_be_moved& blocks_affected) {
-        // Invalidate timing graph edges affected by the move
-        for (ClusterPinId pin : blocks_affected.affected_pins) {
-            invalidate_connection(pin);
-        }
-    }
+    /** Invalidates all timing edges associated with the connection driving the specified pin.
+     * Is concurrently safe. */
+    virtual void invalidate_connection(PinId pin) = 0;
+
+    /** Resets invalidation state for this class
+     * Not concurrently safe! */
+    virtual void reset() = 0;
 };
 
 //Helper class for iterating through the timing edges associated with a particular
-//clustered netlist pin, and invalidating them.
+//pin of a netlist, and invalidating them.
 //
-//For efficiency, it pre-calculates and stores the mapping from ClusterPinId -> tatum::EdgeIds,
-//and tracks whether a particular ClusterPinId has been already invalidated (to avoid the expense
+//For efficiency, it pre-calculates and stores the mapping from the pins -> tatum::EdgeIds,
+//and tracks whether a particular pin has been already invalidated (to avoid the expense
 //of invalidating it multiple times)
-class IncrNetPinTimingInvalidator : public NetPinTimingInvalidator {
+template<typename PinId>
+class IncrNetPinTimingInvalidator : public NetPinTimingInvalidator<PinId> {
   public:
-    IncrNetPinTimingInvalidator(const Netlist<>& net_list,
-                                const ClusteredPinAtomPinsLookup& clb_atom_pin_lookup,
+    /**
+     * @brief Builds the invalidator of the pins of a netlist.
+     *
+     *  @param pins
+     *      All the pins of the netlist, in the order of their IDs.
+     *  @param pin_atom_pins
+     *      A function which returns the atom pins connected to a pin of the netlist.
+     *  @param atom_nlist
+     *      The atom netlist.
+     *  @param atom_lookup
+     *      The lookup between the atom pins and the nodes of the timing graph.
+     *  @param timing_info
+     *      The timing info whose delays are invalidated.
+     */
+    template<typename PinRange, typename PinAtomPinsFn>
+    IncrNetPinTimingInvalidator(PinRange pins,
+                                PinAtomPinsFn pin_atom_pins,
                                 const AtomNetlist& atom_nlist,
                                 const AtomLookup& atom_lookup,
-                                std::shared_ptr<TimingInfo> timing_info,
-                                bool is_flat)
+                                std::shared_ptr<TimingInfo> timing_info)
         : timing_info_(std::move(timing_info)) {
-
-        size_t num_pins = net_list.pins().size();
+        size_t num_pins = pins.size();
         pin_first_edge_.reserve(num_pins + 1); //Exact
         timing_edges_.reserve(num_pins + 1);   //Lower bound
-        for (ParentPinId pin_id : net_list.pins()) {
+        for (PinId pin : pins) {
+            VTR_ASSERT_SAFE(size_t(pin) == pin_first_edge_.size());
             pin_first_edge_.push_back(timing_edges_.size());
-            if (is_flat) {
-                tatum::EdgeId tedge = atom_pin_to_timing_edge(*timing_info_->timing_graph(), atom_nlist, atom_lookup, convert_to_atom_pin_id(pin_id));
+            for (const AtomPinId atom_pin : pin_atom_pins(pin)) {
+                tatum::EdgeId tedge = atom_pin_to_timing_edge(*timing_info_->timing_graph(), atom_nlist, atom_lookup, atom_pin);
 
                 if (!tedge) {
                     continue;
                 }
 
                 timing_edges_.push_back(tedge);
-            } else {
-                auto cluster_pin_id = convert_to_cluster_pin_id(pin_id);
-                auto atom_pins = clb_atom_pin_lookup.connected_atom_pins(cluster_pin_id);
-                for (const AtomPinId atom_pin : atom_pins) {
-                    tatum::EdgeId tedge = atom_pin_to_timing_edge(*timing_info_->timing_graph(), atom_nlist, atom_lookup, atom_pin);
-
-                    if (!tedge) {
-                        continue;
-                    }
-
-                    timing_edges_.push_back(tedge);
-                }
             }
         }
 
@@ -90,23 +89,15 @@ class IncrNetPinTimingInvalidator : public NetPinTimingInvalidator {
         timing_edges_.push_back(tatum::EdgeId::INVALID());
         pin_first_edge_.push_back(timing_edges_.size());
 
-        VTR_ASSERT(pin_first_edge_.size() == net_list.pins().size() + 1);
+        VTR_ASSERT(pin_first_edge_.size() == num_pins + 1);
     }
 
-    //Returns the set of timing edges associated with the specified cluster pin
-    tedge_range pin_timing_edges(ParentPinId pin) const {
-        int ipin = size_t(pin);
-        return vtr::make_range(&timing_edges_[pin_first_edge_[ipin]],
-                               &timing_edges_[pin_first_edge_[ipin + 1]]);
-    }
-
-    /** Invalidates all timing edges associated with the clustered netlist connection
-     * driving the specified pin.
+    /** Invalidates all timing edges associated with the connection driving the specified pin.
      * Is concurrently safe. */
-    void invalidate_connection(ParentPinId pin) {
+    void invalidate_connection(PinId pin) override {
         if (invalidated_pins_.count(pin)) return; //Already invalidated
 
-        for (tatum::EdgeId edge : pin_timing_edges(pin)) {
+        for (tatum::EdgeId edge : pin_timing_edges_(pin)) {
             timing_info_->invalidate_delay(edge);
         }
 
@@ -115,8 +106,18 @@ class IncrNetPinTimingInvalidator : public NetPinTimingInvalidator {
 
     /** Resets invalidation state for this class
      * Not concurrently safe! */
-    void reset() {
+    void reset() override {
         invalidated_pins_.clear();
+    }
+
+  private:
+    typedef vtr::Range<const tatum::EdgeId*> tedge_range;
+
+    /// @brief Returns the set of timing edges associated with the specified pin
+    tedge_range pin_timing_edges_(PinId pin) const {
+        size_t pin_index = size_t(pin);
+        return vtr::make_range(&timing_edges_[pin_first_edge_[pin_index]],
+                               &timing_edges_[pin_first_edge_[pin_index + 1]]);
     }
 
   private:
@@ -155,42 +156,76 @@ class IncrNetPinTimingInvalidator : public NetPinTimingInvalidator {
     /** Cache for invalidated pins. Use concurrent set when TBB is turned on, since the
      * invalidator may be shared between threads */
 #ifdef VPR_USE_TBB
-    tbb::concurrent_unordered_set<ParentPinId> invalidated_pins_;
+    tbb::concurrent_unordered_set<PinId> invalidated_pins_;
 #else
-    vtr::vec_id_set<ParentPinId> invalidated_pins_;
+    vtr::vec_id_set<PinId> invalidated_pins_;
 #endif
 };
 
 /** NetPinTimingInvalidator is only a rube goldberg machine when incremental timing analysis
  * is disabled, since timing_info->invalidate_delay does nothing. Use this class when incremental
  * STA is disabled. */
-class NoopNetPinTimingInvalidator : public NetPinTimingInvalidator {
+template<typename PinId>
+class NoopNetPinTimingInvalidator : public NetPinTimingInvalidator<PinId> {
   public:
-    tedge_range pin_timing_edges(ParentPinId /* pin */) const {
-        return vtr::make_range((const tatum::EdgeId*)nullptr, (const tatum::EdgeId*)nullptr);
+    void invalidate_connection(PinId /* pin */) override {
     }
 
-    void invalidate_connection(ParentPinId /* pin */) {
-    }
-
-    void reset() {
+    void reset() override {
     }
 };
 
-/** Make a NetPinTimingInvalidator depending on update_type. Will return a NoopInvalidator if it's not INCREMENTAL. */
-inline std::unique_ptr<NetPinTimingInvalidator> make_net_pin_timing_invalidator(
+/** Make a ClusterPinTimingInvalidator for the pins of the clustered netlist depending on update_type.
+ * Will return a NoopInvalidator if it's not INCREMENTAL. */
+inline std::unique_ptr<ClusterPinTimingInvalidator> make_net_pin_timing_invalidator(
     e_timing_update_type update_type,
-    const Netlist<>& net_list,
+    const ClusteredNetlist& clb_nlist,
     const ClusteredPinAtomPinsLookup& clb_atom_pin_lookup,
     const AtomNetlist& atom_nlist,
     const AtomLookup& atom_lookup,
-    const std::shared_ptr<TimingInfo>& timing_info,
-    bool is_flat) {
+    const std::shared_ptr<TimingInfo>& timing_info) {
     if (update_type == e_timing_update_type::FULL || update_type == e_timing_update_type::AUTO) {
-        return std::make_unique<NoopNetPinTimingInvalidator>();
+        return std::make_unique<NoopNetPinTimingInvalidator<ClusterPinId>>();
     } else {
         VTR_ASSERT(update_type == e_timing_update_type::INCREMENTAL);
-        return std::make_unique<IncrNetPinTimingInvalidator>(net_list, clb_atom_pin_lookup, atom_nlist,
-                                                             atom_lookup, timing_info, is_flat);
+
+        // A pin of the clustered netlist is connected to the atom pins given by the lookup
+        auto pin_atom_pins = [&](ClusterPinId pin) {
+            return clb_atom_pin_lookup.connected_atom_pins(pin);
+        };
+        return std::make_unique<IncrNetPinTimingInvalidator<ClusterPinId>>(clb_nlist.pins(), pin_atom_pins,
+                                                                           atom_nlist, atom_lookup, timing_info);
+    }
+}
+
+/** Make a RoutingPinTimingInvalidator for the pins of a routing netlist depending on update_type.
+ * Will return a NoopInvalidator if it's not INCREMENTAL. */
+inline std::unique_ptr<RoutingPinTimingInvalidator> make_net_pin_timing_invalidator(
+    e_timing_update_type update_type,
+    const RoutingNetlist& net_list,
+    const ClusteredPinAtomPinsLookup& clb_atom_pin_lookup,
+    const AtomNetlist& atom_nlist,
+    const AtomLookup& atom_lookup,
+    const std::shared_ptr<TimingInfo>& timing_info) {
+    if (update_type == e_timing_update_type::FULL || update_type == e_timing_update_type::AUTO) {
+        return std::make_unique<NoopNetPinTimingInvalidator<RoutingPinId>>();
+    } else {
+        VTR_ASSERT(update_type == e_timing_update_type::INCREMENTAL);
+
+        if (net_list.is_flat()) {
+            // A pin of a flat routing netlist is an atom pin
+            auto pin_atom_pins = [&](RoutingPinId pin) {
+                return std::array<AtomPinId, 1>{net_list.atom_pin(pin)};
+            };
+            return std::make_unique<IncrNetPinTimingInvalidator<RoutingPinId>>(net_list.pins(), pin_atom_pins,
+                                                                               atom_nlist, atom_lookup, timing_info);
+        } else {
+            // A pin of a non-flat routing netlist is a pin of the clustered netlist
+            auto pin_atom_pins = [&](RoutingPinId pin) {
+                return clb_atom_pin_lookup.connected_atom_pins(net_list.cluster_pin(pin));
+            };
+            return std::make_unique<IncrNetPinTimingInvalidator<RoutingPinId>>(net_list.pins(), pin_atom_pins,
+                                                                               atom_nlist, atom_lookup, timing_info);
+        }
     }
 }
