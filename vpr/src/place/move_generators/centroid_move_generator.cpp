@@ -173,7 +173,7 @@ void CentroidMoveGenerator::initialize_noc_groups(size_t high_fanout_net) {
             }
 
             // iterate over all low fanout nets of the current block to find its unvisited neighbors
-            for (ClusterPinId pin_id : cluster_ctx.clb_nlist.block_routed_pins(current_block_id)) {
+            for (ClusterPinId pin_id : cluster_ctx.clb_nlist.block_non_ignored_pins(current_block_id)) {
                 ClusterNetId net_id = cluster_ctx.clb_nlist.pin_net(pin_id);
 
                 if (cluster_ctx.clb_nlist.net_sinks(net_id).size() >= high_fanout_net) {
@@ -181,7 +181,7 @@ void CentroidMoveGenerator::initialize_noc_groups(size_t high_fanout_net) {
                 }
 
                 if (cluster_ctx.clb_nlist.pin_type(pin_id) == PinType::DRIVER) {
-                    for (ClusterPinId sink_pin_id : cluster_ctx.clb_nlist.net_routed_sinks(net_id)) {
+                    for (ClusterPinId sink_pin_id : cluster_ctx.clb_nlist.net_non_ignored_sinks(net_id)) {
                         ClusterBlockId sink_block_id = cluster_ctx.clb_nlist.pin_block(sink_pin_id);
                         if (!block_visited[sink_block_id]) {
                             block_visited[sink_block_id] = true;
@@ -217,7 +217,7 @@ t_pl_loc CentroidMoveGenerator::calculate_centroid_loc_(ClusterBlockId b_from,
     VTR_ASSERT(from_block_layer_num != UNDEFINED);
 
     //iterate over the from block pins
-    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.block_routed_pins(b_from)) {
+    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.block_non_ignored_pins(b_from)) {
         ClusterNetId net_id = cluster_ctx.clb_nlist.pin_net(pin_id);
 
         /* Ignore the special case nets which only connects a block to itself  *
@@ -233,7 +233,7 @@ t_pl_loc CentroidMoveGenerator::calculate_centroid_loc_(ClusterBlockId b_from,
 
         //if the pin is driver iterate over all the sinks
         if (cluster_ctx.clb_nlist.pin_type(pin_id) == PinType::DRIVER) {
-            for (ClusterPinId sink_pin_id : cluster_ctx.clb_nlist.net_routed_sinks(net_id)) {
+            for (ClusterPinId sink_pin_id : cluster_ctx.clb_nlist.net_non_ignored_sinks(net_id)) {
                 /* Ignore if one of the sinks is the block itself      *
                  * This case rarely happens but causes QoR degradation */
                 if (pin_id == sink_pin_id)

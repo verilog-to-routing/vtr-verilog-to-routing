@@ -426,8 +426,8 @@ typename Netlist<BlockId, PortId, PinId, NetId>::pin_range Netlist<BlockId, Port
 }
 
 template<typename BlockId, typename PortId, typename PinId, typename NetId>
-size_t Netlist<BlockId, PortId, PinId, NetId>::net_num_routed_sinks(const NetId net_id) const {
-    return std::ranges::distance(net_routed_sinks(net_id));
+size_t Netlist<BlockId, PortId, PinId, NetId>::net_num_non_ignored_sinks(const NetId net_id) const {
+    return std::ranges::distance(net_non_ignored_sinks(net_id));
 }
 
 template<typename BlockId, typename PortId, typename PinId, typename NetId>

@@ -586,7 +586,7 @@ void print_wirelen_prob_dist(const RoutingNetlist& net_list) {
              *  only 0.1 to prob_dist[1].                                          */
 
             // The ignored sinks of a routed net are not routed and add no length
-            int num_sinks = cluster_ctx.clb_nlist.net_num_routed_sinks(net_id);
+            int num_sinks = cluster_ctx.clb_nlist.net_num_non_ignored_sinks(net_id);
             VTR_ASSERT(num_sinks > 0);
 
             two_point_length = (float)length / (float)(num_sinks);

@@ -69,7 +69,7 @@ e_create_move MedianMoveGenerator::propose_move(t_pl_blocks_to_be_moved& blocks_
     bool skip_net;
 
     //iterate over block pins
-    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.block_routed_pins(b_from)) {
+    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.block_non_ignored_pins(b_from)) {
         ClusterNetId net_id = cluster_ctx.clb_nlist.pin_net(pin_id);
         /* To speed up the calculation, we found it is useful to ignore high fanout nets.
          * Especially that in most cases, these high fanout nets are scattered in many locations of
@@ -209,7 +209,7 @@ void MedianMoveGenerator::get_bb_from_scratch_excluding_block(ClusterNetId net_i
         first_block = true;
     }
 
-    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.net_routed_sinks(net_id)) {
+    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.net_non_ignored_sinks(net_id)) {
         ClusterBlockId sink_block_id = cluster_ctx.clb_nlist.pin_block(pin_id);
 
         if (sink_block_id == moving_block_id) {

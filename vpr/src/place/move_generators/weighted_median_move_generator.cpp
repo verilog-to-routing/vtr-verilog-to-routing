@@ -68,7 +68,7 @@ e_create_move WeightedMedianMoveGenerator::propose_move(t_pl_blocks_to_be_moved&
     layer_coord.clear();
 
     //iterate over block pins
-    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.block_routed_pins(b_from)) {
+    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.block_non_ignored_pins(b_from)) {
         ClusterNetId net_id = cluster_ctx.clb_nlist.pin_net(pin_id);
         if (int(cluster_ctx.clb_nlist.net_pins(net_id).size()) > placer_opts.place_high_fanout_net)
             continue;

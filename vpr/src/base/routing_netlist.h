@@ -222,17 +222,17 @@ class RoutingNetlist {
         return pin_range(pins_of_net.begin() + 1, pins_of_net.end());
     }
 
-    /// @brief Returns a view over the sinks of a net which are routed (not ignored).
-    auto net_routed_sinks(RoutingNetId net_id) const {
+    /// @brief Returns a view over the sinks of a net which are not ignored.
+    auto net_non_ignored_sinks(RoutingNetId net_id) const {
         return net_sinks(net_id) | std::views::filter([this](RoutingPinId pin_id) { return !pin_is_ignored(pin_id); });
     }
 
-    /// @brief Returns the number of sinks of a net which are routed (not ignored); walks the sinks.
-    size_t net_num_routed_sinks(RoutingNetId net_id) const {
+    /// @brief Returns the number of sinks of a net which are not ignored; walks the sinks.
+    size_t net_num_non_ignored_sinks(RoutingNetId net_id) const {
         if (is_flat()) {
-            return atom_nlist_.net_num_routed_sinks(atom_net(net_id));
+            return atom_nlist_.net_num_non_ignored_sinks(atom_net(net_id));
         }
-        return clb_nlist_.net_num_routed_sinks(cluster_net(net_id));
+        return clb_nlist_.net_num_non_ignored_sinks(cluster_net(net_id));
     }
 
     /// @brief Returns the pin at the given index of a net (0 is the driver).

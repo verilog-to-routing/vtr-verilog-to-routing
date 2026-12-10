@@ -771,7 +771,7 @@ bool route_budgets::increase_min_budgets_if_struggling(float delay_increment,
         if (std::abs(d_slack) < std::abs(negative_hold_slacks.front() * PERCENT_CHANGE_THRESHOLD) && negative_hold_slacks.front() != 0) {
             /*Increase the budgets by a delay increment when the congested times is high enough*/
             for (auto net_id : net_list_.nets()) {
-                for (RoutingPinId pin_id : net_list_.net_routed_sinks(net_id)) {
+                for (RoutingPinId pin_id : net_list_.net_non_ignored_sinks(net_id)) {
                     int ipin = net_list_.pin_net_index(pin_id);
                     // For now, if there is any negative hold slack increase the budget of the pin
                     // TODO look into smartly increasing budgets using calculated hold slack
@@ -993,7 +993,7 @@ void route_budgets::enable_rcv_on_hold_violations(std::shared_ptr<SetupHoldTimin
         // Don't do anything to global/ignored nets
         if (net_list_.net_is_ignored(net_id)) continue;
 
-        for (RoutingPinId pin_id : net_list_.net_routed_sinks(net_id)) {
+        for (RoutingPinId pin_id : net_list_.net_non_ignored_sinks(net_id)) {
             int ipin = net_list_.pin_net_index(pin_id);
             AtomPinId atom_pin;
             float hold_slack = calculate_clb_pin_slack(net_id, ipin, timing_info, netlist_pin_lookup, HOLD, atom_pin);

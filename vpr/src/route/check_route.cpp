@@ -198,11 +198,11 @@ void check_route(const RoutingNetlist& net_list,
             }
         }
 
-        if (num_sinks != net_list.net_num_routed_sinks(net_id)) {
+        if (num_sinks != net_list.net_num_non_ignored_sinks(net_id)) {
             VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
                             "in check_route: net %zu (%s) has %zu SINKs (expected %zu).\n",
                             size_t(net_id), net_list.net_name(net_id).c_str(),
-                            num_sinks, net_list.net_num_routed_sinks(net_id));
+                            num_sinks, net_list.net_num_non_ignored_sinks(net_id));
         }
 
         for (size_t ipin = 0; ipin < net_list.net_pins(net_id).size(); ipin++) {

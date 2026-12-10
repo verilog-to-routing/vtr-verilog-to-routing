@@ -34,7 +34,7 @@ void setup_net(int itry,
     // otherwise, we incrementally reroute by reusing legal parts of the previous iteration.
     // ripup_for_skew forces a full rip-up when the low-skew clock algorithm has just loaded
     // new per-connection delay budgets for this net.
-    if (int(net_list.net_num_routed_sinks(net_id)) < router_opts.min_incremental_reroute_fanout || itry == 1 || ripup_high_fanout_nets || ripup_for_skew) {
+    if (int(net_list.net_num_non_ignored_sinks(net_id)) < router_opts.min_incremental_reroute_fanout || itry == 1 || ripup_high_fanout_nets || ripup_for_skew) {
         profiling::net_rerouted();
 
         /* rip up the whole net */

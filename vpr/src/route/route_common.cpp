@@ -70,9 +70,9 @@ static void adjust_one_rr_occ_and_acc_cost(RRNodeId inode, int add_or_sub, float
 static vtr::vector<RoutingNetId, uint8_t> load_is_clock_net(const RoutingNetlist& net_list,
                                                             const LogicalModels& models);
 
-/** @brief Returns true if a routed sink drives a non-I/O clock pin or the net originates from a clock-generator port. */
-static bool is_clock_net_on_routed_sinks(const RoutingNetlist& net_list,
-                                         RoutingNetId net_id);
+/** @brief Returns true if a non-ignored sink drives a non-I/O clock pin or the net originates from a clock-generator port. */
+static bool is_clock_net_on_non_ignored_sinks(const RoutingNetlist& net_list,
+                                              RoutingNetId net_id);
 
 /**
  * @brief If a bounding box crosses an interposer cut, expand it to
@@ -619,19 +619,19 @@ static vtr::vector<RoutingNetId, uint8_t> load_is_clock_net(const RoutingNetlist
     std::set<AtomNetId> clock_nets = find_netlist_physical_clock_nets(atom_ctx.netlist(), models);
 
     for (RoutingNetId net_id : net_list.nets()) {
-        if (net_list.net_is_ignored(net_id) || net_list.net_num_routed_sinks(net_id) == net_list.net_sinks(net_id).size()) {
+        if (net_list.net_is_ignored(net_id) || net_list.net_num_non_ignored_sinks(net_id) == net_list.net_sinks(net_id).size()) {
             is_clock_net[net_id] = clock_nets.contains(net_list.atom_net(net_id));
         } else {
             // The ignored sinks of a net which is routed do not make it a clock net
-            is_clock_net[net_id] = is_clock_net_on_routed_sinks(net_list, net_id);
+            is_clock_net[net_id] = is_clock_net_on_non_ignored_sinks(net_list, net_id);
         }
     }
 
     return is_clock_net;
 }
 
-static bool is_clock_net_on_routed_sinks(const RoutingNetlist& net_list,
-                                         RoutingNetId net_id) {
+static bool is_clock_net_on_non_ignored_sinks(const RoutingNetlist& net_list,
+                                              RoutingNetId net_id) {
     const AtomNetlist& atom_nlist = g_vpr_ctx.atom().netlist();
 
     // The driver is on a clock-generator port
@@ -643,8 +643,8 @@ static bool is_clock_net_on_routed_sinks(const RoutingNetlist& net_list,
         }
     }
 
-    // A routed sink reaches a clock pin
-    for (RoutingPinId pin_id : net_list.net_routed_sinks(net_id)) {
+    // A non-ignored sink reaches a clock pin
+    for (RoutingPinId pin_id : net_list.net_non_ignored_sinks(net_id)) {
         std::vector<AtomPinId> sink_atom_pins;
         if (net_list.is_flat()) {
             sink_atom_pins.push_back(net_list.atom_pin(pin_id));
