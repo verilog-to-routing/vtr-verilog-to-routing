@@ -1,6 +1,7 @@
 #pragma once
 
 #include "move_generator.h"
+#include "noc_data_types.h"
 
 class PlaceMacros;
 

@@ -18,6 +18,7 @@
 #include <vector>
 #include <queue>
 #include <cmath>
+#include <iostream>
 
 #include "vpr_context.h"
 #include "vtr_assert.h"

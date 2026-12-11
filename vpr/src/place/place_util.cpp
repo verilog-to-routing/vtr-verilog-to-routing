@@ -264,6 +264,14 @@ bool macro_can_be_placed(const t_pl_macro& pl_macro,
             }
         }
     }
+
+    // The dedicated direct links between members (e.g. a carry chain) must not be split by a
+    // <direct_cut>. This is a property of the position only, so it is checked whatever
+    // check_all_legality is.
+    if (mac_can_be_placed && macro_spans_direct_cut(pl_macro, head_pos, device_ctx.grid)) {
+        mac_can_be_placed = false;
+    }
+
     return mac_can_be_placed;
 }
 

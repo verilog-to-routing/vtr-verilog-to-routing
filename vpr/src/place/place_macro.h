@@ -127,6 +127,7 @@
 
 class AtomLookup;
 class AtomNetlist;
+class DeviceGrid;
 
 /**
  * @struct t_pl_macro_member
@@ -139,9 +140,32 @@ struct t_pl_macro_member {
     t_pl_offset offset;
 };
 
+/**
+ * @struct t_pl_macro_direct_link
+ * @brief A dedicated <direct> link between two members of a placement macro.
+ *
+ * The link only exists where no <direct_cut> of the direct separates the two members,
+ * so every position where a macro may be placed must keep all its links uncut.
+ * The members are referred to by their index in t_pl_macro::members, so their offsets
+ * are only stored once, in the members themselves.
+ */
+struct t_pl_macro_direct_link {
+    ///@brief Index (in t_pl_macro::members) of the member that drives the link.
+    size_t from_member_idx = 0;
+    ///@brief Index (in t_pl_macro::members) of the member that receives the link.
+    size_t to_member_idx = 0;
+    ///@brief Index of the <direct> (in t_arch::directs) that implements the link.
+    int direct_idx = UNDEFINED;
+};
+
 struct t_pl_macro {
     ///@brief A vector of blocks in this macro [0:num_macro-1].
     std::vector<t_pl_macro_member> members;
+
+    ///@brief The direct links between members that must not be split by a <direct_cut>.
+    ///       For a macro built from a direct, these link each member to the next one. A
+    ///       relative placement macro holds the links of the chains it absorbed.
+    std::vector<t_pl_macro_direct_link> direct_links;
 
     ///@brief The relative placement macro this macro was built from; invalid
     ///       if the macro was derived from the architecture's direct connections.
@@ -301,3 +325,13 @@ class PlaceMacros {
     void alloc_and_load_idirect_from_blk_pin_(const std::vector<t_direct_inf>& directs,
                                               const std::vector<t_physical_tile_type>& physical_tile_types);
 };
+
+/**
+ * @brief Returns true if placing the macro with its head at head_pos would split one of
+ *        its direct links with a <direct_cut>.
+ *
+ * Every direct link of the macro (t_pl_macro::direct_links) is checked between the
+ * locations head_pos + offset of its two members. Returns false quickly if the device has no direct cuts.
+ * Member locations need not be on the grid: only their coordinates are compared to the cut lines.
+ */
+bool macro_spans_direct_cut(const t_pl_macro& pl_macro, const t_pl_loc& head_pos, const DeviceGrid& grid);

@@ -32,6 +32,7 @@
 #include <optional>
 #include <queue>
 #include <vector>
+#include <cstring>
 
 #ifdef VERBOSE
 void print_clb_placement(const char* fname);

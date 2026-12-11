@@ -30,6 +30,7 @@
 #include "route_budgets.h"
 #include "vtr_memory.h"
 #include "vtr_time.h"
+#include "timing_util.h"
 
 #define SHORT_PATH_EXP 0.5
 

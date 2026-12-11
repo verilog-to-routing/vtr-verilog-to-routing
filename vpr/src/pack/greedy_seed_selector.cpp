@@ -11,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <vector>
+#include <cstring>
 #include "PreClusterTimingManager.h"
 #include "atom_netlist.h"
 #include "cluster_legalizer.h"

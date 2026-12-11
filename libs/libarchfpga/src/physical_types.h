@@ -257,9 +257,43 @@ typedef enum e_power_estimation_method_ t_power_estimation_method;
 /* FPGA grid layout data types                                                                   */
 /*************************************************************************************************/
 
+/**
+ * @brief Parsed information of a <direct_cut> tag.
+ *
+ * A direct cut removes the links of the listed <direct> connections that cross a
+ * horizontal or vertical grid line. All other connectivity (tiles, pins, general
+ * routing and other directs) is unchanged. As for interposer cuts, a cut at `loc = c`
+ * lies between rows (or columns) c and c + 1.
+ *
+ * The position strings are formulas evaluated when the device grid is built, since
+ * W and H are only known then. See DeviceGrid for the resolved cut lines.
+ */
+struct t_direct_cut_inf {
+    /// Names of the <direct> entries whose links this cut removes.
+    std::vector<std::string> direct_names;
+    /// Indices into t_arch::directs of the entries in direct_names. Resolved, and checked
+    /// to exist, once both the <layout> and the <directlist> have been read.
+    std::vector<int> direct_indices;
+    /// Orientation of the cut line: VERT for an `x` cut, HORZ for a `y` cut.
+    e_interposer_cut_type dim;
+    /// Formula for the position of the (first) cut line.
+    std::string loc;
+    /// Formula for the distance between repeated cut lines; empty if the cut is not repeated.
+    std::string repeat;
+    /// Formula for the first position (inclusive) along the cut line where the cut applies.
+    std::string along_start;
+    /// Formula for the last position (inclusive) along the cut line where the cut applies.
+    std::string along_end;
+    /// Formula for the period of the [along_start, along_end] range along the line; empty if not repeated.
+    std::string along_repeat;
+    /// Line of the <direct_cut> tag in the architecture file, for error messages.
+    int line = -1;
+};
+
 struct t_layer_def {
     std::vector<t_grid_loc_def> loc_defs;              ///< List of block location definitions for this layer specification
     std::vector<t_interposer_cut_inf> interposer_cuts; ///< List of interposer cuts in this layer
+    std::vector<t_direct_cut_inf> direct_cuts;         ///< List of direct cuts (dedicated direct links removed across a line) in this layer
 };
 
 struct t_grid_def {
