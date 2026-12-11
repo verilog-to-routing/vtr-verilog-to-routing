@@ -1,7 +1,7 @@
 /**
  * @file sync_netlists_to_routing_flat.cpp
  *
- * @brief Implementation for \see sync_netlists_to_routing_flat().
+ * @brief Implementation of sync_netlists_to_routing_flat().
  */
 
 #include "clustered_netlist_fwd.h"
@@ -43,20 +43,33 @@ static std::string describe_bus_mux_pin(const t_pb_graph_pin* pin, AtomNetId net
  */
 static ClusterPortId get_or_create_port(ClusteredNetlist& clb_netlist, ClusterBlockId clb, const t_pb_graph_pin* pb_graph_pin);
 
-/** Get intra-cluster connections from a given RouteTree. Output <source, sink> pairs to \p out_connections . */
+/**
+ * @brief Collect intra-cluster connections from a route tree.
+ *
+ * @param out_connections Vector to append (source, sink) RR node pairs to.
+ */
 static void get_intra_cluster_connections(const RouteTree& tree, std::vector<std::pair<RRNodeId, RRNodeId>>& out_connections);
 
-/** Rudimentary intra-cluster router between two pb_graph pins.
- * This is needed because the flat router compresses the RRG reducing singular paths into nodes.
- * We need to unpack it to get valid packing results, which is the purpose of this simple BFS router.
- * Outputs the path to the pb_routes field of \p out_pb . */
+/**
+ * @brief Expand a flat-routed connection into an intra-cluster path in out_pb's pb_route.
+ *
+ * The flat router compresses paths in the RRG into nodes. Use a breadth-first search to recover
+ * the path.
+ *
+ * @param out_pb CLB whose intra-cluster routing is updated.
+ */
 static void route_intra_cluster_conn(const t_pb_graph_pin* source_pin, const t_pb_graph_pin* sink_pin, AtomNetId net_id, t_pb* out_pb);
 
-/** Rebuild the pb.pb_routes struct for each cluster block from flat routing results.
- * The pb_routes struct holds all intra-cluster routing. */
+/**
+ * @brief Rebuild each CLB's pb_route from flat routing results.
+ *
+ * Nets without route trees keep their existing intra-cluster routing.
+ */
 static void sync_pb_routes_to_routing(void);
 
-/** Rebuild ClusteredNetlist from flat routing results, since some nets can move in/out of a block after routing. */
+/**
+ * @brief Rebuild ClusteredNetlist from flat routing results, since nets can move into or out of a block.
+ */
 static void sync_clustered_netlist_to_routing(void);
 
 /** Rebuild atom_lookup.atom_pin_pb_graph_pin and pb.atom_pin_bit_index from flat routing results.
@@ -186,18 +199,14 @@ static void sync_pb_routes_to_routing(void) {
     ClusteringContext& cluster_ctx = g_vpr_ctx.mutable_clustering();
     const RRGraphView& rr_graph = device_ctx.rr_graph;
 
-    /* Clear out existing pb_routes: they were made by the intra cluster router and are invalid now */
+    // Clear pb_route entries that will be rebuilt from the flat routing results.
     for (ClusterBlockId clb_blk_id : cluster_ctx.clb_nlist.blocks()) {
-        /* Don't erase entries for nets without routing in place (clocks, globals...) */
+        // Preserve intra-cluster routing for nets without route trees.
         std::vector<int> pins_to_erase;
         t_pb_routes& pb_routes = cluster_ctx.clb_nlist.block_pb(clb_blk_id)->pb_route;
         for (auto& [pin, pb_route] : pb_routes) {
-            /* 
-             * Given that this function is called when flat routing is enabled,
-             * we can safely assume that the route trees are those of the atom nets.
-             */
+            // Flat routing uses atom net route trees.
             if (!get_route_tree_from_atom_net_id(pb_route.atom_net_id)) {
-                /* No route tree: no routing in place, it is global or clock */
                 continue;
             }
             pins_to_erase.push_back(pin);
