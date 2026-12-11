@@ -71,11 +71,16 @@ static vtr::vector<RoutingNetId, uint8_t> load_is_clock_net(const RoutingNetlist
                                                             const LogicalModels& models);
 
 /**
- * @brief Checks whether a net is driven by a clock-generator port or
- * has at least one non-ignored sink connected to a non-I/O clock pin.
+ * @brief Determines whether a net with both ignored and non-ignored sinks
+ * should be treated as a clock net by the router.
+ *
+ * Returns true if the net is driven by a clock-generator port or if
+ * any of its non-ignored sinks drives a clock pin on a non-I/O primitive.
+ *
+ * In flat routing, the sink pins are atom pins. In clustered routing,
+ * we examine the atom pins connected to each non-ignored cluster sink pin.
  *
  * @param net_id The ID of a non-ignored net with at least one ignored sink.
- * @return True if either condition is met, false otherwise.
  */
 static bool is_clock_net_on_non_ignored_sinks(const RoutingNetlist& net_list,
                                               RoutingNetId net_id);
