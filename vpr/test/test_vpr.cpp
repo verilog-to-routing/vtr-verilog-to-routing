@@ -8,6 +8,7 @@
 #include "vpr_api.h"
 #include "echo_files.h"
 #include <cstring>
+#include <fstream>
 #include <random>
 #include <vector>
 
@@ -398,6 +399,164 @@ TEST_CASE("read_rr_edge_override", "[vpr]") {
 
             vpr_free_all(arch, vpr_setup);
         }
+    }
+}
+
+// An edge whose delay is overridden gets a new switch. Its metadata is keyed by
+// (source node, sink node, switch), so it must be re-keyed to the new switch,
+// both in memory and when the overridden RR graph is written out.
+TEST_CASE("read_rr_edge_override_keeps_edge_metadata", "[vpr]") {
+    const std::string rr_graph_filename = "test_read_rr_edge_override_metadata.xml";
+    const std::string overridden_rr_graph_filename = "test_read_rr_edge_override_metadata_overridden.xml";
+    const std::string rr_edge_override_filename = "test_read_rr_edge_override_metadata.txt";
+    // No switch in the architecture has this delay, so the override creates a new switch
+    constexpr float kOverrideTdel = 1.234e-11f;
+
+    RRNodeId src_inode = RRNodeId::INVALID();
+    RRNodeId sink_inode = RRNodeId::INVALID();
+    short orig_switch_id = -1;
+
+    { // Generate an RR graph, attach metadata to one edge and write it out
+        t_vpr_setup vpr_setup;
+        t_arch arch;
+        t_options options;
+        const char* argv[] = {
+            "test_vpr",
+            kArchFile,
+            "wire.eblif",
+            "--route_chan_width",
+            "100"};
+        vpr_init(sizeof(argv) / sizeof(argv[0]), argv, &options, &vpr_setup, &arch);
+        vpr_setup.RouterOpts.read_rr_edge_metadata = true;
+        vpr_create_device(vpr_setup, arch);
+
+        const DeviceContext& device_ctx = g_vpr_ctx.device();
+        DeviceContext& mutable_device_ctx = g_vpr_ctx.mutable_device();
+        const RRGraphView& rr_graph = device_ctx.rr_graph;
+        bool echo_enabled = getEchoEnabled() && isEchoFileEnabled(E_ECHO_RR_GRAPH_INDEXED_DATA);
+        const char* echo_file_name = getEchoFileName(E_ECHO_RR_GRAPH_INDEXED_DATA);
+
+        for (const RRNodeId inode : rr_graph.nodes()) {
+            if ((rr_graph.node_type(inode) == e_rr_type::CHANX || rr_graph.node_type(inode) == e_rr_type::CHANY) && rr_graph.num_edges(inode) > 0) {
+                src_inode = inode;
+                break;
+            }
+        }
+        REQUIRE(src_inode.is_valid());
+        sink_inode = rr_graph.edge_sink_node(src_inode, 0);
+        orig_switch_id = rr_graph.edge_switch(src_inode, 0);
+
+        vpr::add_rr_edge_metadata(mutable_device_ctx.rr_graph_builder.rr_edge_metadata(),
+                                  size_t(src_inode), size_t(sink_inode), orig_switch_id,
+                                  "fasm_features", "test edge", device_ctx.arch);
+
+        write_rr_graph(&mutable_device_ctx.rr_graph_builder,
+                       &mutable_device_ctx.rr_graph,
+                       device_ctx.physical_tile_types,
+                       &mutable_device_ctx.rr_indexed_data,
+                       mutable_device_ctx.rr_rc_data,
+                       device_ctx.grid,
+                       device_ctx.arch_switch_inf,
+                       device_ctx.arch,
+                       &mutable_device_ctx.chan_width,
+                       rr_graph_filename.c_str(),
+                       echo_enabled,
+                       echo_file_name,
+                       vpr_setup.RouterOpts.route_verbosity,
+                       false,
+                       vpr_setup.RouterOpts.device_model_warnings);
+        vpr_free_all(arch, vpr_setup);
+    }
+
+    {
+        std::ofstream override_file(rr_edge_override_filename);
+        override_file << "(" << size_t(src_inode) << ", " << size_t(sink_inode) << ") " << kOverrideTdel << "\n";
+    }
+
+    // Returns the metadata value of the edge from src_inode to sink_inode, or nullptr if it has none
+    auto find_edge_metadata = [&](const t_arch& arch) -> const t_metadata_value* {
+        const DeviceContext& device_ctx = g_vpr_ctx.device();
+        const RREdgeId edge = device_ctx.rr_graph.rr_nodes().edge_id(src_inode, sink_inode);
+        REQUIRE(edge.is_valid());
+        return vpr::rr_edge_metadata(device_ctx.rr_graph_builder,
+                                     size_t(src_inode), size_t(sink_inode),
+                                     device_ctx.rr_graph.edge_switch(edge),
+                                     arch.strings.intern_string("fasm_features"));
+    };
+
+    { // Override the edge's delay: the metadata must follow the edge to its new switch
+        t_vpr_setup vpr_setup;
+        t_arch arch;
+        t_options options;
+        const char* argv[] = {
+            "test_vpr",
+            kArchFile,
+            "wire.eblif",
+            "--route_chan_width",
+            "100",
+            "--read_rr_graph",
+            rr_graph_filename.c_str(),
+            "--read_rr_edge_override",
+            rr_edge_override_filename.c_str()};
+        vpr_init(sizeof(argv) / sizeof(argv[0]), argv, &options, &vpr_setup, &arch);
+        vpr_setup.RouterOpts.read_rr_edge_metadata = true;
+        vpr_create_device(vpr_setup, arch);
+
+        const DeviceContext& device_ctx = g_vpr_ctx.device();
+        DeviceContext& mutable_device_ctx = g_vpr_ctx.mutable_device();
+        const RRGraphView& rr_graph = device_ctx.rr_graph;
+
+        // The override must have moved the edge to another switch
+        const RREdgeId edge = rr_graph.rr_nodes().edge_id(src_inode, sink_inode);
+        REQUIRE(edge.is_valid());
+        REQUIRE(rr_graph.edge_switch(edge) != orig_switch_id);
+        REQUIRE(rr_graph.rr_switch_inf((RRSwitchId)rr_graph.edge_switch(edge)).Tdel_max == kOverrideTdel);
+
+        const t_metadata_value* value = find_edge_metadata(arch);
+        REQUIRE(value != nullptr);
+        CHECK_THAT(value->as_string().get(&arch.strings), Equals("test edge"));
+
+        bool echo_enabled = getEchoEnabled() && isEchoFileEnabled(E_ECHO_RR_GRAPH_INDEXED_DATA);
+        const char* echo_file_name = getEchoFileName(E_ECHO_RR_GRAPH_INDEXED_DATA);
+        write_rr_graph(&mutable_device_ctx.rr_graph_builder,
+                       &mutable_device_ctx.rr_graph,
+                       device_ctx.physical_tile_types,
+                       &mutable_device_ctx.rr_indexed_data,
+                       mutable_device_ctx.rr_rc_data,
+                       device_ctx.grid,
+                       device_ctx.arch_switch_inf,
+                       device_ctx.arch,
+                       &mutable_device_ctx.chan_width,
+                       overridden_rr_graph_filename.c_str(),
+                       echo_enabled,
+                       echo_file_name,
+                       vpr_setup.RouterOpts.route_verbosity,
+                       false,
+                       vpr_setup.RouterOpts.device_model_warnings);
+        vpr_free_all(arch, vpr_setup);
+    }
+
+    { // The written overridden RR graph must still carry the metadata
+        t_vpr_setup vpr_setup;
+        t_arch arch;
+        t_options options;
+        const char* argv[] = {
+            "test_vpr",
+            kArchFile,
+            "wire.eblif",
+            "--route_chan_width",
+            "100",
+            "--read_rr_graph",
+            overridden_rr_graph_filename.c_str()};
+        vpr_init(sizeof(argv) / sizeof(argv[0]), argv, &options, &vpr_setup, &arch);
+        vpr_setup.RouterOpts.read_rr_edge_metadata = true;
+        vpr_create_device(vpr_setup, arch);
+
+        const t_metadata_value* value = find_edge_metadata(arch);
+        REQUIRE(value != nullptr);
+        CHECK_THAT(value->as_string().get(&arch.strings), Equals("test edge"));
+
+        vpr_free_all(arch, vpr_setup);
     }
 }
 

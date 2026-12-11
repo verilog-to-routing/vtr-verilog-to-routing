@@ -642,4 +642,179 @@ TEST_CASE("fasm_integration_test", "[fasm]") {
     vpr_free_all(arch, vpr_setup);
 }
 
+// Checks that per-edge delay overrides (--read_rr_edge_override) keep the
+// FASM features attached to the overridden RR graph edges.
+//
+// An override gives an edge a new switch. The edge's metadata must follow it,
+// otherwise genfasm finds no feature for the routed edge and leaves the
+// corresponding routing mux unprogrammed.
+TEST_CASE("fasm_integration_test_with_edge_override", "[fasm]") {
+    static constexpr const char kOverrideRrGraphFile[] = "test_fasm_override_rrgraph.xml";
+    static constexpr const char kEdgeOverrideFile[] = "test_fasm_override_edges.txt";
+    // No switch in test_fasm_arch.xml has this delay, so every override creates a new switch.
+    static constexpr float kOverrideTdel = 1.234e-11f;
+
+    size_t num_original_switches = 0;
+    size_t num_overridden_edges = 0;
+    {
+        t_vpr_setup vpr_setup;
+        t_arch arch;
+        t_options options;
+        const char *argv[] = {
+            "test_vpr",
+            kArchFile,
+            "wire.eblif",
+            "--route_chan_width",
+            "100",
+            "--device",
+            "test",
+        };
+        vpr_init(sizeof(argv)/sizeof(argv[0]), argv,
+                &options, &vpr_setup, &arch);
+        vpr_setup.RouterOpts.read_rr_edge_metadata = true;
+        bool flow_succeeded = vpr_flow(vpr_setup, arch);
+        REQUIRE(flow_succeeded == true);
+
+        DeviceContext& device_ctx = g_vpr_ctx.mutable_device();
+        const RRGraphView& rr_graph = device_ctx.rr_graph;
+        bool echo_enabled = getEchoEnabled() && isEchoFileEnabled(E_ECHO_RR_GRAPH_INDEXED_DATA);
+        const char* echo_file_name = getEchoFileName(E_ECHO_RR_GRAPH_INDEXED_DATA);
+
+        num_original_switches = rr_graph.num_rr_switches();
+
+        // Give every edge a feature naming its source, sink and original switch,
+        // and override the delay of every edge leaving a routing wire.
+        std::ofstream override_file(kEdgeOverrideFile);
+        override_file << "# (src, sink) Tdel\n";
+        for (const RRNodeId inode : rr_graph.nodes()) {
+            const e_rr_type src_type = rr_graph.node_type(inode);
+            const bool is_routing_wire = (src_type == e_rr_type::CHANX || src_type == e_rr_type::CHANY);
+            for (t_edge_size iedge = 0; iedge < rr_graph.num_edges(inode); ++iedge) {
+                const size_t sink_inode = size_t(rr_graph.edge_sink_node(inode, iedge));
+                const short switch_id = rr_graph.edge_switch(inode, iedge);
+                vpr::add_rr_edge_metadata(device_ctx.rr_graph_builder.rr_edge_metadata(),
+                                          size_t(inode),
+                                          sink_inode,
+                                          switch_id,
+                                          "fasm_features",
+                                          vtr::string_fmt("%zu_%zu_%d", size_t(inode), sink_inode, switch_id),
+                                          device_ctx.arch);
+
+                if (is_routing_wire) {
+                    override_file << "(" << size_t(inode) << ", " << sink_inode << ") " << kOverrideTdel << "\n";
+                    num_overridden_edges++;
+                }
+            }
+        }
+        override_file.close();
+        REQUIRE(num_overridden_edges > 0);
+
+        write_rr_graph(&device_ctx.rr_graph_builder,
+                       &device_ctx.rr_graph,
+                       device_ctx.physical_tile_types,
+                       &device_ctx.rr_indexed_data,
+                       device_ctx.rr_rc_data,
+                       device_ctx.grid,
+                       device_ctx.arch_switch_inf,
+                       device_ctx.arch,
+                       &device_ctx.chan_width,
+                       kOverrideRrGraphFile,
+                       echo_enabled,
+                       echo_file_name,
+                       vpr_setup.RouterOpts.route_verbosity,
+                       /*is_flat=*/false,
+                       vpr_setup.RouterOpts.device_model_warnings);
+        vpr_free_all(arch, vpr_setup);
+    }
+
+    t_vpr_setup vpr_setup;
+    t_arch arch;
+    t_options options;
+    const char *argv[] = {
+        "test_vpr",
+        kArchFile,
+        "wire.eblif",
+        "--route_chan_width",
+        "100",
+        "--read_rr_graph",
+        kOverrideRrGraphFile,
+        "--read_rr_edge_override",
+        kEdgeOverrideFile,
+        // The routing file was written before the override, so its switch IDs are the original ones
+        "--verify_route_file_switch_id",
+        "off",
+        "--device",
+        "test",
+    };
+
+    vpr_init(sizeof(argv)/sizeof(argv[0]), argv,
+              &options, &vpr_setup, &arch);
+
+    vpr_setup.PackerOpts.doPacking             = e_stage_action::LOAD;
+    vpr_setup.PlacerOpts.do_placement          = e_stage_action::LOAD;
+    vpr_setup.APOpts.doAP                      = e_stage_action::SKIP;
+    vpr_setup.RouterOpts.doRouting             = e_stage_action::LOAD;
+    vpr_setup.RouterOpts.read_rr_edge_metadata = true;
+    vpr_setup.AnalysisOpts.doAnalysis          = e_stage_action::SKIP;
+
+    bool flow_succeeded = vpr_flow(vpr_setup, arch);
+    REQUIRE(flow_succeeded == true);
+
+    sync_netlists_to_routing(g_vpr_ctx.device(),
+                             g_vpr_ctx.mutable_atom(),
+                             g_vpr_ctx.mutable_clustering(),
+                             g_vpr_ctx.placement(),
+                             vpr_setup.PackerOpts.pack_verbosity > 2);
+
+    std::stringstream fasm_string;
+    fasm::FasmWriterVisitor visitor(&arch.strings, fasm_string, false);
+    NetlistWalker nl_walker(visitor);
+    nl_walker.walk();
+
+    // Collect the (src, sink) of every routing edge feature: lines of the form <src>_<sink>_<switch>
+    std::set<std::tuple<int, int>> emitted_edges;
+    fasm_string.seekg(0);
+    std::string line;
+    while (std::getline(fasm_string, line)) {
+        std::smatch m;
+        if (std::regex_match(line, m, std::regex("^(\\d+)_(\\d+)_(\\d+)$"))) {
+            emitted_edges.insert(std::make_tuple(vtr::atoi(m.str(1)), vtr::atoi(m.str(2))));
+        }
+    }
+
+    // Every routed edge must have its feature in the FASM output
+    size_t num_routed_overridden_edges = 0;
+    size_t num_missing_features = 0;
+    const RoutingContext& route_ctx = g_vpr_ctx.routing();
+    for (const vtr::optional<RouteTree>& root : route_ctx.route_trees) {
+        if (!root) {
+            continue;
+        }
+
+        for (const RouteTreeNode& rt_node : root.value().all_nodes()) {
+            for (const RouteTreeNode& child_node : rt_node.child_nodes()) {
+                if (size_t(child_node.parent_switch) >= num_original_switches) {
+                    num_routed_overridden_edges++;
+                }
+
+                const std::tuple<int, int> edge = std::make_tuple(int(size_t(rt_node.inode)), int(size_t(child_node.inode)));
+                if (emitted_edges.count(edge) == 0) {
+                    // Report the first few missing features only
+                    if (++num_missing_features <= 10) {
+                        UNSCOPED_INFO("No FASM feature for routed edge " << size_t(rt_node.inode)
+                                      << " -> " << size_t(child_node.inode)
+                                      << " (switch " << size_t(child_node.parent_switch) << ")");
+                    }
+                }
+            }
+        }
+    }
+
+    CHECK(num_missing_features == 0);
+    // The routing must use overridden edges, otherwise this test checks nothing
+    CHECK(num_routed_overridden_edges > 0);
+
+    vpr_free_all(arch, vpr_setup);
+}
+
 } // namespace
