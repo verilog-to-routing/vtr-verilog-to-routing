@@ -40,7 +40,7 @@ static void echo_clusters(char* filename, const ClusterLegalizer& cluster_legali
 
     for (auto& cluster_atom : cluster_atoms) {
         fprintf(fp, "Cluster %s Id: %zu \n",
-                cluster_legalizer.get_cluster_name(cluster_atom.first).c_str(),
+                cluster_legalizer.get_cluster(cluster_atom.first).pb->name.c_str(),
                 size_t(cluster_atom.first));
         fprintf(fp, "\tAtoms in cluster: \n");
 
@@ -55,7 +55,7 @@ static void echo_clusters(char* filename, const ClusterLegalizer& cluster_legali
     fprintf(fp, "\nCluster Floorplanning Constraints:\n");
 
     for (LegalizationClusterId cluster_id : cluster_legalizer.clusters()) {
-        const std::vector<Region>& regions = cluster_legalizer.get_cluster_pr(cluster_id).get_regions();
+        const std::vector<Region>& regions = cluster_legalizer.get_cluster(cluster_id).pr.get_regions();
         if (!regions.empty()) {
             fprintf(fp, "\nRegions in Cluster %zu:\n", size_t(cluster_id));
             for (const auto& region : regions) {

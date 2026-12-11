@@ -280,7 +280,7 @@ static bool check_edge_for_route_conflicts(std::unordered_map<const t_pb_graph_n
 // Routing Functions
 // =============================================================================
 
-void ClusterRouter::add_atom_as_target(const AtomBlockId blk_id, const AtomPBBimap& atom_to_pb) {
+void ClusterRouter::add_atom_as_target(const AtomBlockId blk_id, const ClusterAtomPBBimap& atom_to_pb) {
     VTR_ASSERT_MSG(!is_clean_ && is_valid_, "Cannot operate on a cleaned / invalid router.");
     const AtomContext& atom_ctx = g_vpr_ctx.atom();
 
@@ -313,7 +313,7 @@ void ClusterRouter::add_atom_as_target(const AtomBlockId blk_id, const AtomPBBim
     }
 }
 
-void ClusterRouter::remove_atom_from_target(const AtomBlockId blk_id, const AtomPBBimap& atom_to_pb) {
+void ClusterRouter::remove_atom_from_target(const AtomBlockId blk_id, const ClusterAtomPBBimap& atom_to_pb) {
     VTR_ASSERT_MSG(!is_clean_ && is_valid_, "Cannot operate on a cleaned / invalid router.");
     const AtomContext& atom_ctx = g_vpr_ctx.atom();
 
@@ -387,7 +387,7 @@ void ClusterRouter::set_reset_pb_modes(const t_pb* pb, const bool set) {
  *        pb and every allocated pb below it.
  */
 static void load_expected_pb_modes(const t_pb* pb,
-                                   const AtomPBBimap& atom_to_pb,
+                                   const ClusterAtomPBBimap& atom_to_pb,
                                    vtr::vector<LbRRNodeId, int>& expected_modes) {
     auto record_mode = [&](LbRRNodeId inode) {
         expected_modes[inode] = pb->mode;
@@ -414,7 +414,7 @@ static void load_expected_pb_modes(const t_pb* pb,
     }
 }
 
-bool ClusterRouter::pb_modes_match(const t_pb* root_pb, const AtomPBBimap& atom_to_pb) const {
+bool ClusterRouter::pb_modes_match(const t_pb* root_pb, const ClusterAtomPBBimap& atom_to_pb) const {
     VTR_ASSERT_MSG(!is_clean_ && is_valid_, "Cannot operate on a cleaned / invalid router.");
     vtr::vector<LbRRNodeId, int> expected_modes(lb_rr_node_stats_.size(), -1);
     load_expected_pb_modes(root_pb, atom_to_pb, expected_modes);
@@ -733,7 +733,7 @@ static void reset_lb_net_rt(t_lb_trace& lb_trace) {
 }
 
 IntraLbNetIdx ClusterRouter::add_pin_to_rt_terminals_(const AtomPinId pin_id,
-                                                      const AtomPBBimap& atom_to_pb) {
+                                                      const ClusterAtomPBBimap& atom_to_pb) {
     const LbTypeRRGraph& lb_type_graph = *lb_type_graph_;
     IntraLbNetIdx ipos = IntraLbNetIdx::INVALID();
     const AtomContext& atom_ctx = g_vpr_ctx.atom();
@@ -897,7 +897,7 @@ IntraLbNetIdx ClusterRouter::add_pin_to_rt_terminals_(const AtomPinId pin_id,
 }
 
 void ClusterRouter::remove_pin_from_rt_terminals_(const AtomPinId pin_id,
-                                                  const AtomPBBimap& atom_to_pb) {
+                                                  const ClusterAtomPBBimap& atom_to_pb) {
     const AtomNetlist& atom_netlist = g_vpr_ctx.atom().netlist();
     const LbTypeRRGraph& lb_type_graph = *lb_type_graph_;
 
@@ -1010,7 +1010,7 @@ void ClusterRouter::remove_pin_from_rt_terminals_(const AtomPinId pin_id,
     }
 }
 
-void ClusterRouter::fix_duplicate_equivalent_pins_(IntraLbNetIdx ilb_net, const AtomPBBimap& atom_to_pb) {
+void ClusterRouter::fix_duplicate_equivalent_pins_(IntraLbNetIdx ilb_net, const ClusterAtomPBBimap& atom_to_pb) {
     // It is possible that a net may connect multiple times to a logically equivalent set of primitive pins.
     // The cluster router will only route one connection for a particular net to the common sink of the
     // equivalent pins.
