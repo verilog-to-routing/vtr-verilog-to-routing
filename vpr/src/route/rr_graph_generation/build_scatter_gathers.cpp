@@ -1,6 +1,11 @@
 
 #include "build_scatter_gathers.h"
 
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "globals.h"
@@ -12,6 +17,7 @@
 #include "vtr_assert.h"
 #include "vtr_expr_eval.h"
 #include "vtr_random.h"
+#include "vpr_error.h"
 
 //
 // Static Function Declarations
@@ -122,6 +128,199 @@ static t_wireconn_inf mirror_sg_pattern(const t_wireconn_inf& sg_pattern, const 
 
 /// @brief Returns true if switchblock_locations at loc is a short SB type.
 static bool is_short_switchblock_at_loc(const DeviceGrid& grid, const t_physical_tile_loc& loc);
+
+/**
+ * @brief Returns true if an <sg_location> of a local pattern creates local muxes at a grid location: the location
+ *        matches the <sg_location>'s type and region, is covered by a tile of its tile type, and is at its
+ *        width and height offsets from the tile root (when these are set).
+ *
+ * @param sg_location The <sg_location> of a local pattern.
+ * @param grid The device grid.
+ * @param inter_cluster_rr Flags indicating whether each layer has inter-cluster routing resources.
+ * @param loc The grid location.
+ */
+static bool local_sg_location_matches(const t_sg_location& sg_location,
+                                      const DeviceGrid& grid,
+                                      const std::vector<bool>& inter_cluster_rr,
+                                      const t_physical_tile_loc& loc);
+
+/**
+ * @brief Assigns the ptc (mux number) of the first local mux of every <sg_location> of every local pattern
+ *        at one grid location.
+ *
+ * The local muxes at a location are numbered from 0, in the order pattern (file order), then <sg_location>
+ * (file order), then instance. All instances of one pattern at a location therefore have consecutive ptcs.
+ *
+ * @param sg_patterns All scatter-gather patterns. Non-local patterns create no local muxes.
+ * @param grid The device grid.
+ * @param inter_cluster_rr Flags indicating whether each layer has inter-cluster routing resources.
+ * @param loc The grid location.
+ * @param formula_parser Parser used to evaluate the 'num' formula of each <sg_location>.
+ * @param formula_data Variables of the formula (W = maximum channel width).
+ * @param first_ptc Output: [pattern index][sg_location index] -> ptc of the first instance.
+ * @param num_instances Output: [pattern index][sg_location index] -> number of instances (0 if none here).
+ * @return Total number of local muxes at the location.
+ */
+static int assign_local_sg_ptcs(const std::vector<t_scatter_gather_pattern>& sg_patterns,
+                                const DeviceGrid& grid,
+                                const std::vector<bool>& inter_cluster_rr,
+                                const t_physical_tile_loc& loc,
+                                vtr::FormulaParser& formula_parser,
+                                const vtr::t_formula_data& formula_data,
+                                std::vector<std::vector<int>>& first_ptc,
+                                std::vector<std::vector<int>>& num_instances);
+
+/**
+ * @brief Returns the seed of the random number generator used by one connection specification of one
+ *        <sg_location> of a local pattern.
+ *
+ * The seed depends only on names and indices, not on the grid location, so tiles of the same type whose
+ * candidate lists have the same size get the same random choices, as the same tile does in hardware. It is
+ * computed with the FNV-1a hash so that it is the same on every platform and compiler.
+ *
+ * @param sg_pattern_name Name of the local pattern.
+ * @param sg_location_index Index of the <sg_location> in the pattern.
+ * @param is_gather True for a specification of the <gather> tag, false for one of the <scatter> tag.
+ * @param sg_conn_index Index of the specification in its <gather> or <scatter> tag.
+ * @param tile_type_name Name of the tile type of the <sg_location>.
+ */
+static int local_sg_rng_seed(std::string_view sg_pattern_name,
+                             int sg_location_index,
+                             bool is_gather,
+                             int sg_conn_index,
+                             std::string_view tile_type_name);
+
+/**
+ * @brief Returns the offsets from the tile root of a grid location where a pin of the tile is.
+ *
+ * A pin of a tile larger than 1x1 may be at several (width, height) offsets of the tile, and its RR node is only
+ * registered at those offsets. t_physical_tile_type::pin_width_offset/pin_height_offset are averaged over these
+ * offsets, so they can point to an offset where the pin is not.
+ *
+ * @param tile_type The tile type.
+ * @param pin Physical pin index of the pin in the tile.
+ * @param preferred_width_offset Width offset to return if the pin is there (the offset of the local mux).
+ * @param preferred_height_offset Height offset to return if the pin is there (the offset of the local mux).
+ * @return The preferred offsets if the pin is there, else the first offsets where the pin is, or std::nullopt
+ *         if the pin is on no side of the tile.
+ */
+static std::optional<std::pair<int, int>> find_tile_pin_offsets(t_physical_tile_type_ptr tile_type,
+                                                                int pin,
+                                                                int preferred_width_offset,
+                                                                int preferred_height_offset);
+
+/**
+ * @brief Collects the candidates of one connection specification of a local pattern at one grid location,
+ *        in a random order drawn from rng.
+ *
+ * - WIRE: the wires that a <wireconn> of a non-local pattern would select at the switch block at loc.
+ * - PIN: the pins of the specification's tile port, if loc is covered by a tile of that type.
+ * - SG: all local muxes of the named pattern at loc.
+ *
+ * @param sg_conn The connection specification.
+ * @param is_gather True for a specification of the <gather> tag, false for one of the <scatter> tag.
+ * @param loc The grid location of the local muxes.
+ * @param grid The device grid.
+ * @param chan_details_x Channel details for horizontal routing channels.
+ * @param chan_details_y Channel details for vertical routing channels.
+ * @param wire_type_sizes_x Number of wires of each wire segment type and their starting index in CHANX.
+ * @param wire_type_sizes_y Number of wires of each wire segment type and their starting index in CHANY.
+ * @param sg_name_pattern_index Map from pattern name to pattern index.
+ * @param first_ptc [pattern index][sg_location index] -> ptc of the first local mux at loc (see assign_local_sg_ptcs()).
+ * @param num_instances [pattern index][sg_location index] -> number of local muxes at loc.
+ * @param rng Random number generator of this specification (see local_sg_rng_seed()).
+ * @param candidates Output: the candidates. Each has its switch_override_indx set from the specification.
+ */
+static void collect_local_sg_candidates(const t_sg_conn& sg_conn,
+                                        bool is_gather,
+                                        const t_physical_tile_loc& loc,
+                                        const DeviceGrid& grid,
+                                        const t_chan_details& chan_details_x,
+                                        const t_chan_details& chan_details_y,
+                                        const t_wire_type_sizes& wire_type_sizes_x,
+                                        const t_wire_type_sizes& wire_type_sizes_y,
+                                        const std::unordered_map<std::string_view, int>& sg_name_pattern_index,
+                                        const std::vector<std::vector<int>>& first_ptc,
+                                        const std::vector<std::vector<int>>& num_instances,
+                                        vtr::RngContainer& rng,
+                                        std::vector<t_sg_candidate>& candidates);
+
+/**
+ * @brief Returns the candidates of a local mux that gathers from other instances of its own pattern: all
+ *        candidates except the mux itself, in cyclic order starting just after the mux. Taking the first k of
+ *        them connects the mux to the k instances that follow it, so every instance feeds exactly k others.
+ *
+ * @param candidates The instances of the pattern at the location, in a random order.
+ * @param own_ptc ptc of the mux that gathers.
+ */
+static std::vector<t_sg_candidate> local_sg_candidates_without_self(const std::vector<t_sg_candidate>& candidates,
+                                                                    int own_ptc);
+
+/**
+ * @brief Appends to selected_candidates the candidates of one connection specification that one local mux
+ *        instance connects to, according to the distribution of its <sg_location> (see e_sg_distribution).
+ *
+ * @param candidates All candidates of the specification at the location, in a random order.
+ * @param num_conns Connections per instance. Capped to the number of candidates.
+ * @param distribution How the instances share the candidates.
+ * @param instance_index Index of the instance among those created by its <sg_location> at this location.
+ * @param rng Random number generator of this specification. Only used by e_sg_distribution::SHUFFLE.
+ * @param selected_candidates Output: the selected candidates are appended to it.
+ */
+static void select_local_sg_candidates(const std::vector<t_sg_candidate>& candidates,
+                                       int num_conns,
+                                       e_sg_distribution distribution,
+                                       int instance_index,
+                                       vtr::RngContainer& rng,
+                                       std::vector<t_sg_candidate>& selected_candidates);
+
+/**
+ * @brief Connects the local muxes created by one <sg_location> at one location to the candidates of one
+ *        connection specification, according to the <sg_location>'s distribution.
+ *
+ * @param candidates All candidates of the specification at the location, in a random order.
+ * @param num_conns Connections per local mux.
+ * @param is_gather True for a specification of the <gather> tag (fan-in), false for one of the <scatter> tag (fan-out).
+ * @param gathers_from_itself True if the specification is a <sgconn> naming the local muxes' own pattern.
+ * @param distribution How the local muxes share the candidates.
+ * @param rng Random number generator of the specification.
+ * @param links The local links of the local muxes, in instance order. Their connections are appended to.
+ */
+static void connect_local_sg_muxes(const std::vector<t_sg_candidate>& candidates,
+                                   int num_conns,
+                                   bool is_gather,
+                                   bool gathers_from_itself,
+                                   e_sg_distribution distribution,
+                                   vtr::RngContainer& rng,
+                                   std::span<t_bottleneck_link> links);
+
+/**
+ * @brief Creates the local links (chan_type == MUX) of all local patterns and appends them to bottleneck_links.
+ *
+ * Local patterns use their own random number generators (see local_sg_rng_seed()), so they do not change the
+ * random choices made for other patterns or for switch blocks.
+ *
+ * @param sg_patterns All scatter-gather patterns. Non-local patterns are skipped.
+ * @param inter_cluster_rr Flags indicating whether each layer has inter-cluster routing resources.
+ * @param chan_details_x Channel details for horizontal routing channels.
+ * @param chan_details_y Channel details for vertical routing channels.
+ * @param wire_type_sizes_x Number of wires of each wire segment type and their starting index in CHANX.
+ * @param wire_type_sizes_y Number of wires of each wire segment type and their starting index in CHANY.
+ * @param nodes_per_chan Channel width data. The maximum channel width is the variable W of the formulas.
+ * @param route_verbosity If > 1 (and device_model_warnings is set), warn about local muxes without fan-in or fan-out.
+ * @param device_model_warnings Whether device model warnings are enabled.
+ * @param bottleneck_links Output: the local links are appended to it.
+ */
+static void alloc_and_load_local_sg_links(const std::vector<t_scatter_gather_pattern>& sg_patterns,
+                                          const std::vector<bool>& inter_cluster_rr,
+                                          const t_chan_details& chan_details_x,
+                                          const t_chan_details& chan_details_y,
+                                          const t_wire_type_sizes& wire_type_sizes_x,
+                                          const t_wire_type_sizes& wire_type_sizes_y,
+                                          const t_chan_width& nodes_per_chan,
+                                          int route_verbosity,
+                                          bool device_model_warnings,
+                                          std::vector<t_bottleneck_link>& bottleneck_links);
 
 //                             //
 // Static Function Definitions //
@@ -326,6 +525,387 @@ static void collect_sg_wire_candidates(const t_wireconn_inf& gather_pattern,
     bottleneck_fanout = std::min<int>(bottleneck_fanout, scatter_wire_candidates.size());
 }
 
+static bool local_sg_location_matches(const t_sg_location& sg_location,
+                                      const DeviceGrid& grid,
+                                      const std::vector<bool>& inter_cluster_rr,
+                                      const t_physical_tile_loc& loc) {
+    if (sb_not_here(grid, inter_cluster_rr, loc, sg_location.type, sg_location.region)) {
+        return false;
+    }
+
+    if (grid.get_physical_type(loc)->index != sg_location.tile_type_index) {
+        return false;
+    }
+
+    if (sg_location.width_offset.has_value() && grid.get_width_offset(loc) != sg_location.width_offset.value()) {
+        return false;
+    }
+
+    if (sg_location.height_offset.has_value() && grid.get_height_offset(loc) != sg_location.height_offset.value()) {
+        return false;
+    }
+
+    return true;
+}
+
+static int assign_local_sg_ptcs(const std::vector<t_scatter_gather_pattern>& sg_patterns,
+                                const DeviceGrid& grid,
+                                const std::vector<bool>& inter_cluster_rr,
+                                const t_physical_tile_loc& loc,
+                                vtr::FormulaParser& formula_parser,
+                                const vtr::t_formula_data& formula_data,
+                                std::vector<std::vector<int>>& first_ptc,
+                                std::vector<std::vector<int>>& num_instances) {
+    int next_ptc = 0;
+
+    for (size_t i_pattern = 0; i_pattern < sg_patterns.size(); i_pattern++) {
+        const t_scatter_gather_pattern& sg_pattern = sg_patterns[i_pattern];
+        first_ptc[i_pattern].assign(sg_pattern.sg_locations.size(), next_ptc);
+        num_instances[i_pattern].assign(sg_pattern.sg_locations.size(), 0);
+
+        if (!sg_pattern.is_local()) {
+            continue;
+        }
+
+        for (size_t i_location = 0; i_location < sg_pattern.sg_locations.size(); i_location++) {
+            const t_sg_location& sg_location = sg_pattern.sg_locations[i_location];
+            first_ptc[i_pattern][i_location] = next_ptc;
+
+            if (!local_sg_location_matches(sg_location, grid, inter_cluster_rr, loc)) {
+                continue;
+            }
+
+            const int num = formula_parser.parse_formula(sg_location.num, formula_data);
+            VTR_ASSERT(num >= 0);
+            num_instances[i_pattern][i_location] = num;
+            next_ptc += num;
+        }
+    }
+
+    return next_ptc;
+}
+
+static int local_sg_rng_seed(std::string_view sg_pattern_name,
+                             int sg_location_index,
+                             bool is_gather,
+                             int sg_conn_index,
+                             std::string_view tile_type_name) {
+    // 32-bit FNV-1a: a fixed, platform-independent hash (std::hash is implementation-defined)
+    constexpr uint32_t FNV_OFFSET_BASIS = 2166136261u;
+    constexpr uint32_t FNV_PRIME = 16777619u;
+
+    uint32_t hash = FNV_OFFSET_BASIS;
+    auto hash_byte = [&hash](uint8_t byte) noexcept {
+        hash ^= byte;
+        hash *= FNV_PRIME;
+    };
+    auto hash_string = [&hash_byte](std::string_view str) noexcept {
+        for (char c : str) {
+            hash_byte(static_cast<uint8_t>(c));
+        }
+        // Separator, so that e.g. ("ab", "c") and ("a", "bc") hash differently
+        hash_byte(0);
+    };
+    auto hash_int = [&hash_byte](int value) noexcept {
+        const uint32_t bits = static_cast<uint32_t>(value);
+        for (int shift = 0; shift < 32; shift += 8) {
+            hash_byte(static_cast<uint8_t>(bits >> shift));
+        }
+    };
+
+    hash_string(sg_pattern_name);
+    hash_int(sg_location_index);
+    hash_int(is_gather ? 1 : 0);
+    hash_int(sg_conn_index);
+    hash_string(tile_type_name);
+
+    // RngContainer takes a non-negative int seed
+    return static_cast<int>(hash & 0x7fffffffu);
+}
+
+static std::optional<std::pair<int, int>> find_tile_pin_offsets(t_physical_tile_type_ptr tile_type,
+                                                                int pin,
+                                                                int preferred_width_offset,
+                                                                int preferred_height_offset) {
+    auto pin_is_at = [tile_type, pin](int width_offset, int height_offset) noexcept {
+        return std::ranges::any_of(TOTAL_2D_SIDES, [&](e_side side) noexcept {
+            return tile_type->pinloc[width_offset][height_offset][side][pin];
+        });
+    };
+
+    if (pin_is_at(preferred_width_offset, preferred_height_offset)) {
+        return std::make_pair(preferred_width_offset, preferred_height_offset);
+    }
+
+    for (int width_offset = 0; width_offset < tile_type->width; width_offset++) {
+        for (int height_offset = 0; height_offset < tile_type->height; height_offset++) {
+            if (pin_is_at(width_offset, height_offset)) {
+                return std::make_pair(width_offset, height_offset);
+            }
+        }
+    }
+
+    return std::nullopt;
+}
+
+static void collect_local_sg_candidates(const t_sg_conn& sg_conn,
+                                        bool is_gather,
+                                        const t_physical_tile_loc& loc,
+                                        const DeviceGrid& grid,
+                                        const t_chan_details& chan_details_x,
+                                        const t_chan_details& chan_details_y,
+                                        const t_wire_type_sizes& wire_type_sizes_x,
+                                        const t_wire_type_sizes& wire_type_sizes_y,
+                                        const std::unordered_map<std::string_view, int>& sg_name_pattern_index,
+                                        const std::vector<std::vector<int>>& first_ptc,
+                                        const std::vector<std::vector<int>>& num_instances,
+                                        vtr::RngContainer& rng,
+                                        std::vector<t_sg_candidate>& candidates) {
+    candidates.clear();
+
+    switch (sg_conn.kind) {
+        case e_sg_conn_kind::WIRE: {
+            // Same wire selection as a <wireconn> of a non-local pattern, at the switch block at loc.
+            // find_candidate_wires() shuffles the wires with rng.
+            std::vector<t_chan_loc> channels;
+            index_to_correct_sg_channels(sg_conn.wireconn, loc, chan_details_x, chan_details_y, channels);
+            const std::vector<t_wire_switchpoints>& switchpoints = is_gather ? sg_conn.wireconn.from_switchpoint_set
+                                                                             : sg_conn.wireconn.to_switchpoint_set;
+            find_candidate_wires(channels, switchpoints, chan_details_x, chan_details_y,
+                                 wire_type_sizes_x, wire_type_sizes_y,
+                                 /*is_dest=*/!is_gather, rng, candidates);
+            break;
+        }
+        case e_sg_conn_kind::PIN: {
+            t_physical_tile_type_ptr tile_type = grid.get_physical_type(loc);
+            if (tile_type->index != sg_conn.tile_type_index) {
+                break;
+            }
+
+            const int width_offset = grid.get_width_offset(loc);
+            const int height_offset = grid.get_height_offset(loc);
+            const int root_x = loc.x - width_offset;
+            const int root_y = loc.y - height_offset;
+            for (int pin : sg_conn.tile_pins) {
+                // A pin on no side of the tile has no RR node, so it cannot be connected
+                std::optional<std::pair<int, int>> pin_offsets = find_tile_pin_offsets(tile_type, pin, width_offset, height_offset);
+                if (!pin_offsets.has_value()) {
+                    continue;
+                }
+
+                t_sg_candidate candidate;
+                candidate.kind = e_sg_conn_kind::PIN;
+                candidate.pin = pin;
+                candidate.pin_loc = {root_x + pin_offsets->first,
+                                     root_y + pin_offsets->second,
+                                     loc.layer_num};
+                candidates.push_back(candidate);
+            }
+            vtr::shuffle(candidates.begin(), candidates.end(), rng);
+            break;
+        }
+        case e_sg_conn_kind::SG: {
+            // Instances of one pattern at a location have consecutive ptcs (see assign_local_sg_ptcs())
+            const int sg_pattern_index = sg_name_pattern_index.at(sg_conn.sg_name);
+            const int pattern_first_ptc = first_ptc[sg_pattern_index].empty() ? 0 : first_ptc[sg_pattern_index].front();
+            int pattern_num_instances = 0;
+            for (int num : num_instances[sg_pattern_index]) {
+                pattern_num_instances += num;
+            }
+
+            for (int ptc = pattern_first_ptc; ptc < pattern_first_ptc + pattern_num_instances; ptc++) {
+                t_sg_candidate candidate;
+                candidate.kind = e_sg_conn_kind::SG;
+                candidate.mux_ptc = ptc;
+                candidates.push_back(candidate);
+            }
+            vtr::shuffle(candidates.begin(), candidates.end(), rng);
+            break;
+        }
+        default:
+            VTR_ASSERT_MSG(false, "Unknown scatter-gather connection kind");
+    }
+
+    for (t_sg_candidate& candidate : candidates) {
+        candidate.switch_override_indx = sg_conn.wireconn.switch_override_indx;
+    }
+}
+
+static std::vector<t_sg_candidate> local_sg_candidates_without_self(const std::vector<t_sg_candidate>& candidates,
+                                                                    int own_ptc) {
+    auto own_it = std::ranges::find_if(candidates, [own_ptc](const t_sg_candidate& candidate) noexcept {
+        return candidate.mux_ptc == own_ptc;
+    });
+    VTR_ASSERT(own_it != candidates.end());
+
+    const size_t num_candidates = candidates.size();
+    const size_t own_position = std::distance(candidates.begin(), own_it);
+
+    std::vector<t_sg_candidate> others;
+    others.reserve(num_candidates - 1);
+    for (size_t i = 1; i < num_candidates; i++) {
+        others.push_back(candidates[(own_position + i) % num_candidates]);
+    }
+
+    return others;
+}
+
+static void select_local_sg_candidates(const std::vector<t_sg_candidate>& candidates,
+                                       int num_conns,
+                                       e_sg_distribution distribution,
+                                       int instance_index,
+                                       vtr::RngContainer& rng,
+                                       std::vector<t_sg_candidate>& selected_candidates) {
+    const int num_candidates = candidates.size();
+    const int num_selected = std::min(num_conns, num_candidates);
+    if (num_selected <= 0) {
+        return;
+    }
+
+    switch (distribution) {
+        case e_sg_distribution::REPLICATE:
+            selected_candidates.insert(selected_candidates.end(), candidates.begin(), candidates.begin() + num_selected);
+            break;
+        case e_sg_distribution::ROTATE:
+            // Consecutive instances take consecutive windows of the candidates, wrapping around at the end
+            for (int i = 0; i < num_selected; i++) {
+                selected_candidates.push_back(candidates[(instance_index * num_selected + i) % num_candidates]);
+            }
+            break;
+        case e_sg_distribution::SHUFFLE: {
+            std::vector<t_sg_candidate> shuffled_candidates = candidates;
+            vtr::shuffle(shuffled_candidates.begin(), shuffled_candidates.end(), rng);
+            selected_candidates.insert(selected_candidates.end(), shuffled_candidates.begin(), shuffled_candidates.begin() + num_selected);
+            break;
+        }
+        default:
+            VTR_ASSERT_MSG(false, "Unknown scatter-gather distribution");
+    }
+}
+
+static void connect_local_sg_muxes(const std::vector<t_sg_candidate>& candidates,
+                                   int num_conns,
+                                   bool is_gather,
+                                   bool gathers_from_itself,
+                                   e_sg_distribution distribution,
+                                   vtr::RngContainer& rng,
+                                   std::span<t_bottleneck_link> links) {
+    for (size_t i_instance = 0; i_instance < links.size(); i_instance++) {
+        t_bottleneck_link& link = links[i_instance];
+        std::vector<t_sg_candidate>& connections = is_gather ? link.gather_fanin_connections : link.scatter_fanout_connections;
+
+        if (gathers_from_itself) {
+            // A mux never feeds itself: select from the other instances, starting just after this one
+            std::vector<t_sg_candidate> other_candidates = local_sg_candidates_without_self(candidates, link.mux_ptc);
+            select_local_sg_candidates(other_candidates, num_conns, distribution, /*instance_index=*/0, rng, connections);
+        } else {
+            select_local_sg_candidates(candidates, num_conns, distribution, i_instance, rng, connections);
+        }
+    }
+}
+
+static void alloc_and_load_local_sg_links(const std::vector<t_scatter_gather_pattern>& sg_patterns,
+                                          const std::vector<bool>& inter_cluster_rr,
+                                          const t_chan_details& chan_details_x,
+                                          const t_chan_details& chan_details_y,
+                                          const t_wire_type_sizes& wire_type_sizes_x,
+                                          const t_wire_type_sizes& wire_type_sizes_y,
+                                          const t_chan_width& nodes_per_chan,
+                                          int route_verbosity,
+                                          bool device_model_warnings,
+                                          std::vector<t_bottleneck_link>& bottleneck_links) {
+    if (std::ranges::none_of(sg_patterns, [](const t_scatter_gather_pattern& sg_pattern) noexcept { return sg_pattern.is_local(); })) {
+        return;
+    }
+
+    const DeviceGrid& grid = g_vpr_ctx.device().grid;
+
+    std::unordered_map<std::string_view, int> sg_name_pattern_index;
+    for (size_t i_pattern = 0; i_pattern < sg_patterns.size(); i_pattern++) {
+        sg_name_pattern_index[sg_patterns[i_pattern].name] = i_pattern;
+    }
+
+    vtr::FormulaParser formula_parser;
+    vtr::t_formula_data formula_data;
+    formula_data.set_var_value("W", nodes_per_chan.max);
+
+    std::vector<std::vector<int>> first_ptc(sg_patterns.size());
+    std::vector<std::vector<int>> num_instances(sg_patterns.size());
+    std::vector<t_sg_candidate> candidates;
+
+    for (const t_physical_tile_loc loc : grid.all_locations()) {
+        if (assign_local_sg_ptcs(sg_patterns, grid, inter_cluster_rr, loc, formula_parser, formula_data, first_ptc, num_instances) == 0) {
+            continue;
+        }
+
+        const std::string& tile_type_name = grid.get_physical_type(loc)->name;
+
+        for (size_t i_pattern = 0; i_pattern < sg_patterns.size(); i_pattern++) {
+            const t_scatter_gather_pattern& sg_pattern = sg_patterns[i_pattern];
+
+            for (size_t i_location = 0; i_location < sg_pattern.sg_locations.size(); i_location++) {
+                const int num_location_instances = num_instances[i_pattern][i_location];
+                if (num_location_instances == 0) {
+                    continue;
+                }
+
+                const t_sg_location& sg_location = sg_pattern.sg_locations[i_location];
+                auto sg_link_it = std::ranges::find_if(sg_pattern.sg_links, [&sg_location](const t_sg_link& link) noexcept {
+                    return link.name == sg_location.sg_link_name;
+                });
+                VTR_ASSERT(sg_link_it != sg_pattern.sg_links.end());
+                VTR_ASSERT(sg_link_it->mux_index.has_value());
+
+                // Create the local muxes of this <sg_location> at loc. Their connections are added below.
+                const size_t first_link_index = bottleneck_links.size();
+                for (int i_instance = 0; i_instance < num_location_instances; i_instance++) {
+                    bottleneck_links.push_back(t_bottleneck_link{.gather_loc = loc,
+                                                                 .scatter_loc = loc,
+                                                                 .arch_wire_switch = sg_link_it->mux_index.value(),
+                                                                 .parallel_segment_index = ARCH_FPGA_UNDEFINED_VAL,
+                                                                 .R_metal = 0.,
+                                                                 .C_metal = 0.,
+                                                                 .chan_type = e_rr_type::MUX,
+                                                                 .bidir = false,
+                                                                 .gather_fanin_connections = {},
+                                                                 .scatter_fanout_connections = {},
+                                                                 .mux_ptc = first_ptc[i_pattern][i_location] + i_instance});
+                }
+
+                // Every connection specification has its own candidates and random number generator. The
+                // candidates are the same for all instances; the distribution decides which ones each instance gets.
+                for (bool is_gather : {true, false}) {
+                    const std::vector<t_sg_conn>& sg_conns = is_gather ? sg_pattern.gather_conns : sg_pattern.scatter_conns;
+
+                    for (size_t i_conn = 0; i_conn < sg_conns.size(); i_conn++) {
+                        const t_sg_conn& sg_conn = sg_conns[i_conn];
+                        vtr::RngContainer rng(local_sg_rng_seed(sg_pattern.name, i_location, is_gather, i_conn, tile_type_name));
+
+                        collect_local_sg_candidates(sg_conn, is_gather, loc, grid,
+                                                    chan_details_x, chan_details_y, wire_type_sizes_x, wire_type_sizes_y,
+                                                    sg_name_pattern_index, first_ptc, num_instances, rng, candidates);
+
+                        const int num_conns = formula_parser.parse_formula(sg_conn.wireconn.num_conns_formula, formula_data);
+                        const bool gathers_from_itself = (sg_conn.kind == e_sg_conn_kind::SG && sg_conn.sg_name == sg_pattern.name);
+                        connect_local_sg_muxes(candidates, num_conns, is_gather, gathers_from_itself, sg_location.distribution, rng,
+                                               std::span<t_bottleneck_link>(bottleneck_links).subspan(first_link_index));
+                    }
+                }
+
+                for (size_t i_link = first_link_index; i_link < bottleneck_links.size(); i_link++) {
+                    const t_bottleneck_link& link = bottleneck_links[i_link];
+                    VTR_LOGV_WARN(device_model_warnings && route_verbosity > 1
+                                      && (link.gather_fanin_connections.empty() || link.scatter_fanout_connections.empty()),
+                                  "Local mux %d of scatter-gather pattern '%s' at location (layer=%i, x=%i, y=%i) "
+                                  "has %zu fan-in and %zu fan-out connections\n",
+                                  link.mux_ptc, sg_pattern.name.c_str(), loc.layer_num, loc.x, loc.y,
+                                  link.gather_fanin_connections.size(), link.scatter_fanout_connections.size());
+                }
+            }
+        }
+    }
+}
+
 //
 // Non-static Function Definitions
 //
@@ -374,6 +954,17 @@ std::vector<t_bottleneck_link> alloc_and_load_scatter_gather_connections(const s
     const auto [wire_type_sizes_x, wire_type_sizes_y] = count_wire_type_sizes(chan_details_x, chan_details_y, nodes_per_chan);
 
     for (const t_scatter_gather_pattern& sg_pattern : scatter_gather_patterns) {
+        // Local patterns create mux nodes inside tiles; they are handled by alloc_and_load_local_sg_links() below
+        if (sg_pattern.is_local()) {
+            continue;
+        }
+
+        // Non-local patterns always have exactly one wire specification in each of <gather> and <scatter>
+        VTR_ASSERT(sg_pattern.gather_conns.size() == 1 && sg_pattern.gather_conns[0].kind == e_sg_conn_kind::WIRE);
+        VTR_ASSERT(sg_pattern.scatter_conns.size() == 1 && sg_pattern.scatter_conns[0].kind == e_sg_conn_kind::WIRE);
+        const t_wireconn_inf& gather_wireconn = sg_pattern.gather_conns[0].wireconn;
+        const t_wireconn_inf& scatter_wireconn = sg_pattern.scatter_conns[0].wireconn;
+
         for (const t_sg_location& sg_loc_info : sg_pattern.sg_locations) {
 
             // Sweep every location in the grid to find valid gather (source) points.
@@ -434,7 +1025,7 @@ std::vector<t_bottleneck_link> alloc_and_load_scatter_gather_connections(const s
                 // Collect wires for the forward path (gather -> scatter).
                 int fwd_bottleneck_fanin = 0;
                 int fwd_bottleneck_fanout = 0;
-                collect_sg_wire_candidates(sg_pattern.gather_pattern, sg_pattern.scatter_pattern,
+                collect_sg_wire_candidates(gather_wireconn, scatter_wireconn,
                                            gather_loc, scatter_loc, chan_details_x, chan_details_y,
                                            wire_type_sizes_x, wire_type_sizes_y, formula_parser, formula_data,
                                            gather_channels, scatter_channels, rng,
@@ -445,8 +1036,8 @@ std::vector<t_bottleneck_link> alloc_and_load_scatter_gather_connections(const s
                 int rev_bottleneck_fanin = 0;
                 int rev_bottleneck_fanout = 0;
                 if (sg_pattern.type == e_scatter_gather_type::BIDIR) {
-                    t_wireconn_inf rev_gather_pattern = mirror_sg_pattern(sg_pattern.gather_pattern, sg_link);
-                    t_wireconn_inf rev_scatter_pattern = mirror_sg_pattern(sg_pattern.scatter_pattern, sg_link);
+                    t_wireconn_inf rev_gather_pattern = mirror_sg_pattern(gather_wireconn, sg_link);
+                    t_wireconn_inf rev_scatter_pattern = mirror_sg_pattern(scatter_wireconn, sg_link);
 
                     collect_sg_wire_candidates(rev_gather_pattern, rev_scatter_pattern,
                                                scatter_loc, gather_loc, chan_details_x, chan_details_y,
@@ -552,6 +1143,11 @@ std::vector<t_bottleneck_link> alloc_and_load_scatter_gather_connections(const s
         }
     }
 
+    // Local links go last, so that the links above (and their RR nodes) are the same with or without local patterns
+    alloc_and_load_local_sg_links(scatter_gather_patterns, inter_cluster_rr,
+                                  chan_details_x, chan_details_y, wire_type_sizes_x, wire_type_sizes_y,
+                                  nodes_per_chan, route_verbosity, device_model_warnings, bottleneck_links);
+
     return bottleneck_links;
 }
 
@@ -596,6 +1192,12 @@ void convert_interposer_cuts_to_sg_patterns(const std::vector<t_layer_def>& inte
                 });
                 // Must exist; SG pattern names must match between interposer XML and SG patterns
                 VTR_ASSERT(sg_it != sg_patterns.end());
+                if (sg_it->is_local()) {
+                    VPR_FATAL_ERROR(VPR_ERROR_ARCH,
+                                    "Interdie wire uses scatter-gather pattern '%s', whose <sg_link> offsets are all zero. "
+                                    "Interdie wires need a pattern whose links cross the cut.\n",
+                                    sg_it->name.c_str());
+                }
 
                 // Step 5: Evaluate the location specification parallel to the cut
                 const t_grid_loc_spec& parallel_loc = wire_inf.parallel_to_cut_loc;

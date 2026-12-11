@@ -544,6 +544,8 @@ static vtr::vector<RRIndexedDataId, int> load_rr_indexed_data_T_values(const RRG
 
     size_t ipin_switch_count = 0;
     float ipin_switch_T_total = 0.;
+    size_t mux_switch_count = 0;
+    float mux_switch_T_total = 0.;
     size_t num_nodes_without_outgoing_switches = 0;
 
     // Walk through the RR graph and collect all R and C values of all the nodes,
@@ -558,6 +560,14 @@ static vtr::vector<RRIndexedDataId, int> load_rr_indexed_data_T_values(const RRG
                 float switch_T_del = rr_graph.rr_switch_inf(rr_switch_id).Tdel_max;
                 ipin_switch_T_total += switch_T_del;
                 ipin_switch_count++;
+            }
+        }
+
+        if (rr_type == e_rr_type::MUX) {
+            for (const RREdgeId edge : fan_in_list.edges(rr_id)) {
+                RRSwitchId rr_switch_id = RRSwitchId(rr_graph.edge_switch(edge));
+                mux_switch_T_total += rr_graph.rr_switch_inf(rr_switch_id).Tdel_max;
+                mux_switch_count++;
             }
         }
 
@@ -632,6 +642,14 @@ static vtr::vector<RRIndexedDataId, int> load_rr_indexed_data_T_values(const RRG
             float average_ipin_switch_T_del = ipin_switch_T_total / ipin_switch_count;
             rr_indexed_data[RRIndexedDataId(IPIN_COST_INDEX)].T_linear = average_ipin_switch_T_del;
         }
+    }
+
+    // Set the T_linear value for the MUX cost index to the average delay of the switches driving MUX nodes.
+    // The router lookahead's wire table adds T_linear for every node on a path, so without it a path through
+    // a MUX node (e.g. wire -> local mux -> wire) would be recorded without the mux delay.
+    // Graphs without MUX nodes keep T_linear = 0.
+    if (mux_switch_count > 0) {
+        rr_indexed_data[RRIndexedDataId(MUX_COST_INDEX)].T_linear = mux_switch_T_total / mux_switch_count;
     }
 
     unsigned num_occurences_of_no_instances_with_cost_index = 0;

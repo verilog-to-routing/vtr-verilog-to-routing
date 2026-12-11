@@ -382,6 +382,17 @@ std::vector<std::pair<RRNodeId, int>> alloc_and_load_non_3d_sg_pattern_rr_node_i
     node_indices.reserve(bottleneck_links.size());
 
     for (const t_bottleneck_link& link : bottleneck_links) {
+        // A local link is a mux node inside a tile, not a track: its ptc is its mux number at the location
+        if (link.chan_type == e_rr_type::MUX) {
+            const t_physical_tile_loc& loc = link.gather_loc;
+            const RRNodeId inode = RRNodeId(index);
+            VTR_ASSERT(!node_lookup.find_node(loc.layer_num, loc.x, loc.y, e_rr_type::MUX, link.mux_ptc));
+            node_lookup.add_node(inode, loc.layer_num, loc.x, loc.y, e_rr_type::MUX, link.mux_ptc);
+            node_indices.push_back({inode, link.mux_ptc});
+            index++;
+            continue;
+        }
+
         int xlow, xhigh, ylow, yhigh;
         e_rr_type chan_type;
         Direction direction;

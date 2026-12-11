@@ -611,7 +611,7 @@ void xml_read_arch(std::string_view arch_file,
         // Process scatter-gather patterns (optional)
         next = get_single_child(architecture, "scatter_gather_list", loc_data, pugiutil::OPTIONAL);
         if (next) {
-            process_sg_tag(next, arch, loc_data, arch->switches);
+            process_sg_tag(next, arch, loc_data, arch->switches, physical_tile_types);
         }
 
         SyncModelsPbTypes(arch, logical_block_types);

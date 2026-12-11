@@ -44,6 +44,25 @@ class MapLookahead final : public RouterLookahead {
      *        cluster is unknown and not included.
      */
     std::pair<float, float> cost_to_sink_in_other_tile(RRNodeId current_node, RRNodeId target_node, const t_conn_cost_params& params) const;
+    /**
+     * @brief Expected (delay, congestion) cost from a MUX node to the target SINK.
+     *
+     * Since a MUX node does not move the signal in any direction (i.e., still in local tile), the estimated cost is
+     * calculated as the minimum of the expected cost from each of the MUX's "exits" to the target SINK + the lowest
+     * cost to reach that exit. An "exit" is a wire or IPIN node driven by the MUX, either directly or through a
+     * chain of other MUXes. IPIN exits are only considered if they are in the target's tile.
+     *
+     * @param mux_node The MUX node.
+     * @param target_node The target SINK.
+     * @param params Criticality used to weight the delay and congestion costs.
+     * @param R_upstream Passed on to the estimates of the exit nodes.
+     * @return The criticality-weighted (delay, congestion) costs, or ROUTER_LOOKAHEAD_NO_PATH_SENTINEL for
+     *         both if no exit node leads to the target.
+     */
+    std::pair<float, float> get_expected_delay_and_cong_mux(RRNodeId mux_node,
+                                                            RRNodeId target_node,
+                                                            const t_conn_cost_params& params,
+                                                            float R_upstream) const;
     //Look-up table from SOURCE/OPIN to CHANX/CHANY of various types
     util::t_src_opin_delays src_opin_delays;
     /// Intra-cluster cost from each pin of the tile (root-level and intra-cluster) to each primitive sink

@@ -100,6 +100,13 @@ void check_rr_graph(const RRGraphView& rr_graph,
                                 inode, to_node);
             }
 
+            // A mux whose output feeds one of its own inputs is never useful, and the router could not use it
+            if (to_node == (int)inode && rr_type == e_rr_type::MUX) {
+                VPR_ERROR(VPR_ERROR_ROUTE,
+                          "in check_rr_graph: MUX node %d has an edge to itself.\n",
+                          (int)inode);
+            }
+
             check_rr_edge(rr_graph,
                           grid,
                           rr_indexed_data,
@@ -458,6 +465,10 @@ void check_rr_node(const RRGraphView& rr_graph,
     }
     if (vib_type) {
         mux_max_ptc = (int)vib_type->get_first_stages().size();
+    } else if (rr_type == e_rr_type::MUX) {
+        // Outside VIB, MUX nodes come from local scatter-gather patterns, which number the
+        // MUX nodes at a location from 0 without gaps.
+        mux_max_ptc = (int)rr_graph.node_lookup().find_grid_nodes_at_all_sides(layer_low, xlow, ylow, e_rr_type::MUX).size();
     }
 
     e_pin_type class_type = e_pin_type::OPEN;

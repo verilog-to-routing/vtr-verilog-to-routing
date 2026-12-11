@@ -867,6 +867,9 @@ static void build_rr_graph(e_graph_type graph_type,
                                                                                                       route_verbosity,
                                                                                                       device_model_warnings);
 
+    // Scatter-gather nodes are allocated below, after expected_node_count was set; count them too
+    const int num_rr_nodes_before_sg = num_rr_nodes;
+
     // Check whether RR graph need to allocate new nodes for 3D connections.
     // To avoid wasting memory, the data structures are only allocated if we have more than one die in device grid.
     if (grid.get_num_layers() > 1) {
@@ -880,6 +883,7 @@ static void build_rr_graph(e_graph_type graph_type,
                                                                                                              nodes_per_chan,
                                                                                                              num_rr_nodes);
     device_ctx.rr_graph_builder.resize_nodes(num_rr_nodes);
+    expected_node_count += num_rr_nodes - num_rr_nodes_before_sg;
 
     // START IPIN MAP
     // Create ipin map lookups

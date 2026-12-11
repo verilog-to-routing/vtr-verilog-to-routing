@@ -1,0 +1,31 @@
+#
+############################################
+# Configuration file for running experiments
+##############################################
+
+# Local scatter-gather patterns (routing muxes inside each clb tile) with a minimum channel width
+# search. The number of level-1 local muxes depends on the channel width (num="W/12").
+
+# Path to directory of circuits to use
+circuits_dir=benchmarks/blif
+
+# Path to directory of architectures to use
+archs_dir=arch/timing
+
+# Add circuits to list to sweep
+circuit_list_add=tseng.blif
+circuit_list_add=diffeq.blif
+
+# Add architectures to list to sweep
+arch_list_add=k6_frac_N10_40nm_local_sg.xml
+
+# Parse info and how to parse
+parse_file=vpr_standard.txt
+
+# How to parse QoR info
+qor_parse_file=qor_standard.txt
+
+# Pass requirements
+pass_requirements_file=pass_requirements.txt
+
+script_params=-starting_stage vpr
