@@ -418,7 +418,7 @@ class NetCostHandler {
      * call the function to update timing information if the placement algorithm is timing-driven.
      * @param delay_model Timing delay model used by placer
      * @param criticalities Connections timing criticalities
-     * @param pin_id Pin ID of the moving pin
+     * @param pin_id Pin ID of the moving pin, whose connection is not ignored
      * @param moving_blk_inf Data structure that holds information, e.g., old location and new location, about all moving blocks
      * @param affected_pins Netlist pins which are affected, in terms placement cost, by the proposed move.
      * @param timing_delta_c Timing cost change based on the proposed move
