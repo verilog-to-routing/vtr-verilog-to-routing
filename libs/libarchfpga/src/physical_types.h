@@ -908,7 +908,7 @@ class t_pb_graph_edge {
 
     /* pack pattern info */
     int num_pack_patterns;
-    std::vector<const char*> pack_pattern_names;
+    std::vector<std::string> pack_pattern_names;
     std::vector<int> pack_pattern_indices;
     /* [0..num_pack_patterns-1] parallel to pack_pattern_names: true if the
      * pattern annotation on this edge is marked allow_multi_fanout */
@@ -939,6 +939,18 @@ class t_pb_graph_edge {
     /// bus-based mux, i.e. the node that owns the one shared select.
     /// Only valid when is_bus_mux() is true.
     const t_pb_graph_node* bus_mux_owner() const;
+
+    /**
+     * @brief Appends a pack pattern annotation to this edge.
+     *
+     * The pattern index is left undefined until the prepacker loads the
+     * annotations and assigns an index to each pattern name.
+     *
+     * @param name Pack pattern name.
+     * @param allow_multi_fanout Whether a net matched by this connection may
+     *                          have multiple sinks.
+     */
+    void add_pack_pattern(const std::string& name, bool allow_multi_fanout);
 
     /// Returns true is this edge is annotated with the given pattern_index
     ///  pattern_index : index of the packing pattern
@@ -1124,6 +1136,8 @@ struct t_pb_type {
 
     t_mode* parent_mode = nullptr;
     int depth = 0; /* depth of pb_type */
+
+    bool combine_pack_patterns = false; ///< Generate combined pack patterns for this block; only valid on a top-level pb_type.
 
     std::vector<t_pin_to_pin_annotation> annotations;
 

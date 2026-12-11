@@ -1560,6 +1560,14 @@ PB Type
 
         would specify that the pb_type ``CLB`` contains 10 instances of the ``ble`` pb_type.
 
+    **Top-level Only:**
+
+    :opt_param combine_pack_patterns: Generates combined pack patterns for this block from patterns that share a primitive and satisfy the rules below.
+
+        **Default:** ``false``
+
+        See *Combining pack patterns* under the ``<pack_pattern>`` tag.
+
     **Primitive Only:**
 
     :req_param blif_model: Specifies the netlist primitive which can be implemented by this pb_type.
@@ -1883,6 +1891,72 @@ This tag impacts the CAD tool only, there is no architectural impact from defini
     The architect would specify those two adders as a pack pattern with links to the logic block cin and cout pins.
     Lets assume the netlist has a group of 1-bit adder atoms chained together to form a 5-bit adder.
     VPR will break that 5-bit adder into 3 molecules: two 2-bit adders and one 1-bit adder connected in order by a the carry links.
+
+    **Combining pack patterns:**
+
+    A netlist atom can only be part of one molecule.
+    If two separate pack patterns both contain a multiplier, the first matching pattern claims the multiplier atom.
+    The second pattern cannot then add its registers to the same molecule.
+    For example, with one pattern for registers on input port ``a`` and another for registers on input port ``b``, only one register bank joins the multiplier's molecule.
+    Grouping both banks with the multiplier requires a third pattern that includes both ports.
+    Each additional optional part requires more combinations to cover the possible netlists.
+
+    Setting ``combine_pack_patterns="true"`` on the block's top-level ``<pb_type>`` makes VPR generate the combined patterns.
+    VPR adds each combined name to the edges of its member patterns, as if the architect had written the extra annotations:
+
+    .. code-block:: xml
+
+        <pb_type name="mult_block" combine_pack_patterns="true">
+          ...
+          <mux name="a_in" input="ff_a[17:0].Q mult_block.a" output="mult.a" bus="true">
+            <pack_pattern name="mult_a_reg" in_port="ff_a[17:0].Q" out_port="mult.a"/>
+          </mux>
+          <mux name="b_in" input="ff_b[17:0].Q mult_block.b" output="mult.b" bus="true">
+            <pack_pattern name="mult_b_reg" in_port="ff_b[17:0].Q" out_port="mult.b"/>
+          </mux>
+          ...
+        </pb_type>
+
+    Here VPR adds the pack pattern ``mult_a_reg+mult_b_reg``, which contains the multiplier and the registers of both ports.
+    VPR tries it first because it contains more primitives than either original pattern.
+    The original patterns remain available for netlists with only one registered input port.
+
+    Two pack patterns of the block are combined when all of the following hold:
+
+    * Neither of them is a carry chain (see *Special Case* above).
+    * They contain at least one common primitive.
+    * They do not share a pin on a primitive or an intermediate ``<pb_type>``.
+      Patterns that share a pin reuse a connection or compete for the same input or wire, so VPR does not combine them.
+    * They do not require different modes of the same physical block instance.
+
+    Generated patterns can be combined again.
+    For example, three patterns ``A``, ``B`` and ``C`` that share a primitive and satisfy these rules produce ``A+B``, ``A+C``, ``B+C`` and ``A+B+C``.
+    Each generated name joins the original pattern names with ``+``.
+    VPR uses the set of pins to identify duplicates, so it does not add the same combination twice or duplicate an existing pattern.
+    A generated name must not conflict with another pattern name; VPR reports an architecture error if it does.
+    VPR reports the number of combined pack patterns in its log (``Combined pack patterns: <N>``).
+
+    .. note::
+
+        All primitives and connections of a combined pattern must match the netlist before it forms a molecule, just as for other non-chain patterns.
+        Each combination therefore needs its own pattern to cover netlists with different registered ports.
+        If all combinations of ``N`` patterns are valid and none already exist, VPR adds ``2^N - N - 1`` patterns.
+        Generating and matching these patterns increases run time and memory use.
+
+    .. note::
+
+        VPR builds one pattern per name, using the first matching instance in the architecture.
+        The combination checks use the primitives from that instance.
+        Reuse a name only for the same structure wherever it appears.
+        If several block types use those names, enable the attribute on each type so they all receive the generated annotations.
+        If a block type has only some of the patterns, list the block type with the complete set first in the architecture file, or give the smaller block's patterns different names.
+
+    .. warning::
+
+        Every atom in a combined molecule must fit in one logic block with all of its routing and control requirements satisfied.
+        For example, the architecture may give two register banks a shared clock, enable or reset pin, while the netlist drives the banks with different control signals.
+        A combined molecule containing those banks cannot fit, and packing stops with ``Can not find any logic block that can implement molecule``.
+        Enable this attribute only when the combined netlist connections are enough to guarantee that the parts can share a block.
 
     **Example:**
 

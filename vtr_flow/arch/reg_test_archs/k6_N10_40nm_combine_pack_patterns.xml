@@ -1,0 +1,674 @@
+<!--
+  Tests the combine_pack_patterns attribute on a top-level pb_type.
+
+  The logic block and the routing architecture are those of
+  timing/k6_N10_40nm.xml. Three block types are added, all with
+  combine_pack_patterns="true":
+
+  - mult_reg: two slices, each a 2x2 multiplier with an optional register bank
+    on each input port and on the output port. Each port has its own pack
+    pattern (mult_a_reg, mult_b_reg and mult_out_reg). They use different
+    multiplier pins and compatible modes, so VPR adds three pair combinations
+    and one combination containing all three.
+
+  - mult_reg_small: one multiplier with the same registers and pattern names
+    as a slice of mult_reg. This checks that generated names reach every
+    enabled block type that uses the original names.
+
+  - pattern_rules: small structures that exercise the combination rules.
+    All are checked during pattern generation; only the chain is also used
+    by the test circuit to form a molecule.
+      chain    : a chain pattern and a pattern that shares a primitive with it.
+                 A chain is not combined.
+      same_pin : two patterns that drive the same pin of a primitive through
+                 a mux. They share a pin, so they are not combined.
+      wire     : two patterns that pass through the same pin of a pb that is
+                 not a primitive. They share a pin, so they are not combined.
+      modes    : two patterns that need one pb in two different modes. They
+                 are not combined.
+      triple   : three compatible patterns on different pins of one primitive.
+                 Checks pair combinations and a three-pattern combination.
+-->
+<architecture>
+  <models>
+    <model name="multiply">
+      <input_ports>
+        <port name="a" combinational_sink_ports="out"/>
+        <port name="b" combinational_sink_ports="out"/>
+      </input_ports>
+      <output_ports>
+        <port name="out"/>
+      </output_ports>
+    </model>
+    <model name="add3">
+      <input_ports>
+        <port name="a" combinational_sink_ports="out"/>
+        <port name="b" combinational_sink_ports="out"/>
+        <port name="c" combinational_sink_ports="out"/>
+      </input_ports>
+      <output_ports>
+        <port name="out"/>
+      </output_ports>
+    </model>
+  </models>
+  <tiles>
+    <tile name="io" area="0">
+      <sub_tile name="io" capacity="8">
+        <equivalent_sites>
+          <site pb_type="io" pin_mapping="direct"/>
+        </equivalent_sites>
+        <input name="outpad" num_pins="1"/>
+        <output name="inpad" num_pins="1"/>
+        <clock name="clock" num_pins="1"/>
+        <fc in_type="frac" in_val="0.15" out_type="frac" out_val="0.15"/>
+        <pinlocations pattern="custom">
+          <loc side="left">io.outpad io.inpad io.clock</loc>
+          <loc side="top">io.outpad io.inpad io.clock</loc>
+          <loc side="right">io.outpad io.inpad io.clock</loc>
+          <loc side="bottom">io.outpad io.inpad io.clock</loc>
+        </pinlocations>
+      </sub_tile>
+    </tile>
+    <tile name="clb" area="18000">
+      <sub_tile name="clb">
+        <equivalent_sites>
+          <site pb_type="clb" pin_mapping="direct"/>
+        </equivalent_sites>
+        <input name="I" num_pins="40" equivalent="full"/>
+        <output name="O" num_pins="10" equivalent="instance"/>
+        <clock name="clk" num_pins="1"/>
+        <fc in_type="frac" in_val="0.15" out_type="frac" out_val="0.15"/>
+        <pinlocations pattern="spread"/>
+      </sub_tile>
+    </tile>
+    <tile name="mult_reg" area="18000">
+      <sub_tile name="mult_reg">
+        <equivalent_sites>
+          <site pb_type="mult_reg" pin_mapping="direct"/>
+        </equivalent_sites>
+        <input name="a" num_pins="4"/>
+        <input name="b" num_pins="4"/>
+        <output name="out" num_pins="8"/>
+        <clock name="clk" num_pins="1"/>
+        <fc in_type="frac" in_val="0.15" out_type="frac" out_val="0.15"/>
+        <pinlocations pattern="spread"/>
+      </sub_tile>
+    </tile>
+    <tile name="mult_reg_small" area="18000">
+      <sub_tile name="mult_reg_small">
+        <equivalent_sites>
+          <site pb_type="mult_reg_small" pin_mapping="direct"/>
+        </equivalent_sites>
+        <input name="a" num_pins="2"/>
+        <input name="b" num_pins="2"/>
+        <output name="out" num_pins="4"/>
+        <clock name="clk" num_pins="1"/>
+        <fc in_type="frac" in_val="0.15" out_type="frac" out_val="0.15"/>
+        <pinlocations pattern="spread"/>
+      </sub_tile>
+    </tile>
+    <tile name="pattern_rules" area="18000">
+      <sub_tile name="pattern_rules">
+        <equivalent_sites>
+          <site pb_type="pattern_rules" pin_mapping="direct"/>
+        </equivalent_sites>
+        <input name="in" num_pins="10"/>
+        <input name="cin" num_pins="1"/>
+        <output name="out" num_pins="6"/>
+        <output name="cout" num_pins="1"/>
+        <clock name="clk" num_pins="1"/>
+        <fc in_type="frac" in_val="0.15" out_type="frac" out_val="0.15"/>
+        <pinlocations pattern="spread"/>
+      </sub_tile>
+    </tile>
+  </tiles>
+  <layout>
+    <auto_layout aspect_ratio="1.0">
+      <perimeter type="io" priority="100"/>
+      <corners type="EMPTY" priority="101"/>
+      <fill type="clb" priority="10"/>
+      <col type="mult_reg" startx="2" starty="1" repeatx="3" priority="20"/>
+      <col type="pattern_rules" startx="3" starty="1" repeatx="3" priority="20"/>
+      <col type="mult_reg_small" startx="4" starty="1" repeatx="6" priority="20"/>
+    </auto_layout>
+  </layout>
+  <device>
+    <sizing R_minW_nmos="8926" R_minW_pmos="16067"/>
+    <area grid_logic_tile_area="0"/>
+    <chan_width_distr>
+      <x distr="uniform" peak="1.000000"/>
+      <y distr="uniform" peak="1.000000"/>
+    </chan_width_distr>
+    <switch_block type="wilton" fs="3"/>
+    <connection_block input_switch_name="ipin_cblock"/>
+  </device>
+  <switchlist>
+    <switch type="mux" name="0" R="551" Cin=".77e-15" Cout="4e-15" Tdel="58e-12" mux_trans_size="2.630740" buf_size="27.645901"/>
+    <switch type="mux" name="ipin_cblock" R="2231.5" Cout="0." Cin="1.47e-15" Tdel="7.247000e-11" mux_trans_size="1.222260" buf_size="auto"/>
+  </switchlist>
+  <segmentlist>
+    <segment freq="1.000000" length="4" type="unidir" Rmetal="101" Cmetal="22.5e-15">
+      <mux name="0"/>
+      <sb type="pattern">1 1 1 1 1</sb>
+      <cb type="pattern">1 1 1 1</cb>
+    </segment>
+  </segmentlist>
+  <complexblocklist>
+    <pb_type name="io">
+      <input name="outpad" num_pins="1"/>
+      <output name="inpad" num_pins="1"/>
+      <clock name="clock" num_pins="1"/>
+      <mode name="inpad">
+        <pb_type name="inpad" blif_model=".input" num_pb="1">
+          <output name="inpad" num_pins="1"/>
+        </pb_type>
+        <interconnect>
+          <direct name="inpad" input="inpad.inpad" output="io.inpad">
+            <delay_constant max="4.243e-11" in_port="inpad.inpad" out_port="io.inpad"/>
+          </direct>
+        </interconnect>
+      </mode>
+      <mode name="outpad">
+        <pb_type name="outpad" blif_model=".output" num_pb="1">
+          <input name="outpad" num_pins="1"/>
+        </pb_type>
+        <interconnect>
+          <direct name="outpad" input="io.outpad" output="outpad.outpad">
+            <delay_constant max="1.394e-11" in_port="io.outpad" out_port="outpad.outpad"/>
+          </direct>
+        </interconnect>
+      </mode>
+      <power method="ignore"/>
+    </pb_type>
+    <pb_type name="clb">
+      <input name="I" num_pins="40" equivalent="full"/>
+      <output name="O" num_pins="10" equivalent="instance"/>
+      <clock name="clk" num_pins="1"/>
+      <pb_type name="fle" num_pb="10">
+        <input name="in" num_pins="6"/>
+        <output name="out" num_pins="1"/>
+        <clock name="clk" num_pins="1"/>
+        <mode name="n1_lut6">
+          <pb_type name="ble6" num_pb="1">
+            <input name="in" num_pins="6"/>
+            <output name="out" num_pins="1"/>
+            <clock name="clk" num_pins="1"/>
+            <pb_type name="lut6" blif_model=".names" num_pb="1" class="lut">
+              <input name="in" num_pins="6" port_class="lut_in"/>
+              <output name="out" num_pins="1" port_class="lut_out"/>
+              <delay_matrix type="max" in_port="lut6.in" out_port="lut6.out">
+                  82e-12
+                  173e-12
+                  261e-12
+                  263e-12
+                  398e-12
+                  397e-12
+              </delay_matrix>
+            </pb_type>
+            <pb_type name="ff" blif_model=".latch" num_pb="1" class="flipflop">
+              <input name="D" num_pins="1" port_class="D"/>
+              <output name="Q" num_pins="1" port_class="Q"/>
+              <clock name="clk" num_pins="1" port_class="clock"/>
+              <T_setup value="66e-12" port="ff.D" clock="clk"/>
+              <T_clock_to_Q max="124e-12" port="ff.Q" clock="clk"/>
+            </pb_type>
+            <interconnect>
+              <direct name="direct1" input="ble6.in" output="lut6[0:0].in"/>
+              <direct name="direct2" input="lut6.out" output="ff.D">
+                <pack_pattern name="ble6" in_port="lut6.out" out_port="ff.D"/>
+              </direct>
+              <direct name="direct3" input="ble6.clk" output="ff.clk"/>
+              <mux name="mux1" input="ff.Q lut6.out" output="ble6.out">
+                <delay_constant max="25e-12" in_port="lut6.out" out_port="ble6.out"/>
+                <delay_constant max="45e-12" in_port="ff.Q" out_port="ble6.out"/>
+              </mux>
+            </interconnect>
+          </pb_type>
+          <interconnect>
+            <direct name="direct1" input="fle.in" output="ble6.in"/>
+            <direct name="direct2" input="ble6.out" output="fle.out[0:0]"/>
+            <direct name="direct3" input="fle.clk" output="ble6.clk"/>
+          </interconnect>
+        </mode>
+      </pb_type>
+      <interconnect>
+        <complete name="crossbar" input="clb.I fle[9:0].out" output="fle[9:0].in">
+          <delay_constant max="95e-12" in_port="clb.I" out_port="fle[9:0].in"/>
+          <delay_constant max="75e-12" in_port="fle[9:0].out" out_port="fle[9:0].in"/>
+        </complete>
+        <complete name="clks" input="clb.clk" output="fle[9:0].clk">
+        </complete>
+        <direct name="clbouts1" input="fle[9:0].out" output="clb.O"/>
+      </interconnect>
+    </pb_type>
+    <!-- Two slices, each a 2x2 multiplier with an optional register bank on
+         each input port and on the output port. Each port has its own pack
+         pattern. -->
+    <pb_type name="mult_reg" combine_pack_patterns="true">
+      <input name="a" num_pins="4"/>
+      <input name="b" num_pins="4"/>
+      <output name="out" num_pins="8"/>
+      <clock name="clk" num_pins="1"/>
+      <pb_type name="slice" num_pb="2">
+        <input name="a" num_pins="2"/>
+        <input name="b" num_pins="2"/>
+        <output name="out" num_pins="4"/>
+        <clock name="clk" num_pins="1"/>
+        <pb_type name="ff_a" blif_model=".latch" num_pb="2" class="flipflop">
+          <input name="D" num_pins="1" port_class="D"/>
+          <output name="Q" num_pins="1" port_class="Q"/>
+          <clock name="clk" num_pins="1" port_class="clock"/>
+          <T_setup value="66e-12" port="ff_a.D" clock="clk"/>
+          <T_clock_to_Q max="124e-12" port="ff_a.Q" clock="clk"/>
+        </pb_type>
+        <pb_type name="ff_b" blif_model=".latch" num_pb="2" class="flipflop">
+          <input name="D" num_pins="1" port_class="D"/>
+          <output name="Q" num_pins="1" port_class="Q"/>
+          <clock name="clk" num_pins="1" port_class="clock"/>
+          <T_setup value="66e-12" port="ff_b.D" clock="clk"/>
+          <T_clock_to_Q max="124e-12" port="ff_b.Q" clock="clk"/>
+        </pb_type>
+        <pb_type name="ff_o" blif_model=".latch" num_pb="4" class="flipflop">
+          <input name="D" num_pins="1" port_class="D"/>
+          <output name="Q" num_pins="1" port_class="Q"/>
+          <clock name="clk" num_pins="1" port_class="clock"/>
+          <T_setup value="66e-12" port="ff_o.D" clock="clk"/>
+          <T_clock_to_Q max="124e-12" port="ff_o.Q" clock="clk"/>
+        </pb_type>
+        <pb_type name="mult" blif_model=".subckt multiply" num_pb="1">
+          <input name="a" num_pins="2"/>
+          <input name="b" num_pins="2"/>
+          <output name="out" num_pins="4"/>
+          <delay_constant max="1.5e-9" in_port="mult.a" out_port="mult.out"/>
+          <delay_constant max="1.5e-9" in_port="mult.b" out_port="mult.out"/>
+        </pb_type>
+        <interconnect>
+          <direct name="a_to_ff" input="slice.a[1:0]" output="ff_a[1:0].D"/>
+          <direct name="b_to_ff" input="slice.b[1:0]" output="ff_b[1:0].D"/>
+          <complete name="clk_a" input="slice.clk" output="ff_a[1:0].clk"/>
+          <complete name="clk_b" input="slice.clk" output="ff_b[1:0].clk"/>
+          <complete name="clk_o" input="slice.clk" output="ff_o[3:0].clk"/>
+          <mux name="a_in0" input="ff_a[0].Q slice.a[0]" output="mult.a[0]">
+            <pack_pattern name="mult_a_reg" in_port="ff_a[0].Q" out_port="mult.a[0]"/>
+          </mux>
+          <mux name="a_in1" input="ff_a[1].Q slice.a[1]" output="mult.a[1]">
+            <pack_pattern name="mult_a_reg" in_port="ff_a[1].Q" out_port="mult.a[1]"/>
+          </mux>
+          <mux name="b_in0" input="ff_b[0].Q slice.b[0]" output="mult.b[0]">
+            <pack_pattern name="mult_b_reg" in_port="ff_b[0].Q" out_port="mult.b[0]"/>
+          </mux>
+          <mux name="b_in1" input="ff_b[1].Q slice.b[1]" output="mult.b[1]">
+            <pack_pattern name="mult_b_reg" in_port="ff_b[1].Q" out_port="mult.b[1]"/>
+          </mux>
+          <direct name="out_to_ff" input="mult.out[3:0]" output="ff_o[3:0].D">
+            <pack_pattern name="mult_out_reg" in_port="mult.out[3:0]" out_port="ff_o[3:0].D"/>
+          </direct>
+          <mux name="out0" input="ff_o[0].Q mult.out[0]" output="slice.out[0]"/>
+          <mux name="out1" input="ff_o[1].Q mult.out[1]" output="slice.out[1]"/>
+          <mux name="out2" input="ff_o[2].Q mult.out[2]" output="slice.out[2]"/>
+          <mux name="out3" input="ff_o[3].Q mult.out[3]" output="slice.out[3]"/>
+        </interconnect>
+      </pb_type>
+      <interconnect>
+        <direct name="a" input="mult_reg.a[3:0]" output="slice[1:0].a"/>
+        <direct name="b" input="mult_reg.b[3:0]" output="slice[1:0].b"/>
+        <complete name="clk" input="mult_reg.clk" output="slice[1:0].clk"/>
+        <direct name="out" input="slice[1:0].out" output="mult_reg.out[7:0]"/>
+      </interconnect>
+    </pb_type>
+    <!-- Reuse mult_reg's pattern names to check that generated annotations
+         are also added to a second enabled block type. -->
+    <pb_type name="mult_reg_small" combine_pack_patterns="true">
+      <input name="a" num_pins="2"/>
+      <input name="b" num_pins="2"/>
+      <output name="out" num_pins="4"/>
+      <clock name="clk" num_pins="1"/>
+      <pb_type name="ff_a" blif_model=".latch" num_pb="2" class="flipflop">
+        <input name="D" num_pins="1" port_class="D"/>
+        <output name="Q" num_pins="1" port_class="Q"/>
+        <clock name="clk" num_pins="1" port_class="clock"/>
+        <T_setup value="66e-12" port="ff_a.D" clock="clk"/>
+        <T_clock_to_Q max="124e-12" port="ff_a.Q" clock="clk"/>
+      </pb_type>
+      <pb_type name="ff_b" blif_model=".latch" num_pb="2" class="flipflop">
+        <input name="D" num_pins="1" port_class="D"/>
+        <output name="Q" num_pins="1" port_class="Q"/>
+        <clock name="clk" num_pins="1" port_class="clock"/>
+        <T_setup value="66e-12" port="ff_b.D" clock="clk"/>
+        <T_clock_to_Q max="124e-12" port="ff_b.Q" clock="clk"/>
+      </pb_type>
+      <pb_type name="ff_o" blif_model=".latch" num_pb="4" class="flipflop">
+        <input name="D" num_pins="1" port_class="D"/>
+        <output name="Q" num_pins="1" port_class="Q"/>
+        <clock name="clk" num_pins="1" port_class="clock"/>
+        <T_setup value="66e-12" port="ff_o.D" clock="clk"/>
+        <T_clock_to_Q max="124e-12" port="ff_o.Q" clock="clk"/>
+      </pb_type>
+      <pb_type name="mult" blif_model=".subckt multiply" num_pb="1">
+        <input name="a" num_pins="2"/>
+        <input name="b" num_pins="2"/>
+        <output name="out" num_pins="4"/>
+        <delay_constant max="1.5e-9" in_port="mult.a" out_port="mult.out"/>
+        <delay_constant max="1.5e-9" in_port="mult.b" out_port="mult.out"/>
+      </pb_type>
+      <interconnect>
+        <direct name="a_to_ff" input="mult_reg_small.a[1:0]" output="ff_a[1:0].D"/>
+        <direct name="b_to_ff" input="mult_reg_small.b[1:0]" output="ff_b[1:0].D"/>
+        <complete name="clk_a" input="mult_reg_small.clk" output="ff_a[1:0].clk"/>
+        <complete name="clk_b" input="mult_reg_small.clk" output="ff_b[1:0].clk"/>
+        <complete name="clk_o" input="mult_reg_small.clk" output="ff_o[3:0].clk"/>
+        <mux name="a_in0" input="ff_a[0].Q mult_reg_small.a[0]" output="mult.a[0]">
+          <pack_pattern name="mult_a_reg" in_port="ff_a[0].Q" out_port="mult.a[0]"/>
+        </mux>
+        <mux name="a_in1" input="ff_a[1].Q mult_reg_small.a[1]" output="mult.a[1]">
+          <pack_pattern name="mult_a_reg" in_port="ff_a[1].Q" out_port="mult.a[1]"/>
+        </mux>
+        <mux name="b_in0" input="ff_b[0].Q mult_reg_small.b[0]" output="mult.b[0]">
+          <pack_pattern name="mult_b_reg" in_port="ff_b[0].Q" out_port="mult.b[0]"/>
+        </mux>
+        <mux name="b_in1" input="ff_b[1].Q mult_reg_small.b[1]" output="mult.b[1]">
+          <pack_pattern name="mult_b_reg" in_port="ff_b[1].Q" out_port="mult.b[1]"/>
+        </mux>
+        <direct name="out_to_ff" input="mult.out[3:0]" output="ff_o[3:0].D">
+          <pack_pattern name="mult_out_reg" in_port="mult.out[3:0]" out_port="ff_o[3:0].D"/>
+        </direct>
+        <mux name="out0" input="ff_o[0].Q mult.out[0]" output="mult_reg_small.out[0]"/>
+        <mux name="out1" input="ff_o[1].Q mult.out[1]" output="mult_reg_small.out[1]"/>
+        <mux name="out2" input="ff_o[2].Q mult.out[2]" output="mult_reg_small.out[2]"/>
+        <mux name="out3" input="ff_o[3].Q mult.out[3]" output="mult_reg_small.out[3]"/>
+      </interconnect>
+    </pb_type>
+    <!-- Check which pattern pairs are rejected and whether pairs can grow
+         into three-pattern combinations. -->
+    <pb_type name="pattern_rules" combine_pack_patterns="true">
+      <input name="in" num_pins="10"/>
+      <input name="cin" num_pins="1"/>
+      <output name="out" num_pins="6"/>
+      <output name="cout" num_pins="1"/>
+      <clock name="clk" num_pins="1"/>
+      <!-- carry enters through cin, links three add_ch instances, and leaves
+           through cout. carry_reg shares add_ch[0] on a different pin, but
+           the two patterns must stay separate because carry is a chain. -->
+      <pb_type name="chain" num_pb="1">
+        <input name="cin" num_pins="1"/>
+        <input name="in" num_pins="1"/>
+        <output name="cout" num_pins="1"/>
+        <output name="out" num_pins="1"/>
+        <clock name="clk" num_pins="1"/>
+        <pb_type name="ff_ch" blif_model=".latch" num_pb="1" class="flipflop">
+          <input name="D" num_pins="1" port_class="D"/>
+          <output name="Q" num_pins="1" port_class="Q"/>
+          <clock name="clk" num_pins="1" port_class="clock"/>
+          <T_setup value="66e-12" port="ff_ch.D" clock="clk"/>
+          <T_clock_to_Q max="124e-12" port="ff_ch.Q" clock="clk"/>
+        </pb_type>
+        <pb_type name="add_ch" blif_model=".subckt add3" num_pb="3">
+          <input name="a" num_pins="1"/>
+          <input name="b" num_pins="1"/>
+          <input name="c" num_pins="1"/>
+          <output name="out" num_pins="1"/>
+          <delay_constant max="1.5e-9" in_port="add_ch.a" out_port="add_ch.out"/>
+          <delay_constant max="1.5e-9" in_port="add_ch.b" out_port="add_ch.out"/>
+          <delay_constant max="1.5e-9" in_port="add_ch.c" out_port="add_ch.out"/>
+        </pb_type>
+        <interconnect>
+          <direct name="cin" input="chain.cin" output="add_ch[0].a">
+            <pack_pattern name="carry" in_port="chain.cin" out_port="add_ch[0].a"/>
+          </direct>
+          <direct name="link0" input="add_ch[0].out" output="add_ch[1].a">
+            <pack_pattern name="carry" in_port="add_ch[0].out" out_port="add_ch[1].a"/>
+          </direct>
+          <direct name="link1" input="add_ch[1].out" output="add_ch[2].a">
+            <pack_pattern name="carry" in_port="add_ch[1].out" out_port="add_ch[2].a"/>
+          </direct>
+          <direct name="cout" input="add_ch[2].out" output="chain.cout">
+            <pack_pattern name="carry" in_port="add_ch[2].out" out_port="chain.cout"/>
+          </direct>
+          <direct name="d" input="chain.in" output="ff_ch.D"/>
+          <direct name="clk" input="chain.clk" output="ff_ch.clk"/>
+          <mux name="b" input="ff_ch.Q chain.in" output="add_ch[0].b">
+            <pack_pattern name="carry_reg" in_port="ff_ch.Q" out_port="add_ch[0].b"/>
+          </mux>
+          <complete name="rest" input="chain.in" output="add_ch[0].c add_ch[1].b add_ch[1].c add_ch[2].b add_ch[2].c"/>
+          <direct name="out" input="add_ch[0].out" output="chain.out"/>
+        </interconnect>
+      </pb_type>
+      <!-- same_pin_x and same_pin_y both drive ff_z.D through a mux.
+           They are alternative inputs and must not be combined. -->
+      <pb_type name="same_pin" num_pb="1">
+        <input name="in" num_pins="2"/>
+        <output name="out" num_pins="1"/>
+        <clock name="clk" num_pins="1"/>
+        <pb_type name="ff_x" blif_model=".latch" num_pb="1" class="flipflop">
+          <input name="D" num_pins="1" port_class="D"/>
+          <output name="Q" num_pins="1" port_class="Q"/>
+          <clock name="clk" num_pins="1" port_class="clock"/>
+          <T_setup value="66e-12" port="ff_x.D" clock="clk"/>
+          <T_clock_to_Q max="124e-12" port="ff_x.Q" clock="clk"/>
+        </pb_type>
+        <pb_type name="ff_y" blif_model=".latch" num_pb="1" class="flipflop">
+          <input name="D" num_pins="1" port_class="D"/>
+          <output name="Q" num_pins="1" port_class="Q"/>
+          <clock name="clk" num_pins="1" port_class="clock"/>
+          <T_setup value="66e-12" port="ff_y.D" clock="clk"/>
+          <T_clock_to_Q max="124e-12" port="ff_y.Q" clock="clk"/>
+        </pb_type>
+        <pb_type name="ff_z" blif_model=".latch" num_pb="1" class="flipflop">
+          <input name="D" num_pins="1" port_class="D"/>
+          <output name="Q" num_pins="1" port_class="Q"/>
+          <clock name="clk" num_pins="1" port_class="clock"/>
+          <T_setup value="66e-12" port="ff_z.D" clock="clk"/>
+          <T_clock_to_Q max="124e-12" port="ff_z.Q" clock="clk"/>
+        </pb_type>
+        <interconnect>
+          <direct name="x_d" input="same_pin.in[0]" output="ff_x.D"/>
+          <direct name="y_d" input="same_pin.in[1]" output="ff_y.D"/>
+          <complete name="clk" input="same_pin.clk" output="ff_x.clk ff_y.clk ff_z.clk"/>
+          <mux name="z_d" input="ff_x.Q ff_y.Q" output="ff_z.D">
+            <pack_pattern name="same_pin_x" in_port="ff_x.Q" out_port="ff_z.D"/>
+            <pack_pattern name="same_pin_y" in_port="ff_y.Q" out_port="ff_z.D"/>
+          </mux>
+          <direct name="out" input="ff_z.Q" output="same_pin.out"/>
+        </interconnect>
+      </pb_type>
+      <!-- in_mode_1 and in_mode_2 use different pins of mult_m, but their
+           registers require different modes of modal. They cannot coexist. -->
+      <pb_type name="modes" num_pb="1">
+        <input name="in" num_pins="2"/>
+        <output name="out" num_pins="1"/>
+        <clock name="clk" num_pins="1"/>
+        <pb_type name="modal" num_pb="1">
+          <input name="in" num_pins="2"/>
+          <output name="out1" num_pins="1"/>
+          <output name="out2" num_pins="1"/>
+          <clock name="clk" num_pins="1"/>
+          <mode name="mode_1">
+            <pb_type name="ff_m1" blif_model=".latch" num_pb="1" class="flipflop">
+              <input name="D" num_pins="1" port_class="D"/>
+              <output name="Q" num_pins="1" port_class="Q"/>
+              <clock name="clk" num_pins="1" port_class="clock"/>
+              <T_setup value="66e-12" port="ff_m1.D" clock="clk"/>
+              <T_clock_to_Q max="124e-12" port="ff_m1.Q" clock="clk"/>
+            </pb_type>
+            <interconnect>
+              <direct name="d" input="modal.in[0]" output="ff_m1.D"/>
+              <direct name="clk" input="modal.clk" output="ff_m1.clk"/>
+              <direct name="q" input="ff_m1.Q" output="modal.out1">
+                <pack_pattern name="in_mode_1" in_port="ff_m1.Q" out_port="modal.out1"/>
+              </direct>
+            </interconnect>
+          </mode>
+          <mode name="mode_2">
+            <pb_type name="ff_m2" blif_model=".latch" num_pb="1" class="flipflop">
+              <input name="D" num_pins="1" port_class="D"/>
+              <output name="Q" num_pins="1" port_class="Q"/>
+              <clock name="clk" num_pins="1" port_class="clock"/>
+              <T_setup value="66e-12" port="ff_m2.D" clock="clk"/>
+              <T_clock_to_Q max="124e-12" port="ff_m2.Q" clock="clk"/>
+            </pb_type>
+            <interconnect>
+              <direct name="d" input="modal.in[1]" output="ff_m2.D"/>
+              <direct name="clk" input="modal.clk" output="ff_m2.clk"/>
+              <direct name="q" input="ff_m2.Q" output="modal.out2">
+                <pack_pattern name="in_mode_2" in_port="ff_m2.Q" out_port="modal.out2"/>
+              </direct>
+            </interconnect>
+          </mode>
+        </pb_type>
+        <pb_type name="mult_m" blif_model=".subckt multiply" num_pb="1">
+          <input name="a" num_pins="1"/>
+          <input name="b" num_pins="1"/>
+          <output name="out" num_pins="1"/>
+          <delay_constant max="1.5e-9" in_port="mult_m.a" out_port="mult_m.out"/>
+          <delay_constant max="1.5e-9" in_port="mult_m.b" out_port="mult_m.out"/>
+        </pb_type>
+        <interconnect>
+          <direct name="in" input="modes.in" output="modal.in"/>
+          <direct name="clk" input="modes.clk" output="modal.clk"/>
+          <direct name="a" input="modal.out1" output="mult_m.a">
+            <pack_pattern name="in_mode_1" in_port="modal.out1" out_port="mult_m.a"/>
+          </direct>
+          <direct name="b" input="modal.out2" output="mult_m.b">
+            <pack_pattern name="in_mode_2" in_port="modal.out2" out_port="mult_m.b"/>
+          </direct>
+          <direct name="out" input="mult_m.out" output="modes.out"/>
+        </interconnect>
+      </pb_type>
+      <!-- wire_1 and wire_2 use different pins of mult_w, but both route
+           through shared.in. A shared intermediate pin also prevents merging. -->
+      <pb_type name="wire" num_pb="1">
+        <input name="in" num_pins="2"/>
+        <output name="out" num_pins="2"/>
+        <clock name="clk" num_pins="1"/>
+        <pb_type name="mult_w" blif_model=".subckt multiply" num_pb="1">
+          <input name="a" num_pins="1"/>
+          <input name="b" num_pins="1"/>
+          <output name="out" num_pins="2"/>
+          <delay_constant max="1.5e-9" in_port="mult_w.a" out_port="mult_w.out"/>
+          <delay_constant max="1.5e-9" in_port="mult_w.b" out_port="mult_w.out"/>
+        </pb_type>
+        <pb_type name="shared" num_pb="1">
+          <input name="in" num_pins="1"/>
+          <output name="out" num_pins="2"/>
+          <clock name="clk" num_pins="1"/>
+          <pb_type name="ff_w1" blif_model=".latch" num_pb="1" class="flipflop">
+            <input name="D" num_pins="1" port_class="D"/>
+            <output name="Q" num_pins="1" port_class="Q"/>
+            <clock name="clk" num_pins="1" port_class="clock"/>
+            <T_setup value="66e-12" port="ff_w1.D" clock="clk"/>
+            <T_clock_to_Q max="124e-12" port="ff_w1.Q" clock="clk"/>
+          </pb_type>
+          <pb_type name="ff_w2" blif_model=".latch" num_pb="1" class="flipflop">
+            <input name="D" num_pins="1" port_class="D"/>
+            <output name="Q" num_pins="1" port_class="Q"/>
+            <clock name="clk" num_pins="1" port_class="clock"/>
+            <T_setup value="66e-12" port="ff_w2.D" clock="clk"/>
+            <T_clock_to_Q max="124e-12" port="ff_w2.Q" clock="clk"/>
+          </pb_type>
+          <interconnect>
+            <direct name="d1" input="shared.in" output="ff_w1.D">
+              <pack_pattern name="wire_1" in_port="shared.in" out_port="ff_w1.D"/>
+            </direct>
+            <direct name="d2" input="shared.in" output="ff_w2.D">
+              <pack_pattern name="wire_2" in_port="shared.in" out_port="ff_w2.D"/>
+            </direct>
+            <complete name="clk" input="shared.clk" output="ff_w1.clk ff_w2.clk"/>
+            <direct name="q1" input="ff_w1.Q" output="shared.out[0]"/>
+            <direct name="q2" input="ff_w2.Q" output="shared.out[1]"/>
+          </interconnect>
+        </pb_type>
+        <interconnect>
+          <direct name="a" input="wire.in[0]" output="mult_w.a"/>
+          <direct name="b" input="wire.in[1]" output="mult_w.b"/>
+          <direct name="clk" input="wire.clk" output="shared.clk"/>
+          <mux name="sel" input="mult_w.out[0] mult_w.out[1]" output="shared.in">
+            <pack_pattern name="wire_1" in_port="mult_w.out[0]" out_port="shared.in"/>
+            <pack_pattern name="wire_2" in_port="mult_w.out[1]" out_port="shared.in"/>
+          </mux>
+          <direct name="out" input="shared.out" output="wire.out"/>
+        </interconnect>
+      </pb_type>
+      <!-- tri_a_reg, tri_b_reg and tri_c_reg use separate add3 inputs.
+           Generate all three pairs and the combination of all three. -->
+      <pb_type name="triple" num_pb="1">
+        <input name="in" num_pins="3"/>
+        <output name="out" num_pins="1"/>
+        <clock name="clk" num_pins="1"/>
+        <pb_type name="ff_ta" blif_model=".latch" num_pb="1" class="flipflop">
+          <input name="D" num_pins="1" port_class="D"/>
+          <output name="Q" num_pins="1" port_class="Q"/>
+          <clock name="clk" num_pins="1" port_class="clock"/>
+          <T_setup value="66e-12" port="ff_ta.D" clock="clk"/>
+          <T_clock_to_Q max="124e-12" port="ff_ta.Q" clock="clk"/>
+        </pb_type>
+        <pb_type name="ff_tb" blif_model=".latch" num_pb="1" class="flipflop">
+          <input name="D" num_pins="1" port_class="D"/>
+          <output name="Q" num_pins="1" port_class="Q"/>
+          <clock name="clk" num_pins="1" port_class="clock"/>
+          <T_setup value="66e-12" port="ff_tb.D" clock="clk"/>
+          <T_clock_to_Q max="124e-12" port="ff_tb.Q" clock="clk"/>
+        </pb_type>
+        <pb_type name="ff_tc" blif_model=".latch" num_pb="1" class="flipflop">
+          <input name="D" num_pins="1" port_class="D"/>
+          <output name="Q" num_pins="1" port_class="Q"/>
+          <clock name="clk" num_pins="1" port_class="clock"/>
+          <T_setup value="66e-12" port="ff_tc.D" clock="clk"/>
+          <T_clock_to_Q max="124e-12" port="ff_tc.Q" clock="clk"/>
+        </pb_type>
+        <pb_type name="add3" blif_model=".subckt add3" num_pb="1">
+          <input name="a" num_pins="1"/>
+          <input name="b" num_pins="1"/>
+          <input name="c" num_pins="1"/>
+          <output name="out" num_pins="1"/>
+          <delay_constant max="1.5e-9" in_port="add3.a" out_port="add3.out"/>
+          <delay_constant max="1.5e-9" in_port="add3.b" out_port="add3.out"/>
+          <delay_constant max="1.5e-9" in_port="add3.c" out_port="add3.out"/>
+        </pb_type>
+        <interconnect>
+          <direct name="a_d" input="triple.in[0]" output="ff_ta.D"/>
+          <direct name="b_d" input="triple.in[1]" output="ff_tb.D"/>
+          <direct name="c_d" input="triple.in[2]" output="ff_tc.D"/>
+          <complete name="clk" input="triple.clk" output="ff_ta.clk ff_tb.clk ff_tc.clk"/>
+          <mux name="a_in" input="ff_ta.Q triple.in[0]" output="add3.a">
+            <pack_pattern name="tri_a_reg" in_port="ff_ta.Q" out_port="add3.a"/>
+          </mux>
+          <mux name="b_in" input="ff_tb.Q triple.in[1]" output="add3.b">
+            <pack_pattern name="tri_b_reg" in_port="ff_tb.Q" out_port="add3.b"/>
+          </mux>
+          <mux name="c_in" input="ff_tc.Q triple.in[2]" output="add3.c">
+            <pack_pattern name="tri_c_reg" in_port="ff_tc.Q" out_port="add3.c"/>
+          </mux>
+          <direct name="out" input="add3.out" output="triple.out"/>
+        </interconnect>
+      </pb_type>
+      <interconnect>
+        <direct name="same_pin_in" input="pattern_rules.in[1:0]" output="same_pin.in"/>
+        <direct name="modes_in" input="pattern_rules.in[3:2]" output="modes.in"/>
+        <direct name="wire_in" input="pattern_rules.in[5:4]" output="wire.in"/>
+        <direct name="triple_in" input="pattern_rules.in[8:6]" output="triple.in"/>
+        <direct name="chain_in" input="pattern_rules.in[9]" output="chain.in"/>
+        <direct name="chain_cin" input="pattern_rules.cin" output="chain.cin">
+          <pack_pattern name="carry" in_port="pattern_rules.cin" out_port="chain.cin"/>
+        </direct>
+        <direct name="chain_cout" input="chain.cout" output="pattern_rules.cout">
+          <pack_pattern name="carry" in_port="chain.cout" out_port="pattern_rules.cout"/>
+        </direct>
+        <complete name="clks" input="pattern_rules.clk" output="same_pin.clk modes.clk wire.clk triple.clk chain.clk"/>
+        <direct name="same_pin_out" input="same_pin.out" output="pattern_rules.out[0]"/>
+        <direct name="modes_out" input="modes.out" output="pattern_rules.out[1]"/>
+        <direct name="wire_out" input="wire.out" output="pattern_rules.out[3:2]"/>
+        <direct name="triple_out" input="triple.out" output="pattern_rules.out[4]"/>
+        <direct name="chain_out" input="chain.out" output="pattern_rules.out[5]"/>
+      </interconnect>
+    </pb_type>
+  </complexblocklist>
+  <power>
+    <local_interconnect C_wire="2.5e-10"/>
+    <mux_transistor_size mux_transistor_size="3"/>
+    <FF_size FF_size="4"/>
+    <LUT_transistor_size LUT_transistor_size="4"/>
+  </power>
+  <clocks>
+    <clock buffer_size="auto" C_wire="2.5e-10"/>
+  </clocks>
+</architecture>
