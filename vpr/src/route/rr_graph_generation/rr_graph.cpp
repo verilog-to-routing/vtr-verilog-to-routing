@@ -494,8 +494,10 @@ void create_rr_graph(e_graph_type graph_type,
     process_non_config_sets();
     load_rr_bus_muxes(device_ctx.rr_graph.node_lookup());
 
-    rr_set_sink_locs(device_ctx.rr_graph, mutable_device_ctx.rr_graph_builder, grid);
-
+    if (!load_rr_graph) {
+        rr_set_sink_locs(device_ctx.rr_graph, mutable_device_ctx.rr_graph_builder, grid);
+    }
+    
     verify_rr_node_indices(grid,
                            device_ctx.rr_graph,
                            device_ctx.rr_indexed_data,
