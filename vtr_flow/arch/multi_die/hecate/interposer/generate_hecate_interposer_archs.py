@@ -14,28 +14,13 @@ import re
 from typing import Any, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 from lxml import etree
 
-# pylint: disable=c-extension-no-member
-
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# Supported interposer link directionalities (sg_pattern/@type).
+# pylint: disable=c-extension-no-member
+
 VALID_DIRECTIONALITIES = ("unidir", "bidir")
 
-# Die-stacking bump pitch -> interdie_wire/@num per switchblock location. Each value is
-# half of the total interposer connections per tile allowed by the bump pitch (one half
-# for outgoing/gather wires and one half for incoming/scatter wires): 10um microbump pitch
-# allows 6 total (num=3 per direction) and 5um hybrid-bonding pitch allows 24 total (num=12).
-BUMP_PITCH_TO_NUM = {"10um": "3", "5um": "12"}
-
-# Gather/scatter connection counts (wireconn/@num_conns) swept for fixed-length variants
-# (variable-length variants read fan_in_values from int_varlen_connectivity.json).
-DEFAULT_FAN_IN_SIZES = ("4", "8", "16", "32", "64")
-
-# Interposer segment lengths (in tiles) swept when generating fixed-length variants.
-FIXED_WIRE_LENGTHS = (2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34)
-
-# Scatter-gather pattern name -> (sg_link prefix, offset attribute, offset sign).
-# Up/down patterns cross horizontal cuts; left/right patterns cross vertical cuts.
+# Scatter-gather pattern -> (sg_link prefix, offset attribute, offset sign).
 SG_PATTERN_DIRECTIONS = {
     "interposer_sg_downward": ("DOWN", "y_offset", -1),
     "interposer_sg_upward": ("UP", "y_offset", 1),
@@ -43,7 +28,6 @@ SG_PATTERN_DIRECTIONS = {
     "interposer_sg_rightward": ("RIGHT", "x_offset", 1),
 }
 
-# Cut orientation -> (parallel grid dim, ((sg_name, link_prefix, sign), ...)).
 HORZ_CUT_DIRECTIONS = (
     ("interposer_sg_upward", "UP", 1),
     ("interposer_sg_downward", "DOWN", -1),
@@ -53,660 +37,279 @@ VERT_CUT_DIRECTIONS = (
     ("interposer_sg_leftward", "LEFT", -1),
 )
 
+DIE_TOPOLOGY_CUTS = {
+    "": (("y", "H / 2 - 1", HORZ_CUT_DIRECTIONS),),
+    "1x4": (
+        ("y", "H / 4 - 1", HORZ_CUT_DIRECTIONS),
+        ("y", "H / 2 - 1", HORZ_CUT_DIRECTIONS),
+        ("y", "(3 * H) / 4 - 1", HORZ_CUT_DIRECTIONS),
+    ),
+    "2x2": (
+        ("y", "H / 2 - 1", HORZ_CUT_DIRECTIONS),
+        ("x", "W / 2 - 1", VERT_CUT_DIRECTIONS),
+    ),
+}
 
-class ArchGenConfig(NamedTuple):
-    """Shared settings for generating fixed-length variants from one template."""
 
-    base_tree: Any
-    output_dir: str
-    connection_sizes: Sequence[Tuple[str, str]]
+class DieConfig(NamedTuple):
+    """Template XML and cut settings for one die configuration.
+
+    Attributes:
+        template: Path to the base XML template or an already-parsed lxml tree.
+        name_tag: Die-grid tag for filenames/dirs (``""``, ``"1x4"``, ``"2x2"``).
+        segmented_cuts: Whether orthogonal cuts intersect and must vary wire
+            density along each cut. When ``False`` (2-die, 1x4), each
+            ``<interdie_wire>`` applies uniformly along the cut with ``num``
+            wires per direction per tile. When ``True`` (2x2), each wire is
+            split into five ``along_start``/``along_end``/``along_incr`` ranges
+            so tiles in the crossing cut's overlap band receive half of ``num``
+            from each cut, keeping total scatter-gather endpoints per tile at
+            ``2 * num`` instead of doubling to ``4 * num``.
+    """
+
+    template: Any
     name_tag: str = ""
     segmented_cuts: bool = False
 
 
-class VarlenGenConfig(NamedTuple):
-    """Shared settings for generating variable-length variants from one template."""
+class InterposerArchSpec(NamedTuple):
+    """Architecture-family filename prefix and bump-pitch wire counts.
 
-    base_tree: Any
-    output_dir: str
-    fan_in_values: Sequence[str]
-    name_tag: str = ""
-    segmented_cuts: bool = False
+    Attributes:
+        arch_prefix: Filename prefix (e.g. ``"hecate_25d"``).
+        bump_pitch_to_num: Bump pitch -> ``interdie_wire/@num`` per tile.
+        delay_pitch_aliases: Optional bump-pitch -> JSON delay-key alias map
+            (e.g. ``{"25um": "10um"}``).
+    """
+
+    arch_prefix: str
+    bump_pitch_to_num: Mapping[str, str]
+    delay_pitch_aliases: Optional[Mapping[str, str]] = None
 
 
 # ---------------------------------------------------------------------------
-# Shared helpers
+# Loading and template preparation
 # ---------------------------------------------------------------------------
 
 
-def _validate_directionality(directionality: str) -> None:
-    if directionality not in VALID_DIRECTIONALITIES:
-        raise ValueError(
-            f"Invalid directionality '{directionality}'; "
-            f"expected one of {VALID_DIRECTIONALITIES}."
-        )
-
-
-def _parse_segment_length(wire_name: str) -> int:
-    """Extract and validate the interposer segment length from ``wire_name``."""
-    match = re.search(r"\d+", wire_name)
-    if not match:
-        raise ValueError(f"Could not extract segment length from wire_name '{wire_name}'.")
-    segment_length = int(match.group())
-    if segment_length < 2:
-        raise ValueError(
-            f"Interposer segment length must be >= 2 (got {segment_length} from '{wire_name}')."
-        )
-    return segment_length
-
-
-def _load_template_tree(template_path: str) -> Any:
+def load_template_tree(template_path: str) -> Any:
     """Parse an architecture XML template while preserving comments."""
-    parser = etree.XMLParser(remove_comments=False)
-    return etree.parse(template_path, parser)
+    if not os.path.exists(template_path):
+        raise FileNotFoundError(f"Template '{template_path}' not found.")
+    return etree.parse(template_path, etree.XMLParser(remove_comments=False))
 
 
-def _set_sg_wireconn_conns(
-    sg: Any, pattern_name: str, gather_n_val: str, scatter_n_val: str
-) -> None:
-    """Set gather and scatter ``wireconn/@num_conns`` on an ``sg_pattern`` tag."""
-    for tag_name, n_val in (("gather", gather_n_val), ("scatter", scatter_n_val)):
-        wireconn = sg.xpath(f"./{tag_name}/wireconn")
-        if not wireconn:
-            raise ValueError(f"Missing <{tag_name}><wireconn> tag in sg_pattern '{pattern_name}'.")
-        wireconn[0].set("num_conns", n_val)
+def _load_inputs(json_file: str, template: Any) -> Tuple[Mapping[str, Any], Any]:
+    base_tree = (
+        load_template_tree(os.fspath(template))
+        if isinstance(template, (str, os.PathLike))
+        else template
+    )
+    if not os.path.exists(json_file):
+        raise FileNotFoundError(f"JSON file '{json_file}' not found.")
+    with open(json_file, mode="r", encoding="utf-8") as f:
+        return json.load(f), base_tree
 
 
-def _write_xml(xml_tree: Any, output_path: str) -> None:
-    """Serialize an architecture XML tree to ``output_path``."""
-    xml_tree.write(output_path, encoding="UTF-8", xml_declaration=True, pretty_print=True)
-    print(f"Generated: {output_path}")
+def _parse_length(wire_name: str) -> int:
+    match = re.search(r"\d+", wire_name)
+    if not match or int(match.group()) < 2:
+        raise ValueError(f"Invalid interposer wire length in '{wire_name}'.")
+    return int(match.group())
+
+
+def _first(root: Any, xpath: str) -> Any:
+    nodes = root.xpath(xpath)
+    if not nodes:
+        raise ValueError(f"Missing required XML element matching '{xpath}'.")
+    return nodes[0]
+
+
+def _build_sg_pattern(
+    pattern_name: str, wire_segments: Sequence[Tuple[str, int]], side: str
+) -> Any:
+    sg = etree.Element("sg_pattern", {"name": pattern_name, "type": "unidir"})
+    gather_wc = etree.SubElement(
+        etree.SubElement(sg, "gather"), "wireconn", {"num_conns": "32", "side": side}
+    )
+    scatter_wc = etree.SubElement(
+        etree.SubElement(sg, "scatter"), "wireconn", {"num_conns": "32", "side": side}
+    )
+    for seg_name, seg_len in wire_segments:
+        pts = ", ".join(str(i) for i in range(seg_len))
+        etree.SubElement(gather_wc, "from", {"type": seg_name, "switchpoint": pts})
+        etree.SubElement(scatter_wc, "to", {"type": seg_name, "switchpoint": "0"})
+    etree.SubElement(sg, "sg_link_list")
+    return sg
+
+
+def prepare_interposer_template(
+    base_tree: Any,
+    die_topology: str,
+    wire_segments: Sequence[Tuple[str, int]],
+    side: str = "rltb",
+) -> Any:
+    """Return a copy of ``base_tree`` configured as an interposer template.
+
+    Sets ``<interposer_cut>`` tags on ``<auto_layout>`` for ``die_topology``,
+    clears cuts on ``<fixed_layout>`` tags, removes legacy ``*_interposer``
+    switches/segments, and builds ``<scatter_gather_list>`` connecting to
+    ``wire_segments`` (all switchpoints for gather, switchpoint ``0`` for scatter).
+    """
+    if die_topology not in DIE_TOPOLOGY_CUTS:
+        raise ValueError(
+            f"Invalid die_topology '{die_topology}'; expected one of {tuple(DIE_TOPOLOGY_CUTS)}."
+        )
+
+    tree = copy.deepcopy(base_tree)
+    root = tree.getroot()
+    auto_layout = _first(root, ".//layout/auto_layout")
+
+    for old in root.xpath(
+        ".//layout/*/interposer_cut"
+        " | .//switchlist/switch[contains(@name, '_interposer')]"
+        " | .//segmentlist/segment[contains(@name, '_interposer')]"
+        " | ./scatter_gather_list"
+    ):
+        old.getparent().remove(old)
+
+    needed_patterns: List[str] = []
+    for axis_attr, loc_expr, cut_directions in DIE_TOPOLOGY_CUTS[die_topology]:
+        etree.SubElement(auto_layout, "interposer_cut", {axis_attr: loc_expr})
+        for sg_name, _, _ in cut_directions:
+            if sg_name not in needed_patterns:
+                needed_patterns.append(sg_name)
+
+    sgl = etree.SubElement(root, "scatter_gather_list")
+    for pattern_name in needed_patterns:
+        sgl.append(_build_sg_pattern(pattern_name, wire_segments, side))
+    etree.indent(sgl, space="  ", level=1)
+    return tree
+
+
+# ---------------------------------------------------------------------------
+# XML section builders (shared by fixed-length and variable-length)
+# ---------------------------------------------------------------------------
 
 
 def _offset_expr(base: str, delta: int) -> str:
-    """Return a grid expression string for ``base + delta`` (e.g. ``"W / 2 - 19"``)."""
-    if delta == 0:
-        return base
-    return f"{base} {'+' if delta > 0 else '-'} {abs(delta)}"
+    return base if delta == 0 else f"{base} {'+' if delta > 0 else '-'} {abs(delta)}"
 
 
 def _compute_segmented_ranges(
-    dim: str, seg_len: int, num: int, sign: int
+    dim: str, band_len: int, num: int, sign: int
 ) -> List[Tuple[str, str, Optional[str], int]]:
-    """Compute the five ``(start, end, incr, num)`` ranges along a crossing cut.
+    """Compute five ``(start, end, incr, num)`` ranges along an intersecting cut.
 
-    ``seg_len`` is one greater than the crossing cut's band radius (i.e. the
-    segment length ``L`` for fixed-length wires, or ``max_L // 2 + 1`` for
-    variable-length wires).
+    Splits a cut around the crossing cut at ``mid = dim / 2 - 1``:
+      1. ``[0, mid - band_len]``: ``num`` at every tile.
+      2. ``[mid - band_len + 1, mid + band_len - 1]`` (step 2): half of ``num``.
+      3. ``[mid - band_len + 2, mid + band_len - 1]`` (step 2): other half.
+      4. ``mid`` only: tops up to ``num`` (crossing cut's band excludes ``mid``).
+      5. ``[mid + band_len, dim - 1]``: ``num`` at every tile.
     """
     half_hi, half_lo = (num + 1) // 2, num // 2
     num_2, num_3 = (half_hi, half_lo) if sign > 0 else (half_lo, half_hi)
+    half, mid = f"{dim} / 2", -1
+    num_at_mid = num_2 if (band_len - 1) % 2 == 0 else num_3
+    band_end = _offset_expr(half, mid + band_len - 1)
 
-    # The crossing cut sits at mid = dim / 2 - 1; expressions are written
-    # relative to dim / 2 with the constants folded in.
-    half = f"{dim} / 2"
-    mid_off = -1
-
-    # Range (2) starts at mid - L + 1, so it hits mid iff L - 1 is even;
-    # otherwise range (3) does. Range (4) adds the rest at mid.
-    num_at_mid = num_2 if (seg_len - 1) % 2 == 0 else num_3
-
-    return [
-        ("0", _offset_expr(half, mid_off - seg_len), None, num),
-        (
-            _offset_expr(half, mid_off - seg_len + 1),
-            _offset_expr(half, mid_off + seg_len - 1),
-            "2",
-            num_2,
-        ),
-        (
-            _offset_expr(half, mid_off - seg_len + 2),
-            _offset_expr(half, mid_off + seg_len - 1),
-            "2",
-            num_3,
-        ),
-        (_offset_expr(half, mid_off), _offset_expr(half, mid_off), None, num - num_at_mid),
-        (_offset_expr(half, mid_off + seg_len), f"{dim} - 1", None, num),
+    ranges = [
+        ("0", _offset_expr(half, mid - band_len), None, num),
+        (_offset_expr(half, mid - band_len + 1), band_end, "2", num_2),
+        (_offset_expr(half, mid - band_len + 2), band_end, "2", num_3),
+        (_offset_expr(half, mid), _offset_expr(half, mid), None, num - num_at_mid),
+        (_offset_expr(half, mid + band_len), f"{dim} - 1", None, num),
     ]
+    return [r for r in ranges if r[3] > 0]
 
 
-def _build_interdie_wire(
-    pattern_name: str,
-    sg_link: str,
-    offsets: Tuple[int, int],
-    range_spec: Tuple[str, str, Optional[str], int],
-) -> Any:
-    """Create one segmented ``<interdie_wire>`` XML element."""
-    start, end, incr, range_num = range_spec
-    wire = etree.Element("interdie_wire")
-    wire.set("sg_name", pattern_name)
-    wire.set("sg_link", sg_link)
-    wire.set("offset_start", str(offsets[0]))
-    wire.set("offset_end", str(offsets[1]))
-    wire.set("offset_increment", "1")
-    wire.set("num", str(range_num))
-    wire.set("along_start", start)
-    wire.set("along_end", end)
-    if incr is not None:
-        wire.set("along_incr", incr)
-    return wire
+def _wire_spec(prefix: str, sign: int, length: int, centered: bool) -> Tuple[str, int, int]:
+    """Return ``(sg_link, offset_start, offset_end)`` for one wire direction/length."""
+    if centered:
+        off = -sign * (length // 2)
+        return f"sg_{prefix}_L{length}", off, off
+    off_start, off_end = (-(length - 1), -1) if sign > 0 else (1, length - 1)
+    return f"sg_{prefix}", off_start, off_end
 
 
-# ---------------------------------------------------------------------------
-# Fixed-length interposer architecture generation
-# ---------------------------------------------------------------------------
-
-
-def configure_interposer_segment(xml_root: Any, segment_length: int, mux_name: str) -> None:
-    """Configure the physical interposer segment definition.
-
-    Updates the ``int_wire`` segment in the architecture XML so that its
-    length, mux name, switch-block pattern, and connection-block pattern match
-    the current interposer wire variant.
-
-    Args:
-        xml_root: Root element of the parsed architecture XML tree.
-        segment_length: Length to assign to the ``int_wire`` segment.
-        mux_name: Name to assign to the segment's nested ``mux`` tag.
-
-    Raises:
-        ValueError: If the ``int_wire`` segment or any of its required child
-            tags (``mux``, ``sb``, ``cb``) is missing from the template.
-    """
-    segment = xml_root.xpath(".//segmentlist/segment[@name='int_wire']")
-    if not segment:
-        raise ValueError("Missing 'int_wire' segment in template XML.")
-
-    seg = segment[0]
-    seg.set("length", str(segment_length))
-
-    mux_tag = seg.find("mux")
-    if mux_tag is None:
-        raise ValueError("Missing <mux> tag under 'int_wire' segment.")
-    mux_tag.set("name", mux_name)
-
-    # Pattern logic: sb = L+1, cb = L
-    sb_tag = seg.xpath("./sb[@type='pattern']")
-    if not sb_tag:
-        raise ValueError("Missing <sb type='pattern'> tag under 'int_wire' segment.")
-    sb_tag[0].text = " ".join(["0"] * (segment_length + 1))
-
-    cb_tag = seg.xpath("./cb[@type='pattern']")
-    if not cb_tag:
-        raise ValueError("Missing <cb type='pattern'> tag under 'int_wire' segment.")
-    cb_tag[0].text = " ".join(["0"] * segment_length)
-
-
-def configure_scatter_gather_patterns(
-    xml_root: Any,
-    segment_length: int,
-    gather_n_val: str,
-    scatter_n_val: str,
-    directionality: str,
+def _emit_wire_tag(
+    cut: Any, sg_name: str, spec: Tuple[str, int, int], wire_num: int, along: Any = None
 ) -> None:
-    """Configure interposer scatter-gather connectivity patterns.
-
-    Updates the up/down/left/right interposer scatter-gather patterns
-    (whichever exist in the template) so their directionality, gather/scatter
-    connection counts, and scatter-gather link offsets match the generated
-    architecture variant.
-
-    Args:
-        xml_root: Root element of the parsed architecture XML tree.
-        segment_length: Interposer wire segment length. This determines the
-            signed ``y_offset`` (up/down) or ``x_offset`` (left/right) used by
-            each scatter-gather link.
-        gather_n_val: Number of gather connections to write to each matching
-            ``gather/wireconn`` tag.
-        scatter_n_val: Number of scatter connections to write to each matching
-            ``scatter/wireconn`` tag.
-        directionality: Interposer link directionality (``"unidir"`` or
-            ``"bidir"``).
-
-    Raises:
-        ValueError: If ``directionality`` is invalid, if no interposer
-            ``sg_pattern`` tags exist in the template, or if a matched pattern
-            is missing required child tags.
-    """
-    _validate_directionality(directionality)
-
-    matched = False
-    for pattern_name, (_, offset_attr, sign) in SG_PATTERN_DIRECTIONS.items():
-        sg_list = xml_root.xpath(f".//scatter_gather_list/sg_pattern[@name='{pattern_name}']")
-        if not sg_list:
-            continue
-        matched = True
-        sg = sg_list[0]
-        sg.set("type", directionality)
-
-        # Update num_conns for gather and scatter (4, 8, 16, 32, or 64)
-        _set_sg_wireconn_conns(sg, pattern_name, gather_n_val, scatter_n_val)
-
-        # Update the sg_link X/Y offset depending on the interposer routing direction
-        sg_link = sg.xpath("./sg_link_list/sg_link")
-        if not sg_link:
-            raise ValueError(f"Missing <sg_link> tag in sg_pattern '{pattern_name}'.")
-        sg_link[0].set(offset_attr, str(sign * segment_length))
-
-    if not matched:
-        raise ValueError("No interposer <sg_pattern> tags found in template XML.")
+    attrs = {
+        "sg_name": sg_name,
+        "sg_link": spec[0],
+        "offset_start": str(spec[1]),
+        "offset_end": str(spec[2]),
+        "offset_increment": "1",
+        "num": str(wire_num),
+    }
+    if along is not None:
+        attrs["along_start"], attrs["along_end"] = along[0], along[1]
+        if along[2] is not None:
+            attrs["along_incr"] = along[2]
+    etree.SubElement(cut, "interdie_wire", attrs)
 
 
-def configure_interdie_wires(
-    xml_root: Any, layout_xpath: str, segment_length: int, csv_num: str
+def _populate_cut(
+    cut: Any, lengths: Sequence[int], num: int, segmented_cuts: bool, centered: bool
 ) -> None:
-    """Configure interposer cut definitions for a layout.
-
-    Updates the up/down/left/right ``interdie_wire`` tags under every
-    ``interposer_cut`` of the selected layout (e.g. one cut for a 2-die
-    system, three cuts for a 1x4 system, one horizontal and one vertical cut
-    for a 2x2 system). Wires going up/right start ``segment_length - 1``
-    tiles before the cut; wires going down/left start just after it. The
-    layout is selected by XPath so the same logic can be reused for any
-    layout tag.
-
-    Args:
-        xml_root: Root element of the parsed architecture XML tree.
-        layout_xpath: XPath selecting the layout element to update, such as
-            ``.//layout/auto_layout/``. A trailing slash is optional.
-        segment_length: Interposer wire segment length. This determines the
-            offset values of the interdie_wire tag.
-        csv_num: Number of inter-die wires instantiated at each switchblock
-            location. Determines the ``num`` value of the interdie_wire tag.
-
-    Raises:
-        ValueError: If no matching ``interdie_wire`` tags are found under
-            ``layout_xpath``.
-    """
-    layout_xpath = layout_xpath.rstrip("/")
-    updated = False
-    for pattern_name, (_, _, sign) in SG_PATTERN_DIRECTIONS.items():
-        if sign > 0:
-            offset_start, offset_end = -(segment_length - 1), -1
-        else:
-            offset_start, offset_end = 1, segment_length - 1
-        for wire in xml_root.xpath(
-            f"{layout_xpath}/interposer_cut/interdie_wire[@sg_name='{pattern_name}']"
-        ):
-            updated = True
-            wire.set("offset_start", str(offset_start))
-            wire.set("offset_end", str(offset_end))
-            wire.set("num", csv_num)
-
-    if not updated:
-        raise ValueError(f"No matching <interdie_wire> tags found under '{layout_xpath}'.")
-
-
-def _resolve_wire_inner_tail(cut: Any, wires: Sequence[Any]) -> Optional[str]:
-    """Return the whitespace tail to place between inserted ``interdie_wire`` tags."""
-    if len(wires) > 1:
-        return wires[0].tail
-    # For a single template tag (possibly the last child of <interposer_cut>),
-    # wires[0].tail may be the closing </interposer_cut> indent rather than the
-    # child indent, so derive the child indent from cut.text instead.
-    if cut.text and "\n" in cut.text:
-        return "\n" + cut.text.rsplit("\n", 1)[-1]
-    return wires[0].tail
-
-
-def _replace_cut_direction_wires(
-    cut: Any, pattern_name: str, sign: int, seg_len: int, num: int
-) -> bool:
-    """Replace one direction's ``interdie_wire`` tags under ``cut`` with segmented ranges."""
-    wires = cut.xpath(f"./interdie_wire[@sg_name='{pattern_name}']")
-    if not wires:
-        return False
-
-    sg_link = wires[0].get("sg_link")
-    if not sg_link:
-        raise ValueError(f"Missing 'sg_link' attribute on <interdie_wire> for '{pattern_name}'.")
-
-    # Positions along a horizontal cut (y=...) are x-coordinates, and vice versa.
-    dim = "W" if cut.get("y") is not None else "H"
-    offsets = (-(seg_len - 1), -1) if sign > 0 else (1, seg_len - 1)
-
-    insert_idx = cut.index(wires[0])
-    # Preserve the template's indentation: lxml drops an element's tail
-    # (the whitespace after it) when the element is removed.
-    inner_tail = _resolve_wire_inner_tail(cut, wires)
-    last_tail = wires[-1].tail
-    for wire in wires:
+    """Replace ``<interdie_wire>`` children of one ``<interposer_cut>``."""
+    for wire in cut.findall("interdie_wire"):
         cut.remove(wire)
 
-    new_wires = [
-        _build_interdie_wire(pattern_name, sg_link, offsets, range_spec)
-        for range_spec in _compute_segmented_ranges(dim, seg_len, num, sign)
-        if range_spec[3] > 0
-    ]
-    for offset_idx, wire in enumerate(new_wires):
-        wire.tail = inner_tail
-        cut.insert(insert_idx + offset_idx, wire)
-
-    if new_wires:
-        new_wires[-1].tail = last_tail
-    return True
-
-
-def configure_segmented_interdie_wires(
-    xml_root: Any, layout_xpath: str, segment_length: int, csv_num: str
-) -> None:
-    """Configure interposer cuts whose interdie wiring varies along the cut.
-
-    Used for the 2x2 system, where the horizontal and vertical cuts cross at
-    the middle of the device. The goal is that every location within
-    ``L - 1`` of any cut (where ``L`` is ``segment_length``) has exactly
-    ``2 * num`` scatter-gather endpoints (gathers plus scatters, over all cuts
-    and directions). A single cut gives ``num`` gathers of one direction plus
-    ``num`` scatters of the other at each such location, so where the two
-    cuts' bands overlap each cut must supply only half.
-
-    For each direction under each cut, the template ``interdie_wire`` tag(s)
-    are replaced by five tags along the cut (``mid`` is the position of the
-    crossing cut, ``W / 2 - 1`` or ``H / 2 - 1``):
-
-      1. ``[0, mid - L]``: ``num`` at every location.
-      2. ``[mid - L + 1, mid + L - 1]``, every other location: half of ``num``.
-      3. ``[mid - L + 2, mid + L - 1]``, the locations skipped by (2): half of ``num``.
-      4. ``mid`` only: tops (2)/(3) back up to ``num``, since the crossing
-         cut's band does not include its own cut line.
-      5. ``[mid + L, end]``: ``num`` at every location.
-
-    Ranges (2) and (3) together cover exactly the crossing cut's band
-    ``[mid - L + 1, mid - 1] U [mid + 1, mid + L - 1]`` (plus ``mid``, fixed
-    by (4)). When ``num`` is odd, up/right wires get the extra wire in range (2)
-    and down/left wires get it in range (3), so each location still totals
-    ``num`` over both directions. Tags whose ``num`` would be 0 are omitted.
-
-    Args:
-        xml_root: Root element of the parsed architecture XML tree.
-        layout_xpath: XPath to the layout tag containing ``interposer_cut`` tags.
-        segment_length: Interposer wire segment length.
-        csv_num: Per-location wire count from the bump pitch (3 for 10um, 12 for 5um).
-
-    Raises:
-        ValueError: If no ``interposer_cut`` or matching ``interdie_wire`` tags
-            are found under ``layout_xpath``.
-    """
-    layout_xpath = layout_xpath.rstrip("/")
-    num = int(csv_num)
-    cuts = xml_root.xpath(f"{layout_xpath}/interposer_cut")
-    if not cuts:
-        raise ValueError(f"No <interposer_cut> tags found under '{layout_xpath}'.")
-
-    updated = False
-    for cut in cuts:
-        for pattern_name, (_, _, sign) in SG_PATTERN_DIRECTIONS.items():
-            if _replace_cut_direction_wires(cut, pattern_name, sign, segment_length, num):
-                updated = True
-
-    if not updated:
-        raise ValueError(f"No matching <interdie_wire> tags found under '{layout_xpath}'.")
-
-
-def write_arch(
-    xml_tree: Any, output_dir: str, arch_id: str, gather_n_val: str, name_tag: str = ""
-) -> None:
-    """Write a generated fixed-length architecture XML file to disk.
-
-    Args:
-        xml_tree: Parsed architecture XML tree to serialize.
-        output_dir: Directory where the generated architecture should be
-            written.
-        arch_id: Architecture identifier (e.g. ``"L18_int_10um_bump_unidir"``).
-        gather_n_val: Gather fan-in value. This becomes the ``fanin`` suffix in
-            the generated filename.
-        name_tag: Optional tag (e.g. ``"1x4"``) inserted into the filename
-            before the ``fanin`` suffix to distinguish die configurations.
-    """
-    tag = f"_{name_tag}" if name_tag else ""
-    output_filename = f"hecate_25d_{arch_id}{tag}_fanin_{gather_n_val}.xml"
-    _write_xml(xml_tree, os.path.join(output_dir, output_filename))
-
-
-def _generate_fixed_variant(
-    segment_length: int,
-    bump_name: str,
-    directionality: str,
-    config: ArchGenConfig,
-) -> None:
-    """Generate all fan-in variants for one ``(segment_length, bump_name, directionality)``."""
-    wire_name = f"L{segment_length}"
-    csv_num = BUMP_PITCH_TO_NUM[bump_name]
-    arch_id = f"{wire_name}_int_{bump_name}_bump_{directionality}"
-    mux_name = f"{wire_name}_int_driver_{bump_name}_bump_{directionality}"
-
-    for gather_n_val, scatter_n_val in config.connection_sizes:
-        xml_tree = copy.deepcopy(config.base_tree)
-        xml_root = xml_tree.getroot()
-
-        configure_interposer_segment(xml_root, segment_length, mux_name)
-        configure_scatter_gather_patterns(
-            xml_root, segment_length, gather_n_val, scatter_n_val, directionality
-        )
-        if config.segmented_cuts:
-            configure_segmented_interdie_wires(
-                xml_root, ".//layout/auto_layout/", segment_length, csv_num
-            )
-        else:
-            configure_interdie_wires(xml_root, ".//layout/auto_layout/", segment_length, csv_num)
-        write_arch(xml_tree, config.output_dir, arch_id, gather_n_val, config.name_tag)
-
-
-def generate_archs_for_length(segment_length: int, config: ArchGenConfig) -> None:
-    """Generate all fixed-length architecture variants for one segment length.
-
-    Sweeps all bump pitches in ``BUMP_PITCH_TO_NUM``, directionalities in
-    ``VALID_DIRECTIONALITIES``, and gather/scatter sizes in
-    ``config.connection_sizes``.
-
-    Args:
-        segment_length: Interposer segment length in tiles (must be >= 2).
-        config: Shared generation settings (parsed template tree, output
-            directory, connection sizes, optional filename tag, and whether to
-            use five-range segmented cuts).
-
-    Raises:
-        ValueError: If ``segment_length < 2``.
-    """
-    if segment_length < 2:
-        raise ValueError(f"Interposer segment length must be >= 2 (got {segment_length}).")
-
-    for bump_name in BUMP_PITCH_TO_NUM:
-        for directionality in VALID_DIRECTIONALITIES:
-            _generate_fixed_variant(segment_length, bump_name, directionality, config)
-
-
-def generate_hecate_interposer_archs(
-    template_path: str,
-    output_dir: str = "hecate_25D",
-    wire_lengths: Sequence[int] = FIXED_WIRE_LENGTHS,
-    name_tag: str = "",
-    segmented_cuts: bool = False,
-) -> None:
-    """Generate fixed-length Hecate interposer architecture XML variants.
-
-    Sweeps ``wire_lengths``, bump pitches, directionalities, and gather/scatter
-    fan-in/fan-out sizes against a base Hecate architecture template.
-
-    Args:
-        template_path: Path to the base Hecate architecture XML template.
-        output_dir: Directory where generated architecture XML files should be
-            written. Created if it does not already exist.
-        wire_lengths: Sequence of interposer segment lengths (each >= 2).
-        name_tag: Optional filename tag (e.g. ``"1x4"``) for generated files.
-        segmented_cuts: If True, interdie wires vary along each cut in five
-            ranges (see ``configure_segmented_interdie_wires``). Used for the
-            2x2 system.
-
-    Raises:
-        FileNotFoundError: If ``template_path`` does not exist.
-    """
-    if not os.path.exists(template_path):
-        raise FileNotFoundError(f"Template '{template_path}' not found.")
-
-    os.makedirs(output_dir, exist_ok=True)
-    base_tree = _load_template_tree(template_path)
-    connection_sizes = list(zip(DEFAULT_FAN_IN_SIZES, DEFAULT_FAN_IN_SIZES))
-
-    config = ArchGenConfig(
-        base_tree=base_tree,
-        output_dir=output_dir,
-        connection_sizes=connection_sizes,
-        name_tag=name_tag,
-        segmented_cuts=segmented_cuts,
-    )
-
-    for segment_length in wire_lengths:
-        generate_archs_for_length(segment_length, config)
-
-
-# ---------------------------------------------------------------------------
-# Variable-length interposer architecture generation (2-die, 1x4, 2x2)
-# ---------------------------------------------------------------------------
-
-
-def _append_segmented_varlen_cut_wires(
-    cut: Any,
-    dim: str,
-    cut_directions: Sequence[Tuple[str, str, int]],
-    lengths: Sequence[int],
-    num: int,
-) -> None:
-    """Append five-range segmented variable-length ``interdie_wire`` tags to ``cut``."""
-    # Variable-length wires reach max_L / 2 tiles from each cut, matching the
-    # overlap band of a fixed-length cut with seg_len = max_L // 2 + 1.
-    band_seg_len = max(lengths) // 2 + 1
-    for sg_name, link_prefix, sign in cut_directions:
-        ranges = [r for r in _compute_segmented_ranges(dim, band_seg_len, num, sign) if r[3] > 0]
-        for length in lengths:
-            offset = -sign * (length // 2)
-            sg_link = f"sg_{link_prefix}_L{length}"
-            for range_spec in ranges:
-                cut.append(_build_interdie_wire(sg_name, sg_link, (offset, offset), range_spec))
-
-
-def _append_varlen_cut_wires(
-    cut: Any, lengths: Sequence[int], num: str, segmented_cuts: bool
-) -> None:
-    """Populate one ``<interposer_cut>`` with variable-length ``interdie_wire`` tags."""
     is_horz = cut.get("y") is not None
-    cut_directions = HORZ_CUT_DIRECTIONS if is_horz else VERT_CUT_DIRECTIONS
+    directions = HORZ_CUT_DIRECTIONS if is_horz else VERT_CUT_DIRECTIONS
 
     if segmented_cuts:
-        _append_segmented_varlen_cut_wires(
-            cut, "W" if is_horz else "H", cut_directions, lengths, int(num)
-        )
-        return
-
-    for length in lengths:
-        half_len = length // 2
-        for sg_name, link_prefix, sign in cut_directions:
-            offset = str(-sign * half_len)
-            etree.SubElement(
-                cut,
-                "interdie_wire",
-                {
-                    "sg_name": sg_name,
-                    "sg_link": f"sg_{link_prefix}_L{length}",
-                    "offset_start": offset,
-                    "offset_end": offset,
-                    "offset_increment": "1",
-                    "num": num,
-                },
-            )
+        band_len = (max(lengths) // 2 + 1) if centered else lengths[0]
+        for sg_name, prefix, sign in directions:
+            ranges = _compute_segmented_ranges("W" if is_horz else "H", band_len, num, sign)
+            for length in lengths:
+                for rng in ranges:
+                    _emit_wire_tag(
+                        cut, sg_name, _wire_spec(prefix, sign, length, centered), rng[3], rng[:3]
+                    )
+    else:
+        for length in lengths:
+            for sg_name, prefix, sign in directions:
+                _emit_wire_tag(cut, sg_name, _wire_spec(prefix, sign, length, centered), num)
+    etree.indent(cut, space="  ", level=2)
 
 
-def configure_varlen_interdie_wires(
-    xml_root: Any,
-    layout_xpath: str,
-    lengths: Sequence[int],
-    wire_um: str,
-    segmented_cuts: bool = False,
+def _configure_cuts(
+    root: Any, lengths: Sequence[int], num: str, segmented_cuts: bool, centered: bool
 ) -> None:
-    """Replace ``interdie_wire`` tags under every cut with centered variable-length wires.
-
-    Each wire of length ``L`` is placed at offset ``-L/2`` (up/right) and
-    ``+L/2`` (down/left) from its cut so every wire straddles the cut
-    symmetrically. When ``segmented_cuts`` is True (2x2), each wire is split
-    into five ranges along the cut so overlapping cut bands maintain ``2 * num``
-    total endpoints per tile.
-
-    Args:
-        xml_root: Root element of the parsed architecture XML tree.
-        layout_xpath: XPath selecting the layout element, e.g.
-            ``".//layout/auto_layout"``.
-        lengths: Interposer wire segment lengths (non-empty, each even and >= 2).
-        wire_um: Bump pitch (``"10um"`` or ``"5um"``), determining ``num``.
-        segmented_cuts: If True, segment wires along each crossing cut (2x2).
-
-    Raises:
-        ValueError: If ``wire_um`` is invalid, ``lengths`` is empty or contains
-            an odd value, or no ``interposer_cut`` exists under ``layout_xpath``.
-    """
-    if wire_um not in BUMP_PITCH_TO_NUM:
-        raise ValueError(
-            f"Invalid wire_um '{wire_um}'; expected one of {tuple(BUMP_PITCH_TO_NUM)}."
-        )
-    if not lengths:
-        raise ValueError("Variable-length wire list cannot be empty.")
-    for length in lengths:
-        if length % 2 != 0:
-            raise ValueError(f"Variable-length interposer wire length must be even (got {length}).")
-
-    layout_xpath = layout_xpath.rstrip("/")
-    cuts = xml_root.xpath(f"{layout_xpath}/interposer_cut")
+    """Populate ``<interdie_wire>`` tags under every ``<auto_layout>/<interposer_cut>``."""
+    cuts = root.xpath(".//layout/auto_layout/interposer_cut")
     if not cuts:
-        raise ValueError(f"No <interposer_cut> tags found under '{layout_xpath}'.")
-
-    num = BUMP_PITCH_TO_NUM[wire_um]
+        raise ValueError("No <interposer_cut> tags found under <auto_layout>.")
     for cut in cuts:
-        for wire in cut.findall("interdie_wire"):
-            cut.remove(wire)
-        _append_varlen_cut_wires(cut, lengths, num, segmented_cuts)
+        _populate_cut(cut, lengths, int(num), segmented_cuts, centered)
 
 
-def configure_varlen_switches(
-    xml_root: Any,
-    length_delays: Sequence[Tuple[int, Sequence[float]]],
-    wire_um: str,
+def _configure_switches(
+    root: Any,
+    switch_delays: Sequence[Tuple[str, Sequence[float]]],
     directionality: str,
     fan_in_values: Sequence[str],
 ) -> None:
-    """Replace ``int_driver`` switches with per-length variable-length drivers.
-
-    Args:
-        xml_root: Root element of the parsed architecture XML tree.
-        length_delays: Sequence of ``(length, delays_ps)`` pairs where each
-            ``delays_ps`` sequence aligns with ``fan_in_values``.
-        wire_um: Bump pitch (``"10um"`` or ``"5um"``), used in the switch name.
-        directionality: ``"unidir"`` or ``"bidir"`` (``bidir`` doubles
-            ``num_inputs``).
-        fan_in_values: Fan-in labels matching the order of each delay list.
-
-    Raises:
-        ValueError: If ``directionality`` is invalid, ``switchlist`` is
-            missing, or a delay list length does not match ``fan_in_values``.
-    """
-    _validate_directionality(directionality)
-    switchlists = xml_root.xpath(".//switchlist")
-    if not switchlists:
-        raise ValueError("Missing <switchlist> tag in template XML.")
-    switchlist = switchlists[0]
-
+    """Replace ``int_driver`` switches in ``<switchlist>`` with ``switch_delays``."""
+    switchlist = _first(root, ".//switchlist")
     for switch in switchlist.xpath("./switch[contains(@name, 'int_driver')]"):
         switchlist.remove(switch)
 
-    for length, delays in length_delays:
+    for switch_name, delays in switch_delays:
         if len(delays) != len(fan_in_values):
             raise ValueError(
-                f"Expected {len(fan_in_values)} delays for L{length}, got {len(delays)}."
+                f"Expected {len(fan_in_values)} delays for '{switch_name}', got {len(delays)}."
             )
         switch = etree.SubElement(
             switchlist,
             "switch",
             {
                 "type": "mux",
-                "name": f"L{length}_int_driver_{wire_um}_bump",
+                "name": switch_name,
                 "R": "0.0",
                 "Cout": "0.0",
                 "Cin": "0.0",
@@ -717,33 +320,21 @@ def configure_varlen_switches(
         for fan_in, delay in zip(fan_in_values, delays):
             num_inputs = str(int(fan_in) * 2) if directionality == "bidir" else fan_in
             etree.SubElement(switch, "Tdel", {"num_inputs": num_inputs, "delay": f"{delay}e-12"})
+    etree.indent(switchlist, space="  ", level=1)
 
 
-def configure_varlen_segments(xml_root: Any, lengths: Sequence[int], wire_um: str) -> None:
-    """Replace ``int_wire`` with one ``int_wire_L{length}`` segment per length.
+def _configure_segments(root: Any, seg_specs: Sequence[Tuple[str, int, str]]) -> None:
+    """Replace ``int_wire*`` segments in ``<segmentlist>`` with ``seg_specs``."""
+    segmentlist = _first(root, ".//segmentlist")
+    for seg in segmentlist.xpath("./segment[starts-with(@name, 'int_wire')]"):
+        segmentlist.remove(seg)
 
-    Args:
-        xml_root: Root element of the parsed architecture XML tree.
-        lengths: Interposer wire segment lengths to create.
-        wire_um: Bump pitch (``"10um"`` or ``"5um"``), used in the mux name.
-
-    Raises:
-        ValueError: If ``segmentlist`` is missing from the template.
-    """
-    segmentlists = xml_root.xpath(".//segmentlist")
-    if not segmentlists:
-        raise ValueError("Missing <segmentlist> tag in template XML.")
-    segmentlist = segmentlists[0]
-
-    for segment in segmentlist.xpath("./segment[@name='int_wire']"):
-        segmentlist.remove(segment)
-
-    for length in lengths:
-        segment = etree.SubElement(
+    for seg_name, length, mux_name in seg_specs:
+        seg = etree.SubElement(
             segmentlist,
             "segment",
             {
-                "name": f"int_wire_L{length}",
+                "name": seg_name,
                 "freq": "0",
                 "length": str(length),
                 "type": "unidir",
@@ -751,168 +342,238 @@ def configure_varlen_segments(xml_root: Any, lengths: Sequence[int], wire_um: st
                 "Cmetal": "0.0",
             },
         )
-        etree.SubElement(segment, "mux", {"name": f"L{length}_int_driver_{wire_um}_bump"})
-        etree.SubElement(segment, "sb", {"type": "pattern"}).text = " ".join(["0"] * (length + 1))
-        etree.SubElement(segment, "cb", {"type": "pattern"}).text = " ".join(["0"] * length)
+        etree.SubElement(seg, "mux", {"name": mux_name})
+        etree.SubElement(seg, "sb", {"type": "pattern"}).text = " ".join(["0"] * (length + 1))
+        etree.SubElement(seg, "cb", {"type": "pattern"}).text = " ".join(["0"] * length)
+    etree.indent(segmentlist, space="  ", level=1)
 
 
-def configure_varlen_scatter_gather(
-    xml_root: Any, lengths: Sequence[int], fan_in: str, directionality: str
+def _configure_scatter_gather(
+    root: Any, links: Sequence[Tuple[str, int, str]], fan_in: str, directionality: str
 ) -> None:
-    """Configure scatter-gather patterns for variable-length wires.
-
-    Updates whichever up/down/left/right interposer ``sg_pattern`` tags exist
-    in the template.
-
-    Args:
-        xml_root: Root element of the parsed architecture XML tree.
-        lengths: Interposer wire segment lengths to emit as ``sg_link`` entries.
-        fan_in: Gather/scatter ``num_conns`` value (not doubled for ``bidir``).
-        directionality: ``"unidir"`` or ``"bidir"``.
-
-    Raises:
-        ValueError: If ``directionality`` is invalid, no interposer
-            ``sg_pattern`` tags exist, or required child tags are missing.
-    """
-    _validate_directionality(directionality)
-
+    """Update interposer ``sg_pattern`` tags with ``links`` = ``(suffix, length, seg_type)``."""
     matched = False
-    for sg_name, (link_prefix, offset_attr, sign) in SG_PATTERN_DIRECTIONS.items():
-        patterns = xml_root.xpath(f".//scatter_gather_list/sg_pattern[@name='{sg_name}']")
+    for sg_name, (prefix, offset_attr, sign) in SG_PATTERN_DIRECTIONS.items():
+        patterns = root.xpath(f".//scatter_gather_list/sg_pattern[@name='{sg_name}']")
         if not patterns:
             continue
         matched = True
-        sg = patterns[0]
-        sg.set("type", directionality)
-        _set_sg_wireconn_conns(sg, sg_name, fan_in, fan_in)
+        patterns[0].set("type", directionality)
+        _first(patterns[0], "./gather/wireconn").set("num_conns", fan_in)
+        _first(patterns[0], "./scatter/wireconn").set("num_conns", fan_in)
 
-        sg_link_lists = sg.xpath("./sg_link_list")
-        if not sg_link_lists:
-            raise ValueError(f"Missing <sg_link_list> in sg_pattern '{sg_name}'.")
-        sg_link_list = sg_link_lists[0]
-
-        for sg_link in sg_link_list.findall("sg_link"):
-            sg_link_list.remove(sg_link)
-
-        for length in lengths:
+        sg_link_list = _first(patterns[0], "./sg_link_list")
+        for old_link in sg_link_list.findall("sg_link"):
+            sg_link_list.remove(old_link)
+        for suffix, length, seg_type in links:
             etree.SubElement(
                 sg_link_list,
                 "sg_link",
                 {
-                    "name": f"sg_{link_prefix}_L{length}",
+                    "name": f"sg_{prefix}{suffix}",
                     offset_attr: str(sign * length),
-                    "seg_type": f"int_wire_L{length}",
+                    "seg_type": seg_type,
                 },
             )
-
     if not matched:
         raise ValueError("No interposer <sg_pattern> tags found in template XML.")
 
 
-def _generate_varlen_group(
-    max_length: str, layers: Mapping[str, Any], config: VarlenGenConfig
+def _write_fanin_variants(
+    group_tree: Any,
+    links: Sequence[Tuple[str, int, str]],
+    fan_in_values: Sequence[str],
+    directionality: str,
+    path_prefix: str,
 ) -> None:
-    """Generate all variable-length variants for one ``Max_L*`` group."""
-    tag = f"_{config.name_tag}" if config.name_tag else ""
-    for directionality in VALID_DIRECTIONALITIES:
-        for wire_um in BUMP_PITCH_TO_NUM:
-            length_delays = [
-                (_parse_segment_length(l_key), wire_data[wire_um][directionality])
-                for l_key, wire_data in layers.items()
-            ]
-            lengths = [length for length, _ in length_delays]
-
-            # Switches, segments, and interdie_wires are shared across fan-in values.
-            group_tree = copy.deepcopy(config.base_tree)
-            group_root = group_tree.getroot()
-            configure_varlen_interdie_wires(
-                group_root, ".//layout/auto_layout", lengths, wire_um, config.segmented_cuts
-            )
-            configure_varlen_switches(
-                group_root, length_delays, wire_um, directionality, config.fan_in_values
-            )
-            configure_varlen_segments(group_root, lengths, wire_um)
-
-            for fan_in in config.fan_in_values:
-                xml_tree = copy.deepcopy(group_tree)
-                configure_varlen_scatter_gather(xml_tree.getroot(), lengths, fan_in, directionality)
-                etree.indent(xml_tree, space="  ")
-
-                output_filename = (
-                    f"hecate_25d_{max_length}_{directionality}_{wire_um}{tag}_fanin_{fan_in}.xml"
-                )
-                _write_xml(xml_tree, os.path.join(config.output_dir, output_filename))
+    """Emit one XML per fan-in value from a pre-configured ``group_tree``."""
+    for fan_in in fan_in_values:
+        xml_tree = copy.deepcopy(group_tree)
+        _configure_scatter_gather(xml_tree.getroot(), links, fan_in, directionality)
+        etree.indent(_first(xml_tree.getroot(), ".//scatter_gather_list"), space="  ", level=1)
+        out_path = f"{path_prefix}_fanin_{fan_in}.xml"
+        xml_tree.write(out_path, encoding="UTF-8", xml_declaration=True, pretty_print=True)
+        print(f"Generated: {out_path}")
 
 
-def generate_varlen_hecate_interposer_archs(
-    json_file: str,
-    template_path: str,
-    output_dir: str = "hecate_varlen_25D",
-    name_tag: str = "",
-    segmented_cuts: bool = False,
+# ---------------------------------------------------------------------------
+# Public generation entry points
+# ---------------------------------------------------------------------------
+
+
+def _emit_fixed_variant(
+    base_tree: Any,
+    die_config: DieConfig,
+    arch_spec: InterposerArchSpec,
+    output_dir: str,
+    params: Tuple[str, Sequence[float], str, str, Sequence[str]],
 ) -> None:
-    """Generate variable-length Hecate interposer architecture XML variants.
+    """Build shared switch/segment/cut state for one fixed-length variant and write fan-ins."""
+    wire_name, delays, pitch, directionality, fan_ins = params
+    length = _parse_length(wire_name)
+    mux_name = f"{wire_name}_int_driver_{pitch}_bump_{directionality}"
+    tag = f"_{die_config.name_tag}" if die_config.name_tag else ""
 
-    Reads a JSON description of per-``Max_L*`` segment delay tables and applies
-    each combination of ``(max_length, directionality, bump_pitch, fan_in)`` to
-    a base Hecate architecture template (2-die, 1x4, or 2x2).
-
-    Args:
-        json_file: Path to the JSON file containing ``fan_in_values`` and
-            ``arches`` delay tables.
-        template_path: Path to the base Hecate architecture XML template.
-        output_dir: Directory where generated architecture XML files should be
-            written. Created if it does not already exist.
-        name_tag: Optional filename tag (e.g. ``"1x4"`` or ``"2x2"``).
-        segmented_cuts: If True, segment wires along each crossing cut (2x2).
-
-    Raises:
-        FileNotFoundError: If ``template_path`` or ``json_file`` does not exist.
-    """
-    if not os.path.exists(template_path):
-        raise FileNotFoundError(f"Template '{template_path}' not found.")
-    if not os.path.exists(json_file):
-        raise FileNotFoundError(f"JSON file '{json_file}' not found.")
-
-    with open(json_file, mode="r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    os.makedirs(output_dir, exist_ok=True)
-    config = VarlenGenConfig(
-        base_tree=_load_template_tree(template_path),
-        output_dir=output_dir,
-        fan_in_values=data["fan_in_values"],
-        name_tag=name_tag,
-        segmented_cuts=segmented_cuts,
+    group_tree = copy.deepcopy(base_tree)
+    _configure_switches(group_tree.getroot(), [(mux_name, delays)], directionality, fan_ins)
+    _configure_segments(group_tree.getroot(), [("int_wire", length, mux_name)])
+    _configure_cuts(
+        group_tree.getroot(),
+        [length],
+        arch_spec.bump_pitch_to_num[pitch],
+        die_config.segmented_cuts,
+        False,
     )
 
+    prefix = os.path.join(
+        output_dir, f"{arch_spec.arch_prefix}_{wire_name}_int_{pitch}_bump_{directionality}{tag}"
+    )
+    _write_fanin_variants(group_tree, [("", length, "int_wire")], fan_ins, directionality, prefix)
+
+
+def generate_fixed_interposer_archs(
+    json_file: str,
+    die_config: DieConfig,
+    arch_spec: InterposerArchSpec,
+    output_dir: str,
+) -> None:
+    """Generate fixed-length 2.5D interposer architecture XML variants."""
+    data, base_tree = _load_inputs(json_file, die_config.template)
+    aliases = arch_spec.delay_pitch_aliases or {}
+    os.makedirs(output_dir, exist_ok=True)
+
+    for wire_name, wire_data in data["arches"].items():
+        for pitch in arch_spec.bump_pitch_to_num:
+            delay_pitch = aliases.get(pitch, pitch)
+            for directionality in VALID_DIRECTIONALITIES:
+                _emit_fixed_variant(
+                    base_tree,
+                    die_config,
+                    arch_spec,
+                    output_dir,
+                    (
+                        wire_name,
+                        wire_data[delay_pitch][directionality],
+                        pitch,
+                        directionality,
+                        data["fan_in_values"],
+                    ),
+                )
+
+
+def _emit_varlen_variant(
+    base_tree: Any,
+    die_config: DieConfig,
+    arch_spec: InterposerArchSpec,
+    output_dir: str,
+    params: Tuple[str, Mapping[str, Any], str, str, Sequence[str]],
+) -> None:
+    """Build shared switch/segment/cut state for one variable-length group and write fan-ins."""
+    max_length, layers, pitch, directionality, fan_ins = params
+    delay_pitch = (arch_spec.delay_pitch_aliases or {}).get(pitch, pitch)
+    length_delays = [(_parse_length(k), d[delay_pitch][directionality]) for k, d in layers.items()]
+    lengths = [length for length, _ in length_delays]
+    if any(length % 2 != 0 for length in lengths):
+        raise ValueError(f"Variable-length wires must be even (got {lengths}).")
+
+    group_tree = copy.deepcopy(base_tree)
+    _configure_cuts(
+        group_tree.getroot(),
+        lengths,
+        arch_spec.bump_pitch_to_num[pitch],
+        die_config.segmented_cuts,
+        True,
+    )
+    _configure_switches(
+        group_tree.getroot(),
+        [(f"L{l}_int_driver_{pitch}_bump", d) for l, d in length_delays],
+        directionality,
+        fan_ins,
+    )
+    _configure_segments(
+        group_tree.getroot(),
+        [(f"int_wire_L{l}", l, f"L{l}_int_driver_{pitch}_bump") for l in lengths],
+    )
+
+    tag = f"_{die_config.name_tag}" if die_config.name_tag else ""
+    _write_fanin_variants(
+        group_tree,
+        [(f"_L{l}", l, f"int_wire_L{l}") for l in lengths],
+        fan_ins,
+        directionality,
+        os.path.join(
+            output_dir, f"{arch_spec.arch_prefix}_{max_length}_{directionality}_{pitch}{tag}"
+        ),
+    )
+
+
+def generate_varlen_interposer_archs(
+    json_file: str,
+    die_config: DieConfig,
+    arch_spec: InterposerArchSpec,
+    output_dir: str,
+) -> None:
+    """Generate variable-length 2.5D interposer architecture XML variants."""
+    data, base_tree = _load_inputs(json_file, die_config.template)
+    os.makedirs(output_dir, exist_ok=True)
+
     for max_length, layers in data["arches"].items():
-        _generate_varlen_group(max_length, layers, config)
+        for directionality in VALID_DIRECTIONALITIES:
+            for pitch in arch_spec.bump_pitch_to_num:
+                _emit_varlen_variant(
+                    base_tree,
+                    die_config,
+                    arch_spec,
+                    output_dir,
+                    (max_length, layers, pitch, directionality, data["fan_in_values"]),
+                )
+
+
+def main() -> None:
+    """Generate all fixed-length and variable-length Hecate interposer variants."""
+    fixedlen_json_path = os.path.join(SCRIPT_DIR, "int_fixedlen_connectivity.json")
+    varlen_json_path = os.path.join(SCRIPT_DIR, "int_varlen_connectivity.json")
+
+    # Die-stacking bump pitch -> interdie_wire/@num per switchblock location. Each value is
+    # half of the total interposer connections per tile allowed by the bump pitch (one half
+    # for outgoing/gather wires and one half for incoming/scatter wires): 10um microbump pitch
+    # allows 6 total (num=3 per direction) and 5um hybrid-bonding pitch allows 24 total (num=12).
+    hecate_spec = InterposerArchSpec(
+        arch_prefix="hecate_25d",
+        bump_pitch_to_num={"10um": "3", "5um": "12"},
+    )
+
+    die_configs = (
+        DieConfig(os.path.join(SCRIPT_DIR, "hecate_25d_L18_int_10um_bump_unidir_fanin_32.xml")),
+        DieConfig(
+            os.path.join(SCRIPT_DIR, "hecate_25d_L18_int_10um_bump_unidir_1x4_fanin_32.xml"),
+            name_tag="1x4",
+        ),
+        DieConfig(
+            os.path.join(SCRIPT_DIR, "hecate_25d_L18_int_10um_bump_unidir_2x2_fanin_32.xml"),
+            name_tag="2x2",
+            segmented_cuts=True,
+        ),
+    )
+
+    for die_cfg in die_configs:
+        dir_suffix = f"_{die_cfg.name_tag}" if die_cfg.name_tag else ""
+
+        generate_fixed_interposer_archs(
+            fixedlen_json_path,
+            die_cfg,
+            hecate_spec,
+            output_dir=os.path.join(SCRIPT_DIR, f"interposer_autogen_hecate_25D{dir_suffix}"),
+        )
+        generate_varlen_interposer_archs(
+            varlen_json_path,
+            die_cfg,
+            hecate_spec,
+            output_dir=os.path.join(
+                SCRIPT_DIR, f"interposer_autogen_hecate_varlen_25D{dir_suffix}"
+            ),
+        )
 
 
 if __name__ == "__main__":
-    varlen_json_path = os.path.join(SCRIPT_DIR, "int_varlen_connectivity.json")
-
-    die_configs = (
-        ("hecate_25d_L18_int_10um_bump_unidir_fanin_32.xml", "", False),
-        ("hecate_25d_L18_int_10um_bump_unidir_1x4_fanin_32.xml", "1x4", False),
-        ("hecate_25d_L18_int_10um_bump_unidir_2x2_fanin_32.xml", "2x2", True),
-    )
-
-    for template_name, die_tag, is_segmented in die_configs:
-        tmpl_path = os.path.join(SCRIPT_DIR, template_name)
-        dir_suffix = f"_{die_tag}" if die_tag else ""
-
-        generate_hecate_interposer_archs(
-            tmpl_path,
-            output_dir=os.path.join(SCRIPT_DIR, f"hecate_25D{dir_suffix}"),
-            name_tag=die_tag,
-            segmented_cuts=is_segmented,
-        )
-        generate_varlen_hecate_interposer_archs(
-            varlen_json_path,
-            tmpl_path,
-            output_dir=os.path.join(SCRIPT_DIR, f"hecate_varlen_25D{dir_suffix}"),
-            name_tag=die_tag,
-            segmented_cuts=is_segmented,
-        )
+    main()
