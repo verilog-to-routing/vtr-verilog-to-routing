@@ -900,3 +900,85 @@ std::vector<int> RouteTree::get_non_config_node_set_usage() const {
 
     return usage;
 }
+
+RouteTree::~RouteTree() {
+    std::unique_lock<std::mutex> write_lock(_write_mutex);
+    free_list(_root);
+}
+
+void RouteTree::add_node(RouteTreeNode* parent, RouteTreeNode* node) {
+    node->_prev = parent;
+    node->_next = parent->_next;
+    if (parent->_next)
+        parent->_next->_prev = node;
+
+    node->_parent = parent;
+    /* If parent is a leaf, its _next ptr isn't a child node. Update _subtree_end
+     * Otherwise, update the sibling ptr, since a sibling exists, it's the end of our subtree.
+     * These two pointers are a union, see RouteTreeNode definition for details */
+    if (parent->is_leaf()) {
+        node->_subtree_end = parent->_subtree_end;
+    } else {
+        node->_next_sibling = parent->_next;
+    }
+    parent->_next = node;
+
+    /** Add node to RR to RT lookup */
+    _rr_node_to_rt_node[node->inode] = node;
+    /** If node is a SINK (net_pin_index > 0), also add it to sink RT lookup */
+    if (node->net_pin_index > 0 && _net_id.is_valid())
+        _isink_to_rt_node[node->net_pin_index - 1] = node;
+
+    /* Now it's a branch */
+    parent->_is_leaf = false;
+}
+
+void RouteTree::free_list(RouteTreeNode* node) {
+    RouteTreeNode* p = node;
+    while (p) {
+        RouteTreeNode* x = p;
+        p = p->_next;
+        free_node(x);
+    }
+}
+
+void RouteTree::free_node(RouteTreeNode* node) {
+    if (node->_prev)
+        node->_prev->_next = node->_next;
+    if (node->_next)
+        node->_next->_prev = node->_prev;
+    delete node;
+}
+
+void RouteTree::remove_child_if(RouteTreeNode& parent, const std::function<bool(RouteTreeNode&)>& p) {
+    RouteTreeNode* curr = parent._next;
+    RouteTreeNode* prev = nullptr;
+    RouteTreeNode* end = parent._subtree_end;
+    while (curr != end) {
+        if (p(*curr)) {
+            _rr_node_to_rt_node.erase(curr->inode);
+            /* Here is a tricky part: when updating prev's _next_sibling, we need to also
+             * update the _subtree_end/_next_sibling ptrs of prev's subtree. We know that
+             * _next_sibling points to _subtree_end in the last ("rightmost") node of every
+             * level. _subtree_end's _prev will take us to the rightmost leaf in the subtree,
+             * and from there we can walk up via _parent ptrs and update along the way */
+            if (prev) {
+                RouteTreeNode* q = prev->_subtree_end->_prev;
+                while (q != prev) {
+                    q->_subtree_end = curr->_subtree_end;
+                    q = q->_parent;
+                }
+                prev->_next_sibling = curr->_next_sibling;
+            }
+            RouteTreeNode* x = curr;
+            curr = curr->_next_sibling;
+            free_node(x);
+        } else {
+            prev = curr;
+            curr = curr->_next_sibling;
+        }
+    }
+    /* did this node become a leaf? */
+    if (parent._next == nullptr || parent._next->_parent != &parent)
+        parent._is_leaf = true;
+}

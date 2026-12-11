@@ -129,42 +129,21 @@ struct t_metadata_dict : vtr::flat_map<
                              std::vector<t_metadata_value>,
                              vtr::interned_string_less> {
     /// Is this key present in the map?
-    inline bool has(vtr::interned_string key) const {
-        return this->count(key) >= 1;
-    }
+    bool has(vtr::interned_string key) const;
 
     /// Get all metadata values matching key.
     ///
     /// Returns nullptr if key is not found.
-    inline const std::vector<t_metadata_value>* get(vtr::interned_string key) const {
-        auto iter = this->find(key);
-        if (iter != this->end()) {
-            return &iter->second;
-        }
-        return nullptr;
-    }
+    const std::vector<t_metadata_value>* get(vtr::interned_string key) const;
 
     /// Get metadata values matching key.
     ///
     /// Returns nullptr if key is not found or if multiple values are present
     /// per key.
-    inline const t_metadata_value* one(vtr::interned_string key) const {
-        auto values = get(key);
-        if (values == nullptr) {
-            return nullptr;
-        }
-        if (values->size() != 1) {
-            return nullptr;
-        }
-        return &((*values)[0]);
-    }
+    const t_metadata_value* one(vtr::interned_string key) const;
 
     /// Adds value to key.
-    void add(vtr::interned_string key, vtr::interned_string value) {
-        // Get the iterator to the key, which may already have elements if
-        // add was called with this key in the past.
-        (*this)[key].emplace_back(value);
-    }
+    void add(vtr::interned_string key, vtr::interned_string value);
 };
 
 /*************************************************************************************************/
@@ -1765,11 +1744,6 @@ inline int t_pb_graph_node::num_pins() const { return (int)pins_.size(); }
 inline std::span<const t_pb_graph_pin> t_pb_graph_node::pins() const { return pins_; }
 
 inline std::span<t_pb_graph_pin> t_pb_graph_node::mutable_pins() { return pins_; }
-
-inline void t_pb_graph_node::alloc_pins(int num_pins) {
-    VTR_ASSERT(pins_.empty());
-    pins_ = std::vector<t_pb_graph_pin>(num_pins);
-}
 
 struct t_pb_graph_node_power {
     float transistor_cnt_pb_children; /* Total transistor size of this pb */

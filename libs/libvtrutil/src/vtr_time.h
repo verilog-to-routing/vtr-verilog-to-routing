@@ -1,6 +1,7 @@
 #pragma once
 
-#include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <string>
 
 namespace vtr {
@@ -29,8 +30,9 @@ class Timer {
     float delta_max_rss_mib() const;
 
   private:
-    using clock = std::chrono::steady_clock;
-    std::chrono::time_point<clock> start_;
+    // Note: Stored as a raw tick count rather than as a std::chrono::time_point, since <chrono> is very expensive to compile
+    //       (as of C++20 it pulls in all of <format>) and this header is included almost everywhere.
+    std::int64_t start_; ///< Construction time, in std::chrono::steady_clock ticks.
 
     size_t initial_max_rss_; //Maximum resident set size In bytes
     constexpr static float BYTE_TO_MIB = 1024 * 1024;

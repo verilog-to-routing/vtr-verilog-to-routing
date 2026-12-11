@@ -66,7 +66,7 @@ class AtomLookup {
      * 
      * @param atom_to_pb Reference to AtomPBBimab to be copied from
      */
-    void set_atom_to_pb_bimap(const AtomPBBimap& atom_to_pb) { atom_to_pb_bimap_ = atom_to_pb; }
+    void set_atom_to_pb_bimap(const AtomPBBimap& atom_to_pb);
 
     /*
      * PB Pins
