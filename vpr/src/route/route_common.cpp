@@ -71,9 +71,11 @@ static vtr::vector<RoutingNetId, uint8_t> load_is_clock_net(const RoutingNetlist
                                                             const LogicalModels& models);
 
 /**
- * @brief Returns true if a non-ignored sink drives a non-I/O clock pin or the net originates from a clock-generator port.
+ * @brief Checks whether a net is driven by a clock-generator port or
+ * has at least one non-ignored sink connected to a non-I/O clock pin.
  *
- * @param net_id The id of a net which is not ignored and has at least one ignored sink.
+ * @param net_id The ID of a non-ignored net with at least one ignored sink.
+ * @return True if either condition is met, false otherwise.
  */
 static bool is_clock_net_on_non_ignored_sinks(const RoutingNetlist& net_list,
                                               RoutingNetId net_id);
