@@ -38,6 +38,11 @@ static void check_cluster_bus_mux_selects(ClusterBlockId clb_blk_id, const t_pb_
  */
 static std::string describe_bus_mux_pin(const t_pb_graph_pin* pin, AtomNetId net);
 
+/**
+ * @brief Get the CLB port for pb_graph_pin, creating it if needed.
+ */
+static ClusterPortId get_or_create_port(ClusteredNetlist& clb_netlist, ClusterBlockId clb, const t_pb_graph_pin* pb_graph_pin);
+
 /** Get intra-cluster connections from a given RouteTree. Output <source, sink> pairs to \p out_connections . */
 static void get_intra_cluster_connections(const RouteTree& tree, std::vector<std::pair<RRNodeId, RRNodeId>>& out_connections);
 
@@ -255,6 +260,23 @@ inline void rebuild_atom_nets_lookup(ClusteredNetlist::IdRemapper& remapped) {
     }
 }
 
+static ClusterPortId get_or_create_port(ClusteredNetlist& clb_netlist, ClusterBlockId clb, const t_pb_graph_pin* pb_graph_pin) {
+    ClusterPortId port_id = clb_netlist.find_port(clb, pb_graph_pin->port->name);
+    if (!port_id) {
+        PortType port_type;
+        if (pb_graph_pin->port->is_clock)
+            port_type = PortType::CLOCK;
+        else if (pb_graph_pin->port->type == IN_PORT)
+            port_type = PortType::INPUT;
+        else if (pb_graph_pin->port->type == OUT_PORT)
+            port_type = PortType::OUTPUT;
+        else
+            VPR_FATAL_ERROR(VPR_ERROR_PACK, "Unsupported port type.");
+        port_id = clb_netlist.create_port(clb, pb_graph_pin->port->name, pb_graph_pin->port->num_pins, port_type);
+    }
+    return port_id;
+}
+
 /** Regenerate clustered netlist nets from routing results */
 static void sync_clustered_netlist_to_routing(void) {
     ClusteringContext& cluster_ctx = g_vpr_ctx.mutable_clustering();
@@ -342,20 +364,7 @@ static void sync_clustered_netlist_to_routing(void) {
 
             const t_pb_graph_pin* pb_graph_pin = get_pb_pin_from_pin_physical_num(physical_tile, clb_netlist.block_type(clb), pin_index);
 
-            /* Get or create port */
-            ClusterPortId port_id = clb_netlist.find_port(clb, pb_graph_pin->port->name);
-            if (!port_id) {
-                PortType port_type;
-                if (pb_graph_pin->port->is_clock)
-                    port_type = PortType::CLOCK;
-                else if (pb_graph_pin->port->type == IN_PORT)
-                    port_type = PortType::INPUT;
-                else if (pb_graph_pin->port->type == OUT_PORT)
-                    port_type = PortType::OUTPUT;
-                else
-                    VPR_FATAL_ERROR(VPR_ERROR_PACK, "Unsupported port type.");
-                port_id = clb_netlist.create_port(clb, pb_graph_pin->port->name, pb_graph_pin->port->num_pins, port_type);
-            }
+            ClusterPortId port_id = get_or_create_port(clb_netlist, clb, pb_graph_pin);
             PinType pin_type = node_type == e_rr_type::OPIN ? PinType::DRIVER : PinType::SINK;
 
             // Pin already exists. This means a global net that was not routed (i.e. 'ideal' mode).
