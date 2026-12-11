@@ -161,7 +161,8 @@ static unsigned check_block_placement_consistency(const BlkLocRegistry& blk_loc_
  * @brief Check that the macro placement is consistent
  *
  * This checks that the pl_macro placement is legal by making sure that blocks
- * are in the proper relative positions.
+ * are in the proper relative positions, and that no <direct_cut> splits the
+ * direct links of a macro.
  *
  * It is assumed in this method that the macros were initialized properly.
  * FIXME: This needs to be verified somewhere in the flow.
@@ -169,11 +170,13 @@ static unsigned check_block_placement_consistency(const BlkLocRegistry& blk_loc_
  *  @param blk_loc_registry     A registry containing the block locations and
  *                              the blocks at each grid location.
  *  @param pl_macros            The placement macros whose placement is checked.
+ *  @param device_grid          The device grid, which holds the direct cuts.
  *
  *  @return The number of errors in the macro placement.
  */
 static unsigned check_macro_placement_consistency(const BlkLocRegistry& blk_loc_registry,
-                                                  const PlaceMacros& pl_macros) {
+                                                  const PlaceMacros& pl_macros,
+                                                  const DeviceGrid& device_grid) {
     const auto& block_locs = blk_loc_registry.block_locs();
     const auto& grid_blocks = blk_loc_registry.grid_blocks();
 
@@ -205,6 +208,14 @@ static unsigned check_macro_placement_consistency(const BlkLocRegistry& blk_loc_
                 num_errors++;
             }
         } // Finish going through all the members
+
+        // The dedicated links between the members only exist where no <direct_cut> removes them
+        if (macro_spans_direct_cut(pl_macros[imacro], block_locs[head_iblk].loc, device_grid)) {
+            VTR_LOG_ERROR(
+                "pl_macro #%zu (head block %zu) is placed across a <direct_cut> of its direct connections.\n",
+                imacro, size_t(head_iblk));
+            num_errors++;
+        }
     } // Finish going through all the macros
 
     return num_errors;
@@ -266,7 +277,7 @@ unsigned verify_placement(const BlkLocRegistry& blk_loc_registry,
     // FIXME: Should we be checking the macro consistency at all? Does the
     //        router use the pl_macros? If not this should be removed from this
     //        method and only used when the macro placement is actually used.
-    num_errors += check_macro_placement_consistency(blk_loc_registry, place_macros);
+    num_errors += check_macro_placement_consistency(blk_loc_registry, place_macros, device_grid);
 
     // Check that the floorplanning is observed.
     num_errors += check_placement_floorplanning(blk_loc_registry,

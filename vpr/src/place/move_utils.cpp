@@ -536,15 +536,21 @@ bool is_legal_swap_to_location(ClusterBlockId blk,
     }
 
     // Check if block is part of a macro and check its legality
-    // This check only has to be done for 2.5D architectures to make sure macros don't cross interposer wires
+    // This check only has to be done for 2.5D architectures to make sure macros don't cross interposer wires,
+    // and for architectures with <direct_cut>s to make sure macros don't span a cut of their direct links
     int macro_id = place_macros.get_imacro_from_iblk(blk);
-    if (macro_id != UNDEFINED && device_ctx.grid.has_interposer_cuts()) {
+    if (macro_id != UNDEFINED && (device_ctx.grid.has_interposer_cuts() || device_ctx.grid.has_direct_cuts())) {
         const t_pl_macro& macro = place_macros.macros()[macro_id];
 
         auto blk_in_macro = std::ranges::find(macro.members, blk,
                                               [](const t_pl_macro_member& pl_mem) noexcept { return pl_mem.blk_index; });
         VTR_ASSERT_SAFE(blk_in_macro != macro.members.end());
         t_pl_loc head_to_pos = to - blk_in_macro->offset;
+
+        // Reject a head position at which a <direct_cut> would split the macro's direct links
+        if (macro_spans_direct_cut(macro, head_to_pos, device_ctx.grid)) {
+            return false;
+        }
 
         for (const t_pl_macro_member& macro_member : macro.members) {
             t_pl_loc member_to_pos = head_to_pos + macro_member.offset;

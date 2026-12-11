@@ -1706,6 +1706,16 @@ void build_direct_connections_for_one_gsb(const RRGraphView& rr_graph,
             continue;
         }
 
+        // Skip links removed by a <direct_cut>. from_grid_coordinate is a root location
+        // (the caller skips non-root locations); the receiving tile is checked at its root.
+        if (grids.has_direct_cuts()) {
+            t_physical_tile_loc from_root(from_grid_coordinate.x(), from_grid_coordinate.y(), layer);
+            t_physical_tile_loc to_root = grids.get_root_location(t_physical_tile_loc(to_grid_x, to_grid_y, layer));
+            if (grids.is_direct_link_cut(static_cast<int>(i), from_root, to_root)) {
+                continue;
+            }
+        }
+
         bool swap;
         int max_index, min_index;
         /* Compute index of opin with regards to given pins */
