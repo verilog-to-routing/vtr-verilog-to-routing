@@ -266,7 +266,7 @@ static void discover_pattern_names_in_pb_graph_node(t_pb_graph_node* pb_graph_no
                     // for the first time, then its index is the current size of the hash table
                     // otherwise the insert function will return an iterator of the previously
                     // inserted element with the index given to that pattern
-                    std::string pattern_name(output_edge->pack_pattern_names[m]);
+                    const std::string& pattern_name = output_edge->pack_pattern_names[m];
                     int index = (pattern_names.insert({pattern_name, pattern_names.size()}).first)->second;
                     output_edge->pack_pattern_indices[m] = index;
                     // if this output edge belongs to a pack pattern. Expand forward starting from
@@ -295,7 +295,7 @@ static void discover_pattern_names_in_pb_graph_node(t_pb_graph_node* pb_graph_no
                     // for the first time, then its index is the current size of the hash table
                     // otherwise the insert function will return an iterator of the previously
                     // inserted element with the index given to that pattern
-                    std::string pattern_name(output_edge->pack_pattern_names[m]);
+                    const std::string& pattern_name = output_edge->pack_pattern_names[m];
                     int index = (pattern_names.insert({pattern_name, pattern_names.size()}).first)->second;
                     output_edge->pack_pattern_indices[m] = index;
                     // if this output edge belongs to a pack pattern. Expand forward starting from
@@ -324,7 +324,7 @@ static void discover_pattern_names_in_pb_graph_node(t_pb_graph_node* pb_graph_no
                     // for the first time, then its index is the current size of the hash table
                     // otherwise the insert function will return an iterator of the previously
                     // inserted element with the index given to that pattern
-                    std::string pattern_name(output_edge->pack_pattern_names[m]);
+                    const std::string& pattern_name = output_edge->pack_pattern_names[m];
                     int index = (pattern_names.insert({pattern_name, pattern_names.size()}).first)->second;
                     output_edge->pack_pattern_indices[m] = index;
                     // if this output edge belongs to a pack pattern. Expand forward starting from
@@ -846,14 +846,6 @@ void Prepacker::alloc_and_load_pack_molecules(std::multimap<AtomBlockId, PackMol
      */
     size_t num_packing_patterns = list_of_pack_patterns.size();
     for (size_t i = 0; i < num_packing_patterns; i++) {
-        /* Skip pack patterns for modes that are disabled for packing,
-         * Ensure no resources in unpackable modes will be mapped during pre-packing stage 
-         */
-        if ((nullptr != list_of_pack_patterns[i].root_block->pb_type->parent_mode)
-            && (true == list_of_pack_patterns[i].root_block->pb_type->parent_mode->disable_packing)) {
-            continue;
-        }
-
         size_t best_pattern = 0;
         for (size_t j = 1; j < num_packing_patterns; j++) {
             if (is_used[best_pattern]) {
@@ -864,6 +856,14 @@ void Prepacker::alloc_and_load_pack_molecules(std::multimap<AtomBlockId, PackMol
         }
         VTR_ASSERT(is_used[best_pattern] == false);
         is_used[best_pattern] = true;
+
+        /* Skip pack patterns for modes that are disabled for packing,
+         * Ensure no resources in unpackable modes will be mapped during pre-packing stage 
+         */
+        if ((nullptr != list_of_pack_patterns[best_pattern].root_block->pb_type->parent_mode)
+            && (true == list_of_pack_patterns[best_pattern].root_block->pb_type->parent_mode->disable_packing)) {
+            continue;
+        }
 
         AtomNetlist::block_range blocks = atom_nlist.blocks();
         for (auto blk_iter = blocks.begin(); blk_iter != blocks.end(); ++blk_iter) {
@@ -1023,6 +1023,7 @@ PackMoleculeId Prepacker::try_create_molecule(const int pack_pattern_index,
  *  @param block_id                The candidate atom block; may be invalid.
  *  @param pattern_block           The pattern position to fill.
  *  @param molecule_atom_block_id  The atom block already at that position, if any.
+ *  @param molecule_atom_block_ids The atom blocks at all positions of the molecule so far.
  *  @param atom_molecules          Atom blocks that are already assigned to a molecule.
  *  @param atom_group              The candidate's relative placement group; invalid if unconstrained.
  *  @param molecule_group          The molecule's relative placement group so far; invalid if none.
@@ -1030,6 +1031,7 @@ PackMoleculeId Prepacker::try_create_molecule(const int pack_pattern_index,
 static bool can_atom_fill_pattern_block(AtomBlockId block_id,
                                         const t_pack_pattern_block* pattern_block,
                                         AtomBlockId molecule_atom_block_id,
+                                        const std::vector<AtomBlockId>& molecule_atom_block_ids,
                                         const std::multimap<AtomBlockId, PackMoleculeId>& atom_molecules,
                                         UserRelativeGroupId atom_group,
                                         UserRelativeGroupId molecule_group) {
@@ -1043,6 +1045,13 @@ static bool can_atom_fill_pattern_block(AtomBlockId block_id,
     }
     // this primitive is occupied by another block
     if (molecule_atom_block_id && molecule_atom_block_id != block_id) {
+        return false;
+    }
+    // this atom block already fills another position of this molecule. The
+    // pattern can lead back to an atom of the molecule when the netlist has a
+    // loop (Ex. a register on the output of a block that feeds its input).
+    if (molecule_atom_block_id != block_id
+        && std::ranges::find(molecule_atom_block_ids, block_id) != molecule_atom_block_ids.end()) {
         return false;
     }
     // this atom block is already used by another molecule
@@ -1117,7 +1126,7 @@ static bool try_expand_molecule(t_pack_molecule& molecule,
             atom_group = relative_macros.get_atom_group(block_id);
         }
 
-        if (!can_atom_fill_pattern_block(block_id, pattern_block, molecule_atom_block_id, atom_molecules, atom_group, molecule_group)) {
+        if (!can_atom_fill_pattern_block(block_id, pattern_block, molecule_atom_block_id, molecule.atom_block_ids, atom_molecules, atom_group, molecule_group)) {
             // if the molecule cannot be formed without placing an atom
             // at that primitive position, then creating this molecule has failed
             // otherwise go to the next atom block and its corresponding pattern block
@@ -1460,47 +1469,40 @@ static AtomBlockId find_new_root_atom_for_chain(const AtomBlockId blk_id,
                                                 const t_pack_patterns* list_of_pack_patterns,
                                                 const std::multimap<AtomBlockId, PackMoleculeId>& atom_molecules,
                                                 const AtomNetlist& atom_nlist) {
-    AtomBlockId new_root_blk_id;
-    t_pb_graph_pin* root_ipin;
-    t_pb_graph_node* root_pb_graph_node;
-    t_model_ports* model_port;
-
     VTR_ASSERT(list_of_pack_patterns->is_chain == true);
     VTR_ASSERT(list_of_pack_patterns->chain_root_pins.size());
-    root_ipin = list_of_pack_patterns->chain_root_pins[0][0];
-    root_pb_graph_node = root_ipin->parent_node;
+    const t_pb_graph_pin* root_ipin = list_of_pack_patterns->chain_root_pins[0][0];
+    const t_pb_type* root_pb_type = root_ipin->parent_node->pb_type;
 
-    if (primitive_type_feasible(blk_id, root_pb_graph_node->pb_type) == false) {
+    if (primitive_type_feasible(blk_id, root_pb_type) == false) {
         return AtomBlockId::INVALID();
     }
 
     /* Assign driver furthest up the chain that matches the root node and is unassigned to a molecule as the root */
-    model_port = root_ipin->port->model_port;
+    const t_model_ports* model_port = root_ipin->port->model_port;
 
-    // find the block id of the atom block driving the input of this block
-    AtomBlockId driver_blk_id = atom_nlist.find_atom_pin_driver(blk_id, model_port, root_ipin->pin_number);
+    // The chain can be a loop in the netlist (Ex. a ring of registers), so the
+    // search also stops when it comes back to an atom block that it has visited.
+    AtomBlockId root_blk_id = blk_id;
+    std::unordered_set<AtomBlockId> visited_blk_ids = {blk_id};
+    while (true) {
+        // find the block id of the atom block driving the input of this block
+        AtomBlockId driver_blk_id = atom_nlist.find_atom_pin_driver(root_blk_id, model_port, root_ipin->pin_number);
 
-    // if there is no driver block for this net
-    // then it is the furthest up the chain
-    if (!driver_blk_id) {
-        return blk_id;
+        // if there is no driver block for this net, the driver is already
+        // packed, or the driver does not match the root node, then the
+        // current block is the furthest up the chain
+        if (!driver_blk_id
+            || atom_molecules.contains(driver_blk_id)
+            || primitive_type_feasible(driver_blk_id, root_pb_type) == false
+            || !visited_blk_ids.insert(driver_blk_id).second) {
+            break;
+        }
+
+        root_blk_id = driver_blk_id;
     }
-    // check if driver atom is already packed
-    auto rng = atom_molecules.equal_range(driver_blk_id);
-    bool rng_empty = (rng.first == rng.second);
-    if (!rng_empty) {
-        /* Driver is used/invalid, so current block is the furthest up the chain, return it */
-        return blk_id;
-    }
 
-    // didn't find furthest atom up the chain, keep searching further up the chain
-    new_root_blk_id = find_new_root_atom_for_chain(driver_blk_id, list_of_pack_patterns, atom_molecules, atom_nlist);
-
-    if (!new_root_blk_id) {
-        return blk_id;
-    } else {
-        return new_root_blk_id;
-    }
+    return root_blk_id;
 }
 
 /**
@@ -1778,11 +1780,17 @@ static void init_molecule_chain_info(const AtomBlockId blk_id,
     // find the molecule this driver atom is mapped to
     auto itr = atom_molecules.find(driver_atom_id);
 
+    // The driver continues a chain only if it is part of a chain molecule. A
+    // pack pattern which is tried before this chain pattern can have put the
+    // driver into a molecule that is not a chain.
+    bool is_driver_in_chain = driver_atom_id && itr != atom_molecules.end()
+                              && pack_molecules[itr->second].chain_id.is_valid();
+
     // if this is the first molecule to be created for this chain
     // initialize the chain info data structure. This is the case
     // if either there is no driver to the block input pin or
-    // if the driver is not part of a molecule
-    if (!driver_atom_id || itr == atom_molecules.end()) {
+    // if the driver is not part of a chain molecule
+    if (!is_driver_in_chain) {
         MoleculeChainId new_chain_id = MoleculeChainId(chain_info.size());
         t_chain_info new_chain_info;
         new_chain_info.is_long_chain = false;
