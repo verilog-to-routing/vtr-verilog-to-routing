@@ -4,6 +4,8 @@
 #include "compute_delta_delays_utils.h"
 #include "physical_types.h"
 #include "physical_types_util.h"
+#include "globals.h"
+#include "router_delay_profiling.h"
 
 #ifdef VTR_ENABLE_CAPNPROTO
 #include "capnp/serialize.h"

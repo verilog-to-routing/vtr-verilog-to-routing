@@ -41,6 +41,7 @@
 #include <sstream>
 #include <algorithm>
 #include <unordered_set>
+#include <set>
 
 #include "logic_types.h"
 #include "physical_types.h"
@@ -69,6 +70,7 @@
 #include "read_xml_arch_file_noc_tag.h"
 #include "read_xml_arch_file_sg.h"
 #include "read_xml_arch_file_interposer.h"
+#include "read_xml_arch_file_direct_cut.h"
 #include "read_xml_arch_file_vib.h"
 
 #include "interposer_types.h"
@@ -320,6 +322,17 @@ static void process_layout(pugi::xml_node node, t_arch* arch, const pugiutil::lo
 static t_grid_def process_grid_layout(vtr::string_internment& strings, pugi::xml_node layout_type_tag, const pugiutil::loc_data& loc_data, t_arch* arch, int& num_of_avail_layer);
 static void process_block_type_locs(t_grid_def& grid_def, int die_number, vtr::string_internment& strings, pugi::xml_node layout_block_type_tag, const pugiutil::loc_data& loc_data);
 
+/**
+ * @brief Checks the position, repeat and along_* formulas of a <direct_cut> in a fixed-size layout.
+ *
+ * Reports an architecture error if the (first) cut line is not strictly inside the device
+ * (0 <= loc <= W-2 or H-2) or if a repeat period is not positive. Cuts through tiles larger
+ * than 1x1 are reported later, when the device grid is built.
+ */
+static void check_fixed_layout_direct_cut(const t_direct_cut_inf& direct_cut,
+                                          const t_grid_def& grid_def,
+                                          const pugiutil::loc_data& loc_data);
+
 /// Takes in node pointing to <device> and loads all the child type objects.
 static void process_device(pugi::xml_node node,
                            t_arch& arch,
@@ -541,6 +554,10 @@ void xml_read_arch(std::string_view arch_file,
         if (next) {
             arch->directs = process_directs(next, arch->switches, loc_data);
         }
+
+        // Now that both the <layout> and the <directlist> are read, resolve the direct
+        // names listed by <direct_cut> tags to direct indices (and check they all exist)
+        resolve_direct_cut_names(arch->grid_layouts, arch->directs, loc_data.filename_c_str());
 
         // Process vib_arch
         next = get_single_child(architecture, "vib_arch", loc_data, ReqOpt::OPTIONAL);
@@ -2689,6 +2706,36 @@ static t_grid_def process_grid_layout(vtr::string_internment& strings,
     return grid_def;
 }
 
+static void check_fixed_layout_direct_cut(const t_direct_cut_inf& direct_cut,
+                                          const t_grid_def& grid_def,
+                                          const pugiutil::loc_data& loc_data) {
+    VTR_ASSERT(grid_def.grid_type == e_grid_def_type::FIXED);
+
+    vtr::FormulaParser p;
+    vtr::t_formula_data vars;
+    vars.set_var_value("W", grid_def.width);
+    vars.set_var_value("H", grid_def.height);
+
+    // A cut at c lies between rows (columns) c and c + 1, so both must be on the device
+    const bool is_vert_cut = (direct_cut.dim == e_interposer_cut_type::VERT);
+    const int perpendicular_size = is_vert_cut ? grid_def.width : grid_def.height;
+    const int cut_loc = p.parse_formula(direct_cut.loc, vars);
+    if (cut_loc < 0 || cut_loc > perpendicular_size - 2) {
+        archfpga_throw(loc_data.filename_c_str(), direct_cut.line,
+                       "<direct_cut> %s=%d is outside the device: a cut lies between %s c and c + 1, so it must be in [0, %d].",
+                       is_vert_cut ? "x" : "y", cut_loc, is_vert_cut ? "columns" : "rows", perpendicular_size - 2);
+    }
+
+    if (!direct_cut.repeat.empty() && p.parse_formula(direct_cut.repeat, vars) <= 0) {
+        archfpga_throw(loc_data.filename_c_str(), direct_cut.line,
+                       "The `repeat` attribute of a <direct_cut> must be positive.");
+    }
+    if (!direct_cut.along_repeat.empty() && p.parse_formula(direct_cut.along_repeat, vars) <= 0) {
+        archfpga_throw(loc_data.filename_c_str(), direct_cut.line,
+                       "The `along_repeat` attribute of a <direct_cut> must be positive.");
+    }
+}
+
 static void process_block_type_locs(t_grid_def& grid_def,
                                     int die_number,
                                     vtr::string_internment& strings,
@@ -2718,6 +2765,21 @@ static void process_block_type_locs(t_grid_def& grid_def,
             }
 
             grid_def.layers.at(die_number).interposer_cuts.push_back(interposer_cut);
+            continue;
+        }
+
+        // <direct_cut> removes the links of selected <direct>s across a grid line. Like
+        // <interposer_cut>, it does not have the attributes shared by block location tags.
+        if (loc_type == "direct_cut") {
+            t_direct_cut_inf direct_cut = parse_direct_cut_tag(loc_spec_tag, loc_data);
+
+            // W and H are only known here for fixed-size devices; auto-sized devices are
+            // checked when the device grid is built.
+            if (grid_def.grid_type == e_grid_def_type::FIXED) {
+                check_fixed_layout_direct_cut(direct_cut, grid_def, loc_data);
+            }
+
+            grid_def.layers.at(die_number).direct_cuts.push_back(std::move(direct_cut));
             continue;
         }
 

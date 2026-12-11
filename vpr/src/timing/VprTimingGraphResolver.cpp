@@ -7,6 +7,7 @@
 #include "logic_types.h"
 #include "route_utils.h"
 #include "vpr_error.h"
+#include "blk_loc_registry.h"
 
 VprTimingGraphResolver::VprTimingGraphResolver(const AtomNetlist& netlist,
                                                const AtomLookup& netlist_lookup,

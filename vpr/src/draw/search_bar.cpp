@@ -32,6 +32,7 @@
 #include "atom_netlist.h"
 #include "search_bar.h"
 #include "old_traceback.h"
+#include "describe_rr_node.h"
 #include "physical_types.h"
 #include "place_macro.h"
 

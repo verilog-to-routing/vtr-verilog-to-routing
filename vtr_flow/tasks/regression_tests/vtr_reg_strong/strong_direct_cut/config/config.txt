@@ -1,0 +1,35 @@
+##############################################
+# Configuration file for running experiments
+##############################################
+# <direct_cut>: carry chains (20 chains of 3 clb) placed and routed on a device whose carry
+# links are cut every 8 rows (uncut spans of 4 clb). Covers the annealer and the analytical
+# placer, and the classic and tileable RR graph builders. The carry pins have no access to
+# general routing, so a chain placed across a cut could not be routed.
+
+# Path to directory of circuits to use
+circuits_dir=benchmarks/microbenchmarks
+
+# Path to directory of architectures to use
+archs_dir=arch/timing
+
+# Add circuits to list to sweep
+circuit_list_add=adder_chains.blif
+
+# Add architectures to list to sweep
+arch_list_add=soft_fpu_arch_timing_chain_direct_cut.xml
+arch_list_add=soft_fpu_arch_timing_chain_tileable_direct_cut.xml
+
+# Parse info and how to parse
+parse_file=vpr_direct_cut.txt
+
+# How to parse QoR info
+qor_parse_file=qor_standard.txt
+
+# Pass requirements
+pass_requirements_file=pass_requirements_direct_cut.txt
+
+# Script parameters
+# Post-routing timing analysis is not run: it currently fails on this architecture independently of <direct_cut>.
+script_params_common=-starting_stage vpr --device direct_cut_8 --route_chan_width 40
+script_params_list_add=--pack --place --route
+script_params_list_add=--analytical_place --route

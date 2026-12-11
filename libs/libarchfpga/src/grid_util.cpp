@@ -5,6 +5,7 @@
 #include "device_grid.h"
 #include "physical_types.h"
 #include "vtr_expr_eval.h"
+#include "vtr_log.h"
 
 int adjust_interposer_cut_location(const DeviceGrid& grid,
                                    int layer,

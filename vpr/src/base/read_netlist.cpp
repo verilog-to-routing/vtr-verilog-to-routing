@@ -41,6 +41,7 @@
 #include "atom_netlist.h"
 #include "read_netlist.h"
 #include "pb_type_graph.h"
+#include "clustered_netlist.h"
 
 static const char* netlist_file_name = nullptr;
 

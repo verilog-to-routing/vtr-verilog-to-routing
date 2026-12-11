@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
+#include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include "physical_types.h"
@@ -16,6 +19,20 @@
  */
 static bool check_if_grid_has_interposer_cuts(const DeviceGrid& grid);
 
+/**
+ * @brief Checks the resolved <direct_cut> lines (one DirectCutLines per direct index) to see if any
+ * direct has a cut line on this device. This function is used in the constructor of the DeviceGrid
+ * to cache the result, so that RR graph and placement code can skip every direct cut check if no direct cuts exist.
+ */
+static bool check_if_grid_has_direct_cuts(const std::vector<DirectCutLines>& direct_cuts);
+
+/**
+ * @brief Maps the name of each direct listed by a <direct_cut> to its direct index, for the
+ * name-based DeviceGrid::is_direct_link_cut() query. The indices are resolved against the
+ * <directlist> when the architecture is read.
+ */
+static std::unordered_map<std::string, int> build_direct_cut_name_index(const t_grid_def& grid_def);
+
 DeviceGrid::DeviceGrid(const t_grid_def& grid_def,
                        vtr::NdMatrix<t_grid_tile, 3> grid)
     : name_(grid_def.name)
@@ -27,6 +44,18 @@ DeviceGrid::DeviceGrid(const t_grid_def& grid_def,
         VTR_ASSERT_SAFE(std::ranges::is_sorted(vertical_interposer_cuts_[layer]));
     }
     has_interposer_cuts_ = check_if_grid_has_interposer_cuts(*this);
+
+    // Evaluate the <direct_cut> formulas now that W and H are known. This gives one set of
+    // cut lines per direct index, and also rejects cuts through tiles larger than 1x1.
+    direct_cuts_ = resolve_direct_cut_locations(*this, grid_def, p);
+    for (const DirectCutLines& lines : direct_cuts_) {
+        for (size_t layer = 0; layer < grid_def.layers.size(); layer++) {
+            VTR_ASSERT_SAFE(std::ranges::is_sorted(lines.horizontal_cutlines(layer), std::less<>{}, &t_direct_cut_line::loc));
+            VTR_ASSERT_SAFE(std::ranges::is_sorted(lines.vertical_cutlines(layer), std::less<>{}, &t_direct_cut_line::loc));
+        }
+    }
+    has_direct_cuts_ = check_if_grid_has_direct_cuts(direct_cuts_);
+    direct_cut_name_index_ = build_direct_cut_name_index(grid_def);
 
     count_instances();
 
@@ -159,6 +188,58 @@ static bool check_if_grid_has_interposer_cuts(const DeviceGrid& grid) {
 
 bool DeviceGrid::has_interposer_cuts() const {
     return has_interposer_cuts_;
+}
+
+static bool check_if_grid_has_direct_cuts(const std::vector<DirectCutLines>& direct_cuts) {
+    for (const DirectCutLines& lines : direct_cuts) {
+        if (!lines.empty()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static std::unordered_map<std::string, int> build_direct_cut_name_index(const t_grid_def& grid_def) {
+    std::unordered_map<std::string, int> direct_cut_name_index;
+    for (const t_layer_def& layer_def : grid_def.layers) {
+        for (const t_direct_cut_inf& cut_inf : layer_def.direct_cuts) {
+            for (size_t i = 0; i < cut_inf.direct_names.size(); i++) {
+                direct_cut_name_index.emplace(cut_inf.direct_names[i], cut_inf.direct_indices[i]);
+            }
+        }
+    }
+
+    return direct_cut_name_index;
+}
+
+bool DeviceGrid::has_direct_cuts() const {
+    return has_direct_cuts_;
+}
+
+/*
+ * Returns true if the link of direct direct_idx from the tile at `from` to the tile at `to`
+ * is removed by a <direct_cut>. Used to skip RR graph edges and reject macro positions.
+ */
+bool DeviceGrid::is_direct_link_cut(int direct_idx, t_physical_tile_loc from, t_physical_tile_loc to) const {
+    // direct_cuts_ is only sized up to the largest cut direct index, so directs that no
+    // <direct_cut> lists may be past its end; they are never cut
+    if (direct_idx < 0 || direct_idx >= static_cast<int>(direct_cuts_.size())) {
+        return false;
+    }
+    return direct_cuts_[direct_idx].is_link_cut(from, to);
+}
+
+/*
+ * Same query by direct name, for callers that do not hold the direct index (e.g. tests
+ * and tools). A name that no <direct_cut> lists is never cut.
+ */
+bool DeviceGrid::is_direct_link_cut(std::string_view direct_name, t_physical_tile_loc from, t_physical_tile_loc to) const {
+    auto it = direct_cut_name_index_.find(std::string(direct_name));
+    if (it == direct_cut_name_index_.end()) {
+        return false;
+    }
+    return is_direct_link_cut(it->second, from, to);
 }
 
 bool DeviceGrid::are_locs_on_same_die(t_physical_tile_loc loc_a, t_physical_tile_loc loc_b) const {

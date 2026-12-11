@@ -1,4 +1,5 @@
 #include "route_debug.h"
+#include "vtr_log.h"
 
 std::atomic_bool f_router_debug = false;
 

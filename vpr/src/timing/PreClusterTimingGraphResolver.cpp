@@ -3,6 +3,7 @@
 #include "atom_netlist.h"
 #include "atom_lookup.h"
 #include "globals.h"
+#include "tatum/TimingGraph.hpp"
 
 PreClusterTimingGraphResolver::PreClusterTimingGraphResolver(
     const AtomNetlist& netlist,

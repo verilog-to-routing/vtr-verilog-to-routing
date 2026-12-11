@@ -3,9 +3,12 @@
 #include <string>
 #include <vector>
 #include <cmath>
+#include <string_view>
+#include <unordered_map>
 #include "vtr_bimap.h"
 #include "vtr_ndmatrix.h"
 #include "physical_types.h"
+#include "direct_cut.h"
 #include "vtr_geometry.h"
 
 /**
@@ -320,6 +323,33 @@ class DeviceGrid {
     /// of those functions might look something like this: {{}} which is technically not empty.
     bool has_interposer_cuts() const;
 
+    /// @brief Returns true if any <direct_cut> resolves to at least one cut line on this device.
+    ///        This does not mean that any direct link actually crosses one of the lines (e.g. a
+    ///        vertical cut of a vertical direct). This is intended to be a quick check so callers
+    ///        can simply skip all direct cut checks when this returns false.
+    bool has_direct_cuts() const;
+
+    /// @brief Returns true if a <direct_cut> of the direct with the given index (in t_arch::directs)
+    ///        resolves to at least one cut line on this device.
+    bool has_direct_cuts(int direct_idx) const {
+        return direct_idx >= 0 && direct_idx < static_cast<int>(direct_cuts_.size()) && !direct_cuts_[direct_idx].empty();
+    }
+
+    /**
+     * @brief Returns true if the link of a <direct> from the driving tile rooted at `from` to the
+     *        receiving tile rooted at `to` is removed by a <direct_cut>.
+     *
+     * This is the fast query: direct_idx is the index of the direct in t_arch::directs.
+     * See DirectCutLines for the exact rule.
+     */
+    bool is_direct_link_cut(int direct_idx, t_physical_tile_loc from, t_physical_tile_loc to) const;
+
+    /**
+     * @brief Same as the index-based is_direct_link_cut(), with the direct given by its name.
+     *        Returns false for a direct that no <direct_cut> lists.
+     */
+    bool is_direct_link_cut(std::string_view direct_name, t_physical_tile_loc from, t_physical_tile_loc to) const;
+
     /**
      * @brief Returns if two locations loc_a and loc_b are on the same die, usable on 2D, 2.5D and 3D architectures.
      */
@@ -407,6 +437,16 @@ class DeviceGrid {
 
     /// @brief True if the device has any interposer cuts. Cached for speed.
     bool has_interposer_cuts_;
+
+    /// @brief Resolved <direct_cut> lines, indexed by direct index (t_arch::directs). Directs
+    ///        beyond the end of the vector, or with empty lines, are never cut.
+    std::vector<DirectCutLines> direct_cuts_;
+
+    /// @brief Direct index of each direct listed by a <direct_cut>, for the name-based query.
+    std::unordered_map<std::string, int> direct_cut_name_index_;
+
+    /// @brief True if any <direct_cut> resolves to at least one cut line on this device. Cached for speed.
+    bool has_direct_cuts_ = false;
 
     /// @brief True if the grid dimensions are fixed by an externally provided RR graph.
     /// When set, device grid creator returns this grid unchanged rather than
