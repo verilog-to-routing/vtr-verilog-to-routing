@@ -51,15 +51,17 @@ struct t_kept_pins {
  * @brief Fail if a bus mux uses multiple input sets in a cluster's rebuilt pb_route.
  *
  * Conflicts make .net.post_routing unconfigurable.
+ *
+ * @param kept_pb_route_ids IDs of preserved intra-cluster routing entries in pb_route.
  */
-static void check_cluster_bus_mux_selects(ClusterBlockId clb_blk_id, const t_pb_routes& pb_route);
+static void check_cluster_bus_mux_selects(ClusterBlockId clb_blk_id, const t_pb_routes& pb_route, const std::unordered_set<int>& kept_pb_route_ids);
 
 /**
- * @brief Describe a bus mux pin for an error message: the pin, its net, and whether the net
- *        was flat-routed or kept the packer's path (no route tree: ideal clocks and nets with
- *        an ideal route model).
+ * @brief Describe a bus mux pin, its atom net, and whether the pin was routed by the flat router.
+ *
+ * @param kept_pb_route_ids IDs of pb_route entries that retain the packer's intra-cluster routing.
  */
-static std::string describe_bus_mux_pin(const t_pb_graph_pin* pin, AtomNetId net);
+static std::string describe_bus_mux_pin(const t_pb_graph_pin* pin, AtomNetId net, const std::unordered_set<int>& kept_pb_route_ids);
 
 /**
  * @brief Collect CLB input pins connected only to ignored atom sink pins of routed nets.
@@ -642,15 +644,17 @@ static void fixup_atom_pb_graph_pin_mapping(void) {
     }
 }
 
-static std::string describe_bus_mux_pin(const t_pb_graph_pin* pin, AtomNetId net) {
+static std::string describe_bus_mux_pin(const t_pb_graph_pin* pin, AtomNetId net, const std::unordered_set<int>& kept_pb_route_ids) {
     const AtomNetlist& atom_nlist = g_vpr_ctx.atom().netlist();
 
     VTR_ASSERT(net);
+    // A routed atom net can have ignored connections that retain their original intra-cluster routing.
+    bool is_flat_routed = get_route_tree_from_atom_net_id(net) && !kept_pb_route_ids.contains(pin->pin_count_in_cluster);
     return vtr::string_fmt("%s (net '%s', %s)", pin->to_string(false).c_str(), atom_nlist.net_name(net).c_str(),
-                           get_route_tree_from_atom_net_id(net) ? "flat-routed" : "not routed, packer path kept");
+                           is_flat_routed ? "flat-routed" : "not routed, packer path kept");
 }
 
-static void check_cluster_bus_mux_selects(ClusterBlockId clb_blk_id, const t_pb_routes& pb_route) {
+static void check_cluster_bus_mux_selects(ClusterBlockId clb_blk_id, const t_pb_routes& pb_route, const std::unordered_set<int>& kept_pb_route_ids) {
     const ClusteredNetlist& clb_nlist = g_vpr_ctx.clustering().clb_nlist;
 
     /** @brief A bus mux's input set and first pin/net, used to report conflicts. */
@@ -689,8 +693,8 @@ static void check_cluster_bus_mux_selects(ClusterBlockId clb_blk_id, const t_pb_
                                 "after routing: %s from set %d, but %s from set %d\n",
                                 clb_nlist.block_name(clb_blk_id).c_str(),
                                 key.interconnect->name.c_str(), key.owner->pb_type->name, key.owner->placement_index,
-                                describe_bus_mux_pin(found->pin, found->net).c_str(), found->set,
-                                describe_bus_mux_pin(pin, route.atom_net_id).c_str(), edge->driver_set);
+                                describe_bus_mux_pin(found->pin, found->net, kept_pb_route_ids).c_str(), found->set,
+                                describe_bus_mux_pin(pin, route.atom_net_id, kept_pb_route_ids).c_str(), edge->driver_set);
             }
             break;
         }
@@ -715,7 +719,7 @@ void sync_netlists_to_routing_flat(void) {
     const ClusteringContext& cluster_ctx = g_vpr_ctx.clustering();
     for (ClusterBlockId clb_blk_id : cluster_ctx.clb_nlist.blocks()) {
         if (cluster_ctx.clb_nlist.block_type(clb_blk_id)->has_bus_mux()) {
-            check_cluster_bus_mux_selects(clb_blk_id, cluster_ctx.clb_nlist.block_pb(clb_blk_id)->pb_route);
+            check_cluster_bus_mux_selects(clb_blk_id, cluster_ctx.clb_nlist.block_pb(clb_blk_id)->pb_route, get_kept_pb_route_ids(kept_pins, clb_blk_id));
         }
     }
 }
