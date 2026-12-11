@@ -675,8 +675,8 @@ TEST_CASE("fasm_integration_test_with_edge_override", "[fasm]") {
         bool flow_succeeded = vpr_flow(vpr_setup, arch);
         REQUIRE(flow_succeeded == true);
 
-        auto &device_ctx = g_vpr_ctx.mutable_device();
-        const auto& rr_graph = device_ctx.rr_graph;
+        DeviceContext& device_ctx = g_vpr_ctx.mutable_device();
+        const RRGraphView& rr_graph = device_ctx.rr_graph;
         bool echo_enabled = getEchoEnabled() && isEchoFileEnabled(E_ECHO_RR_GRAPH_INDEXED_DATA);
         const char* echo_file_name = getEchoFileName(E_ECHO_RR_GRAPH_INDEXED_DATA);
 
@@ -785,19 +785,19 @@ TEST_CASE("fasm_integration_test_with_edge_override", "[fasm]") {
     // Every routed edge must have its feature in the FASM output
     size_t num_routed_overridden_edges = 0;
     size_t num_missing_features = 0;
-    const auto& route_ctx = g_vpr_ctx.routing();
-    for (const auto& root : route_ctx.route_trees) {
+    const RoutingContext& route_ctx = g_vpr_ctx.routing();
+    for (const vtr::optional<RouteTree>& root : route_ctx.route_trees) {
         if (!root) {
             continue;
         }
 
-        for (const auto& rt_node : root.value().all_nodes()) {
-            for (const auto& child_node : rt_node.child_nodes()) {
+        for (const RouteTreeNode& rt_node : root.value().all_nodes()) {
+            for (const RouteTreeNode& child_node : rt_node.child_nodes()) {
                 if (size_t(child_node.parent_switch) >= num_original_switches) {
                     num_routed_overridden_edges++;
                 }
 
-                auto edge = std::make_tuple(int(size_t(rt_node.inode)), int(size_t(child_node.inode)));
+                const std::tuple<int, int> edge = std::make_tuple(int(size_t(rt_node.inode)), int(size_t(child_node.inode)));
                 if (emitted_edges.count(edge) == 0) {
                     // Report the first few missing features only
                     if (++num_missing_features <= 10) {

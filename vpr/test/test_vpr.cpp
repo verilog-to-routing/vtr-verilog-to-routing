@@ -430,9 +430,9 @@ TEST_CASE("read_rr_edge_override_keeps_edge_metadata", "[vpr]") {
         vpr_setup.RouterOpts.read_rr_edge_metadata = true;
         vpr_create_device(vpr_setup, arch);
 
-        const auto& device_ctx = g_vpr_ctx.device();
-        auto& mutable_device_ctx = g_vpr_ctx.mutable_device();
-        const auto& rr_graph = device_ctx.rr_graph;
+        const DeviceContext& device_ctx = g_vpr_ctx.device();
+        DeviceContext& mutable_device_ctx = g_vpr_ctx.mutable_device();
+        const RRGraphView& rr_graph = device_ctx.rr_graph;
         bool echo_enabled = getEchoEnabled() && isEchoFileEnabled(E_ECHO_RR_GRAPH_INDEXED_DATA);
         const char* echo_file_name = getEchoFileName(E_ECHO_RR_GRAPH_INDEXED_DATA);
 
@@ -475,7 +475,7 @@ TEST_CASE("read_rr_edge_override_keeps_edge_metadata", "[vpr]") {
 
     // Returns the metadata value of the edge from src_inode to sink_inode, or nullptr if it has none
     auto find_edge_metadata = [&](const t_arch& arch) -> const t_metadata_value* {
-        const auto& device_ctx = g_vpr_ctx.device();
+        const DeviceContext& device_ctx = g_vpr_ctx.device();
         const RREdgeId edge = device_ctx.rr_graph.rr_nodes().edge_id(src_inode, sink_inode);
         REQUIRE(edge.is_valid());
         return vpr::rr_edge_metadata(device_ctx.rr_graph_builder,
@@ -502,9 +502,9 @@ TEST_CASE("read_rr_edge_override_keeps_edge_metadata", "[vpr]") {
         vpr_setup.RouterOpts.read_rr_edge_metadata = true;
         vpr_create_device(vpr_setup, arch);
 
-        const auto& device_ctx = g_vpr_ctx.device();
-        auto& mutable_device_ctx = g_vpr_ctx.mutable_device();
-        const auto& rr_graph = device_ctx.rr_graph;
+        const DeviceContext& device_ctx = g_vpr_ctx.device();
+        DeviceContext& mutable_device_ctx = g_vpr_ctx.mutable_device();
+        const RRGraphView& rr_graph = device_ctx.rr_graph;
 
         // The override must have moved the edge to another switch
         const RREdgeId edge = rr_graph.rr_nodes().edge_id(src_inode, sink_inode);
