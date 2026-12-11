@@ -138,8 +138,13 @@ ClusterRouter::ClusterRouter(const LbTypeRRGraph& lb_type_graph,
                              t_logical_block_type_ptr type,
                              const std::unordered_set<int>& valid_feedback_pins,
                              ClusterRouterLookahead& lookahead,
+                             float astar_fac,
+                             float initial_pres_fac,
                              bool enable_hot_start)
     : lookahead_(&lookahead) {
+    VTR_ASSERT_MSG(astar_fac >= 0.f, "The astar factor must not be negative");
+    VTR_ASSERT_MSG(initial_pres_fac > 0.f, "The initial congestion factor must be positive");
+
     lb_type_graph_ = &lb_type_graph;
     lb_type_ = type;
     valid_feedback_pins_ = &valid_feedback_pins;
@@ -151,11 +156,12 @@ ClusterRouter::ClusterRouter(const LbTypeRRGraph& lb_type_graph,
     explore_id_index_ = 1;
 
     params_.max_iterations = 50;
-    params_.pres_fac = 1;
+    params_.pres_fac = initial_pres_fac;
     params_.pres_fac_mult = 2;
     params_.hist_fac = 0.3;
+    params_.astar_fac = astar_fac;
 
-    pres_con_fac_ = 1;
+    pres_con_fac_ = params_.pres_fac;
 
     is_clean_ = false;
     is_valid_ = true;
@@ -1197,11 +1203,11 @@ void ClusterRouter::expand_rt_rec_(const t_lb_trace& rt, LbRRNodeId prev_index, 
     explored_node_tb_[enode.node_index].enqueue_cost = 0;
     explored_node_tb_[enode.node_index].prev_index = prev_index;
 
-    // Queue the node with its cost set to the lower bound on the cost to the sink.
+    // Queue the node with its cost set to the scaled lower bound on the cost to the sink.
     // A node with no path to the sink is left out of the queue.
     float remaining_cost = lookahead_->remaining_cost(enode.node_index);
     if (remaining_cost != ClusterRouterLookahead::UNREACHABLE) {
-        enode.cost = remaining_cost;
+        enode.cost = params_.astar_fac * remaining_cost;
         pq_.push(enode);
     }
 
@@ -1268,7 +1274,7 @@ void ClusterRouter::expand_edges_(int mode,
 
         incr_cost *= fanout_factor;
         enode.path_cost = cur_cost + incr_cost;
-        enode.cost = enode.path_cost + remaining_cost;
+        enode.cost = enode.path_cost + params_.astar_fac * remaining_cost;
 
         // Add to queue if path cost is lower than lowest cost path to this enode
         if (explored_node_tb_[enode.node_index].enqueue_id == explore_id_index_) {
