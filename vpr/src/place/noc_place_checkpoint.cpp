@@ -1,6 +1,7 @@
 
 #include "noc_place_checkpoint.h"
 #include "noc_place_utils.h"
+#include "blk_loc_registry.h"
 
 NoCPlacementCheckpoint::NoCPlacementCheckpoint(NocCostHandler& noc_cost_handler)
     : noc_cost_handler_(noc_cost_handler)

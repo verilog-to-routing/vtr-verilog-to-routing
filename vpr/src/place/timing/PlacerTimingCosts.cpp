@@ -1,6 +1,8 @@
 
 #include "PlacerTimingCosts.h"
 
+#include <cmath>
+
 PlacerTimingCosts::PlacerTimingCosts(const ClusteredNetlist& nlist) {
     auto nets = nlist.nets();
 

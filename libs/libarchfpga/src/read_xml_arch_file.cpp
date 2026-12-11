@@ -41,6 +41,7 @@
 #include <sstream>
 #include <algorithm>
 #include <unordered_set>
+#include <set>
 
 #include "logic_types.h"
 #include "physical_types.h"

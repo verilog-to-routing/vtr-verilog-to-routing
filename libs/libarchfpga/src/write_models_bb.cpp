@@ -1,5 +1,6 @@
 #include <set>
 #include <string>
+#include <cstring>
 
 #include "logic_types.h"
 #include "vtr_util.h"   // vtr::fopen
