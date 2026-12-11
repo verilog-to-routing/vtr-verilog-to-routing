@@ -582,6 +582,11 @@ void init_net_delay_from_lookahead(const RouterLookahead& router_lookahead,
         RRNodeId source_rr = net_rr_terminals[net_id][0];
 
         for (size_t ipin = 1; ipin < net_list.net_pins(net_id).size(); ++ipin) {
+            if (net_list.pin_is_ignored(net_list.net_pin(net_id, ipin))) {
+                net_delay[net_id][ipin] = 0.;
+                continue;
+            }
+
             RRNodeId sink_rr = net_rr_terminals[net_id][ipin];
 
             float est_delay = get_cost_from_lookahead(router_lookahead,

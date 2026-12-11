@@ -627,7 +627,7 @@ static void update_cluster_regular_routing_traces_with_post_routing_results(Atom
             /* Remove the invalid pb_route */
             ClusterNetId global_net_id = clustering_ctx.clb_nlist.block_net(blk_id, pb_type_pin);
             if ((clustering_ctx.clb_nlist.valid_net_id(global_net_id))
-                && (!clustering_ctx.clb_nlist.net_is_ignored(global_net_id))) {
+                && (!clustering_ctx.clb_nlist.pin_is_ignored(clustering_ctx.clb_nlist.block_pin(blk_id, pb_type_pin)))) {
                 /* Special: for single-fanout pin, remove all the downstream pb_routes */
                 if (is_single_fanout_pb_pin(const_cast<const t_pb_graph_pin*>(pb_graph_pin))) {
                     rec_remove_downstream_pb_routes(new_pb_routes, pb_graph_pin->pin_count_in_cluster);
@@ -903,7 +903,7 @@ static void update_cluster_global_routing_traces_with_post_routing_results(const
             continue;
         }
         if ((clustering_ctx.clb_nlist.valid_net_id(global_net_id))
-            && (!clustering_ctx.clb_nlist.net_is_ignored(global_net_id))) {
+            && (!clustering_ctx.clb_nlist.pin_is_ignored(clustering_ctx.clb_nlist.block_pin(blk_id, pb_type_pin)))) {
             continue;
         }
 

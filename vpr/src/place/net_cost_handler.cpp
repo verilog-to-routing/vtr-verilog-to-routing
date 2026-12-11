@@ -75,8 +75,10 @@ NetCostHandler::NetCostHandler(PlacerState& placer_state,
     const DeviceContext& device_ctx = g_vpr_ctx.device();
     const DeviceGrid& grid = device_ctx.grid;
 
+    const ClusteredNetlist& clb_nlist = g_vpr_ctx.clustering().clb_nlist;
+
     const size_t num_layers = grid.get_num_layers();
-    const size_t num_nets = g_vpr_ctx.clustering().clb_nlist.nets().size();
+    const size_t num_nets = clb_nlist.nets().size();
 
     is_multi_layer_ = num_layers > 1;
 
@@ -88,6 +90,11 @@ NetCostHandler::NetCostHandler(PlacerState& placer_state,
     ts_nets_to_update_.reserve(num_nets);
     ts_net_info_.resize(num_nets);
     net_ts_slot_.resize(num_nets, NO_TS_SLOT);
+
+    net_num_non_ignored_pins_.resize(num_nets);
+    for (ClusterNetId net_id : clb_nlist.nets()) {
+        net_num_non_ignored_pins_[net_id] = 1 + clb_nlist.net_num_non_ignored_sinks(net_id);
+    }
 
     alloc_and_load_chan_w_factors_for_place_cost_();
 
@@ -337,12 +344,6 @@ void NetCostHandler::update_net_info_on_pin_move_(const PlaceDelayModel* delay_m
     VTR_ASSERT_SAFE_MSG(net_id,
                         "Only valid nets should be found in compressed netlist block pins");
 
-    if (cluster_ctx.clb_nlist.net_is_ignored(net_id)) {
-        //TODO: Do we require anything special here for global nets?
-        //"Global nets are assumed to span the whole chip, and do not effect costs."
-        return;
-    }
-
     // Record effected nets
     record_affected_net_(net_id);
 
@@ -382,7 +383,7 @@ void NetCostHandler::get_non_updatable_bb_(ClusterNetId net_id, bool use_ts) {
     bb_coord_new.ymax = source_pin_loc.y;
     bb_coord_new.layer_max = source_pin_loc.layer_num;
 
-    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.net_sinks(net_id)) {
+    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.net_non_ignored_sinks(net_id)) {
         t_physical_tile_loc pin_loc = blk_loc_registry.get_coordinate_of_pin(pin_id);
 
         if (pin_loc.x < bb_coord_new.xmin) {
@@ -691,7 +692,7 @@ void NetCostHandler::get_bb_from_scratch_(ClusterNetId net_id, bool use_ts) {
     int ymax_edge = 1;
     int layer_max_edge = 1;
 
-    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.net_sinks(net_id)) {
+    for (ClusterPinId pin_id : cluster_ctx.clb_nlist.net_non_ignored_sinks(net_id)) {
         t_physical_tile_loc pin_loc = blk_loc_registry.get_coordinate_of_pin(pin_id);
 
         if (pin_loc.x == xmin) {
@@ -762,9 +763,7 @@ void NetCostHandler::get_bb_from_scratch_(ClusterNetId net_id, bool use_ts) {
 
 double NetCostHandler::get_net_bb_cost_(ClusterNetId net_id, const t_bb& bb) const {
     // Finds the cost due to one net by looking at its coordinate bounding box.
-    const ClusteringContext& cluster_ctx = g_vpr_ctx.clustering();
-
-    const double crossing = wirelength_crossing_count(cluster_ctx.clb_nlist.net_pins(net_id).size());
+    const double crossing = wirelength_crossing_count(net_num_non_ignored_pins_[net_id]);
 
     /* Could insert a check for xmin == xmax.  In that case, assume  *
      * connection will be made with no bends and hence no x-cost.    *
@@ -806,9 +805,8 @@ double NetCostHandler::get_net_cong_cost_(const std::pair<float, float>& avg_cha
 
 double NetCostHandler::get_net_wirelength_estimate_(ClusterNetId net_id) const {
     const t_bb& bb = net_bb_[net_id].coords;
-    const ClusteringContext& cluster_ctx = g_vpr_ctx.clustering();
 
-    double crossing = wirelength_crossing_count(cluster_ctx.clb_nlist.net_pins(net_id).size());
+    double crossing = wirelength_crossing_count(net_num_non_ignored_pins_[net_id]);
 
     /* Could insert a check for xmin == xmax.  In that case, assume  *
      * connection will be made with no bends and hence no x-cost.    *
@@ -914,8 +912,8 @@ bool NetCostHandler::find_affected_nets_and_update_costs(const PlaceDelayModel* 
         std::vector<ClusterPinId>& affected_pins = blocks_affected.affected_pins;
         ClusterBlockId blk_id = moving_block.block_num;
 
-        // Go through all the pins in the moved block.
-        for (ClusterPinId blk_pin : clb_nlist.block_pins(blk_id)) {
+        // Go through the pins of the moved block whose connections are not ignored.
+        for (ClusterPinId blk_pin : clb_nlist.block_non_ignored_pins(blk_id)) {
             // Abandon the update if the caller no longer needs this evaluation.
             // A subsequent revert restores everything.
             if (cancel_token.cancelled()) {
