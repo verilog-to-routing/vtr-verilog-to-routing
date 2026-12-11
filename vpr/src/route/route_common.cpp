@@ -70,7 +70,11 @@ static void adjust_one_rr_occ_and_acc_cost(RRNodeId inode, int add_or_sub, float
 static vtr::vector<RoutingNetId, uint8_t> load_is_clock_net(const RoutingNetlist& net_list,
                                                             const LogicalModels& models);
 
-/** @brief Returns true if a non-ignored sink drives a non-I/O clock pin or the net originates from a clock-generator port. */
+/**
+ * @brief Returns true if a non-ignored sink drives a non-I/O clock pin or the net originates from a clock-generator port.
+ *
+ * @param net_id The id of a net which is not ignored and has at least one ignored sink.
+ */
 static bool is_clock_net_on_non_ignored_sinks(const RoutingNetlist& net_list,
                                               RoutingNetId net_id);
 

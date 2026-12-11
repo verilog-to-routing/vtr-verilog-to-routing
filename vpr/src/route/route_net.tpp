@@ -128,6 +128,7 @@ inline NetResultFlags route_net(ConnectionRouterType& router,
 
     auto remaining_targets = sink_mask_to_vector(remaining_targets_mask, num_sinks);
 
+    // Ignored sinks are not routed, so drop them from the targets
     std::erase_if(remaining_targets, [&](size_t ipin) noexcept { return net_list.pin_is_ignored(net_list.net_pin(net_id, ipin)); });
 
     // calculate criticality of remaining target pins
