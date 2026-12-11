@@ -319,6 +319,8 @@ static void sync_clustered_netlist_to_routing(void) {
      * Add the associated net and port too if they don't exist */
     for (AtomNetId atom_net_id : atom_ctx.netlist().nets()) {
         const vtr::optional<RouteTree>& tree = get_route_tree_from_atom_net_id(atom_net_id);
+        if (!tree)
+            continue; // No route tree for this atom net.
 
         ClusterNetId clb_net_id;
         int clb_nets_so_far = 0;
