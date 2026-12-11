@@ -84,6 +84,7 @@ inline NetResultFlags route_net(ConnectionRouterType& router,
     const auto& rr_graph = device_ctx.rr_graph;
 
     unsigned int num_sinks = net_list.net_sinks(net_id).size();
+    unsigned int num_non_ignored_sinks = net_list.net_num_non_ignored_sinks(net_id);
 
     VTR_LOGV_DEBUG(f_router_debug, "Routing Net %zu (%zu sinks)\n", size_t(net_id), num_sinks);
 
@@ -106,7 +107,7 @@ inline NetResultFlags route_net(ConnectionRouterType& router,
     // first connection that uses RCV, then extended by route_sink() as branches are added.
     router.empty_rcv_route_tree_set();
 
-    bool high_fanout = is_high_fanout(num_sinks, router_opts.high_fanout_threshold);
+    bool high_fanout = is_high_fanout(num_non_ignored_sinks, router_opts.high_fanout_threshold);
 
     SpatialRouteTreeLookup spatial_route_tree_lookup;
     if (high_fanout) {
@@ -126,6 +127,8 @@ inline NetResultFlags route_net(ConnectionRouterType& router,
         remaining_targets_mask &= sink_mask.value();
 
     auto remaining_targets = sink_mask_to_vector(remaining_targets_mask, num_sinks);
+
+    std::erase_if(remaining_targets, [&](size_t ipin) noexcept { return net_list.pin_is_ignored(net_list.net_pin(net_id, ipin)); });
 
     // calculate criticality of remaining target pins
     for (int ipin : remaining_targets) {
@@ -219,7 +222,7 @@ inline NetResultFlags route_net(ConnectionRouterType& router,
     });
 
     /* Update base costs according to fanout and criticality rules */
-    update_rr_base_costs(num_sinks);
+    update_rr_base_costs(num_non_ignored_sinks);
 
     t_conn_delay_budget conn_delay_budget{.short_path_criticality = 0.f,
                                           .min_delay = 0.f,
@@ -285,7 +288,7 @@ inline NetResultFlags route_net(ConnectionRouterType& router,
                                                 net_list,
                                                 sink_node,
                                                 cost_params,
-                                                router_opts.high_fanout_threshold,
+                                                high_fanout,
                                                 tree,
                                                 spatial_route_tree_lookup,
                                                 router_stats);
@@ -335,6 +338,7 @@ inline NetResultFlags route_net(ConnectionRouterType& router,
                                      cost_params,
                                      router_opts,
                                      tree,
+                                     high_fanout,
                                      spatial_route_tree_lookup,
                                      router_stats,
                                      budgeting_inf,
@@ -394,7 +398,7 @@ inline NetResultFlags pre_route_to_clock_root(ConnectionRouterType& router,
                                               const RoutingNetlist& net_list,
                                               RRNodeId sink_node,
                                               const t_conn_cost_params cost_params,
-                                              int high_fanout_threshold,
+                                              bool high_fanout,
                                               RouteTree& tree,
                                               SpatialRouteTreeLookup& spatial_rt_lookup,
                                               RouterStats& router_stats) {
@@ -404,8 +408,6 @@ inline NetResultFlags pre_route_to_clock_root(ConnectionRouterType& router,
 
     NetResultFlags out;
     out.was_rerouted = true;
-
-    bool high_fanout = is_high_fanout(net_list.net_sinks(net_id).size(), high_fanout_threshold);
 
     VTR_LOGV_DEBUG(f_router_debug, "Net %zu pre-route to (%s)\n", size_t(net_id), describe_rr_node(device_ctx.rr_graph, device_ctx.grid, device_ctx.rr_indexed_data, sink_node, net_list.is_flat()).c_str());
     profiling::sink_criticality_start();
@@ -491,6 +493,7 @@ inline NetResultFlags pre_route_to_clock_root(ConnectionRouterType& router,
  * @param cost_params
  * @param router_opts
  * @param[in, out] tree RouteTree describing the current routing state
+ * @param high_fanout True if the net is routed as a high-fanout net (by its number of non-ignored sinks)
  * @param rt_node_of_sink Lookup from target_pin-like indices (indicating SINK nodes) to RouteTreeNodes
  * @param spatial_rt_lookup
  * @param router_stats
@@ -508,6 +511,7 @@ inline NetResultFlags route_sink(ConnectionRouterType& router,
                                  const t_conn_cost_params cost_params,
                                  const t_router_opts& router_opts,
                                  RouteTree& tree,
+                                 bool high_fanout,
                                  SpatialRouteTreeLookup& spatial_rt_lookup,
                                  RouterStats& router_stats,
                                  route_budgets& budgeting_inf,
@@ -530,7 +534,6 @@ inline NetResultFlags route_sink(ConnectionRouterType& router,
     RTExploredNode cheapest;
 
     bool net_is_global = net_list.net_is_global(net_id);
-    bool high_fanout = is_high_fanout(net_list.net_sinks(net_id).size(), router_opts.high_fanout_threshold);
     constexpr float HIGH_FANOUT_CRITICALITY_THRESHOLD = 0.9;
     bool sink_critical = (cost_params.criticality > HIGH_FANOUT_CRITICALITY_THRESHOLD);
     bool net_is_clock = route_ctx.is_clock_net[net_id] != 0;

@@ -1,7 +1,7 @@
 /**
  * @file sync_netlists_to_routing_flat.cpp
  *
- * @brief Implementation for \see sync_netlists_to_routing_flat().
+ * @brief Implementation of sync_netlists_to_routing_flat().
  */
 
 #include "clustered_netlist_fwd.h"
@@ -21,6 +21,29 @@
 #include <algorithm>
 #include <deque>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+/**
+ * @brief A CLB input pin connected only to ignored atom sink pins of a routed net.
+ *
+ * Restore this pin when rebuilding the clustered netlist, and preserve the packer's
+ * intra-cluster routing from the pin to the atom sink pins.
+ */
+struct t_kept_pin {
+    ClusterBlockId block;               ///< CLB containing the input pin.
+    const t_pb_graph_pin* pb_graph_pin; ///< Top-level CLB input pin.
+    AtomNetId atom_net;                 ///< Atom net connected to the CLB input pin.
+};
+
+/**
+ * @brief CLB input pins and intra-cluster routing to preserve during netlist synchronization.
+ */
+struct t_kept_pins {
+    std::vector<t_kept_pin> pins;                                             ///< CLB input pins to restore.
+    std::unordered_map<ClusterBlockId, std::unordered_set<int>> pb_route_ids; ///< pb_route IDs to preserve per CLB.
+};
 
 /* Static function decls (file-scope) */
 
@@ -28,31 +51,76 @@
  * @brief Fail if a bus mux uses multiple input sets in a cluster's rebuilt pb_route.
  *
  * Conflicts make .net.post_routing unconfigurable.
+ *
+ * @param kept_pb_route_ids IDs of preserved intra-cluster routing entries in pb_route.
  */
-static void check_cluster_bus_mux_selects(ClusterBlockId clb_blk_id, const t_pb_routes& pb_route);
+static void check_cluster_bus_mux_selects(ClusterBlockId clb_blk_id, const t_pb_routes& pb_route, const std::unordered_set<int>& kept_pb_route_ids);
 
 /**
- * @brief Describe a bus mux pin for an error message: the pin, its net, and whether the net
- *        was flat-routed or kept the packer's path (no route tree: ideal clocks and nets with
- *        an ideal route model).
+ * @brief Describe a bus mux pin, its atom net, and whether the pin was routed by the flat router.
+ *
+ * @param kept_pb_route_ids IDs of pb_route entries that retain the packer's intra-cluster routing.
  */
-static std::string describe_bus_mux_pin(const t_pb_graph_pin* pin, AtomNetId net);
+static std::string describe_bus_mux_pin(const t_pb_graph_pin* pin, AtomNetId net, const std::unordered_set<int>& kept_pb_route_ids);
 
-/** Get intra-cluster connections from a given RouteTree. Output <source, sink> pairs to \p out_connections . */
+/**
+ * @brief Collect CLB input pins connected only to ignored atom sink pins of routed nets.
+ *
+ * Must run before rebuilding the clustered netlist or pb_route.
+ */
+static t_kept_pins collect_kept_pins();
+
+/**
+ * @brief Get the pb_route IDs to preserve for a CLB.
+ * @return The preserved IDs, or an empty set if there are none.
+ */
+static const std::unordered_set<int>& get_kept_pb_route_ids(const t_kept_pins& kept_pins, ClusterBlockId block);
+
+/**
+ * @brief Check that netlist compression preserved the block IDs stored in kept_pins.
+ *
+ * These IDs must remain valid throughout the rebuild.
+ */
+static void check_kept_pin_blocks_unchanged(const t_kept_pins& kept_pins, const ClusteredNetlist::IdRemapper& remapped);
+
+/**
+ * @brief Get the CLB port for pb_graph_pin, creating it if needed.
+ */
+static ClusterPortId get_or_create_port(ClusteredNetlist& clb_netlist, ClusterBlockId clb, const t_pb_graph_pin* pb_graph_pin);
+
+/**
+ * @brief Collect intra-cluster connections from a route tree.
+ *
+ * @param out_connections Vector to append (source, sink) RR node pairs to.
+ */
 static void get_intra_cluster_connections(const RouteTree& tree, std::vector<std::pair<RRNodeId, RRNodeId>>& out_connections);
 
-/** Rudimentary intra-cluster router between two pb_graph pins.
- * This is needed because the flat router compresses the RRG reducing singular paths into nodes.
- * We need to unpack it to get valid packing results, which is the purpose of this simple BFS router.
- * Outputs the path to the pb_routes field of \p out_pb . */
-static void route_intra_cluster_conn(const t_pb_graph_pin* source_pin, const t_pb_graph_pin* sink_pin, AtomNetId net_id, t_pb* out_pb);
+/**
+ * @brief Expand a flat-routed connection into an intra-cluster path in out_pb's pb_route.
+ *
+ * The flat router compresses paths in the RRG into nodes. Use a breadth-first search to recover
+ * the path.
+ *
+ * @param out_pb CLB whose intra-cluster routing is updated.
+ * @param kept_pb_route_ids pb_route IDs preserved for ignored connections. Using one is an error.
+ */
+static void route_intra_cluster_conn(const t_pb_graph_pin* source_pin, const t_pb_graph_pin* sink_pin, AtomNetId net_id, t_pb* out_pb, const std::unordered_set<int>& kept_pb_route_ids);
 
-/** Rebuild the pb.pb_routes struct for each cluster block from flat routing results.
- * The pb_routes struct holds all intra-cluster routing. */
-static void sync_pb_routes_to_routing(void);
+/**
+ * @brief Rebuild each CLB's pb_route from flat routing results.
+ *
+ * Nets without route trees keep their existing intra-cluster routing.
+ *
+ * @param kept_pins CLB input pins and intra-cluster routing to preserve for ignored connections.
+ */
+static void sync_pb_routes_to_routing(const t_kept_pins& kept_pins);
 
-/** Rebuild ClusteredNetlist from flat routing results, since some nets can move in/out of a block after routing. */
-static void sync_clustered_netlist_to_routing(void);
+/**
+ * @brief Rebuild ClusteredNetlist from flat routing results, since nets can move into or out of a block.
+ *
+ * @param kept_pins CLB input pins to restore for ignored atom sink pins.
+ */
+static void sync_clustered_netlist_to_routing(const t_kept_pins& kept_pins);
 
 /** Rebuild atom_lookup.atom_pin_pb_graph_pin and pb.atom_pin_bit_index from flat routing results.
  * These contain mappings between the AtomNetlist and the physical pins, which are invalidated after flat routing due to changed pin rotations.
@@ -95,6 +163,69 @@ inline ClusterBlockId get_cluster_block_from_rr_node(RRNodeId inode) {
     return clb;
 }
 
+static t_kept_pins collect_kept_pins() {
+    const ClusteredNetlist& clb_nlist = g_vpr_ctx.clustering().clb_nlist;
+    const AtomNetlist& atom_nlist = g_vpr_ctx.atom().netlist();
+    const AtomLookup& atom_lookup = g_vpr_ctx.atom().lookup();
+
+    auto is_ignored = [&atom_nlist](AtomPinId atom_pin) { return atom_nlist.pin_is_ignored(atom_pin); };
+
+    t_kept_pins kept_pins;
+
+    for (ClusterNetId clb_net : clb_nlist.nets()) {
+        // Use the atom netlist's ignored flags, since route constraints only update the clustered netlist.
+        AtomNetId atom_net = atom_lookup.atom_net(clb_net);
+        if (!atom_net || atom_nlist.net_is_ignored(atom_net) || !get_route_tree_from_atom_net_id(atom_net))
+            continue;
+
+        if (std::ranges::none_of(atom_nlist.net_sinks(atom_net), is_ignored))
+            continue;
+
+        for (ClusterPinId clb_pin : clb_nlist.net_sinks(clb_net)) {
+            ClusterBlockId block = clb_nlist.pin_block(clb_pin);
+            int logical_pin = clb_nlist.pin_logical_index(clb_pin);
+
+            std::vector<AtomPinId> atom_sinks = find_clb_pin_sink_atom_pins(block, logical_pin);
+            if (std::ranges::none_of(atom_sinks, is_ignored))
+                continue;
+            VTR_ASSERT_MSG(std::ranges::all_of(atom_sinks, is_ignored), "The atom sinks behind a clustered pin are all ignored or all routed");
+
+            const t_pb_graph_pin* pb_graph_pin = get_pb_graph_node_pin_from_block_pin(block, logical_pin);
+            VTR_ASSERT(pb_graph_pin->pin_count_in_cluster == logical_pin);
+            kept_pins.pins.push_back({block, pb_graph_pin, atom_net});
+
+            // Preserve intra-cluster routing from the CLB input pin to its ignored atom sink pins.
+            // The rebuilt intra-cluster routing must not use these pb_route entries.
+            const t_pb_routes& pb_routes = clb_nlist.block_pb(block)->pb_route;
+            std::unordered_set<int>& kept_pb_route_ids = kept_pins.pb_route_ids[block];
+            std::vector<int> ids_to_visit = {logical_pin};
+            while (!ids_to_visit.empty()) {
+                int pb_route_id = ids_to_visit.back();
+                ids_to_visit.pop_back();
+
+                const t_pb_route& pb_route = pb_routes[pb_route_id];
+                VTR_ASSERT(pb_route.atom_net_id == atom_net);
+                kept_pb_route_ids.insert(pb_route_id);
+
+                for (int sink_pb_route_id : pb_route.sink_pb_pin_ids) {
+                    // Each child in the routing tree must be driven by its parent.
+                    VTR_ASSERT(pb_routes[sink_pb_route_id].driver_pb_pin_id == pb_route_id);
+                    ids_to_visit.push_back(sink_pb_route_id);
+                }
+            }
+        }
+    }
+
+    return kept_pins;
+}
+
+static const std::unordered_set<int>& get_kept_pb_route_ids(const t_kept_pins& kept_pins, ClusterBlockId block) {
+    static const std::unordered_set<int> no_pb_route_ids;
+
+    auto block_ids = kept_pins.pb_route_ids.find(block);
+    return block_ids != kept_pins.pb_route_ids.end() ? block_ids->second : no_pb_route_ids;
+}
+
 static void get_intra_cluster_connections(const RouteTree& tree, std::vector<std::pair<RRNodeId, RRNodeId>>& out_connections) {
     const RRGraphView& rr_graph = g_vpr_ctx.device().rr_graph;
 
@@ -116,7 +247,7 @@ static void get_intra_cluster_connections(const RouteTree& tree, std::vector<std
     }
 }
 
-static void route_intra_cluster_conn(const t_pb_graph_pin* source_pin, const t_pb_graph_pin* sink_pin, AtomNetId net_id, t_pb* out_pb) {
+static void route_intra_cluster_conn(const t_pb_graph_pin* source_pin, const t_pb_graph_pin* sink_pin, AtomNetId net_id, t_pb* out_pb, const std::unordered_set<int>& kept_pb_route_ids) {
     std::unordered_set<const t_pb_graph_pin*> visited;
     std::deque<const t_pb_graph_pin*> queue;
     std::unordered_map<const t_pb_graph_pin*, const t_pb_graph_pin*> prev;
@@ -162,6 +293,18 @@ static void route_intra_cluster_conn(const t_pb_graph_pin* source_pin, const t_p
         cur_pin = *it;
         int cur_pin_id = cur_pin->pin_count_in_cluster;
 
+        // Reject flat routing that uses pb_route entries preserved for ignored connections.
+        if (kept_pb_route_ids.contains(cur_pin_id)) {
+            const AtomNetlist& atom_nlist = g_vpr_ctx.atom().netlist();
+            VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
+                            "Cluster '%s': the routed path of net '%s' runs through pin %s, "
+                            "which is on the packer's path of an unrouted connection of net '%s'\n",
+                            out_pb->name.c_str(),
+                            atom_nlist.net_name(net_id).c_str(),
+                            cur_pin->to_string().c_str(),
+                            atom_nlist.net_name(out_pb_routes[cur_pin_id].atom_net_id).c_str());
+        }
+
         // insert() leaves the existing entry untouched if cur_pin_id is already in the map.
         t_pb_route& cur_pb_route = out_pb_routes.insert(std::make_pair(cur_pin_id, t_pb_route{net_id, -1, {}, cur_pin})).first->second;
 
@@ -175,24 +318,24 @@ static void route_intra_cluster_conn(const t_pb_graph_pin* source_pin, const t_p
     }
 }
 
-static void sync_pb_routes_to_routing(void) {
+static void sync_pb_routes_to_routing(const t_kept_pins& kept_pins) {
     const DeviceContext& device_ctx = g_vpr_ctx.device();
     const AtomContext& atom_ctx = g_vpr_ctx.atom();
     ClusteringContext& cluster_ctx = g_vpr_ctx.mutable_clustering();
     const RRGraphView& rr_graph = device_ctx.rr_graph;
 
-    /* Clear out existing pb_routes: they were made by the intra cluster router and are invalid now */
+    // Clear pb_route entries that will be rebuilt from the flat routing results.
     for (ClusterBlockId clb_blk_id : cluster_ctx.clb_nlist.blocks()) {
-        /* Don't erase entries for nets without routing in place (clocks, globals...) */
+        // Preserve intra-cluster routing for nets without route trees and for ignored atom sink pins.
         std::vector<int> pins_to_erase;
         t_pb_routes& pb_routes = cluster_ctx.clb_nlist.block_pb(clb_blk_id)->pb_route;
+        const std::unordered_set<int>& kept_pb_route_ids = get_kept_pb_route_ids(kept_pins, clb_blk_id);
         for (auto& [pin, pb_route] : pb_routes) {
-            /* 
-             * Given that this function is called when flat routing is enabled,
-             * we can safely assume that the route trees are those of the atom nets.
-             */
+            // Flat routing uses atom net route trees.
             if (!get_route_tree_from_atom_net_id(pb_route.atom_net_id)) {
-                /* No route tree: no routing in place, it is global or clock */
+                continue;
+            }
+            if (kept_pb_route_ids.contains(pin)) {
                 continue;
             }
             pins_to_erase.push_back(pin);
@@ -230,7 +373,7 @@ static void sync_pb_routes_to_routing(void) {
             t_pb* pb = cluster_ctx.clb_nlist.block_pb(clb);
 
             /* Route between the pins */
-            route_intra_cluster_conn(source_pb_graph_pin, sink_pb_graph_pin, net_id, pb);
+            route_intra_cluster_conn(source_pb_graph_pin, sink_pb_graph_pin, net_id, pb, get_kept_pb_route_ids(kept_pins, clb));
         }
     }
 }
@@ -255,8 +398,31 @@ inline void rebuild_atom_nets_lookup(ClusteredNetlist::IdRemapper& remapped) {
     }
 }
 
+static void check_kept_pin_blocks_unchanged(const t_kept_pins& kept_pins, const ClusteredNetlist::IdRemapper& remapped) {
+    for (const t_kept_pin& kept_pin : kept_pins.pins) {
+        VTR_ASSERT(remapped.new_block_id(kept_pin.block) == kept_pin.block);
+    }
+}
+
+static ClusterPortId get_or_create_port(ClusteredNetlist& clb_netlist, ClusterBlockId clb, const t_pb_graph_pin* pb_graph_pin) {
+    ClusterPortId port_id = clb_netlist.find_port(clb, pb_graph_pin->port->name);
+    if (!port_id) {
+        PortType port_type;
+        if (pb_graph_pin->port->is_clock)
+            port_type = PortType::CLOCK;
+        else if (pb_graph_pin->port->type == IN_PORT)
+            port_type = PortType::INPUT;
+        else if (pb_graph_pin->port->type == OUT_PORT)
+            port_type = PortType::OUTPUT;
+        else
+            VPR_FATAL_ERROR(VPR_ERROR_PACK, "Unsupported port type.");
+        port_id = clb_netlist.create_port(clb, pb_graph_pin->port->name, pb_graph_pin->port->num_pins, port_type);
+    }
+    return port_id;
+}
+
 /** Regenerate clustered netlist nets from routing results */
-static void sync_clustered_netlist_to_routing(void) {
+static void sync_clustered_netlist_to_routing(const t_kept_pins& kept_pins) {
     ClusteringContext& cluster_ctx = g_vpr_ctx.mutable_clustering();
     PlacementContext& place_ctx = g_vpr_ctx.mutable_placement();
     ClusteredNetlist& clb_netlist = cluster_ctx.clb_nlist;
@@ -314,11 +480,21 @@ static void sync_clustered_netlist_to_routing(void) {
     /* 2. Reset all internal lookups for netlist */
     ClusteredNetlist::IdRemapper remapped = clb_netlist.compress();
     rebuild_atom_nets_lookup(remapped);
+    check_kept_pin_blocks_unchanged(kept_pins, remapped);
+
+    // Reconnect preserved CLB input pins to the first clustered net created for their atom net.
+    // Leave the ID invalid if no clustered net is created.
+    std::unordered_map<AtomNetId, ClusterNetId> kept_pin_clb_nets;
+    for (const t_kept_pin& kept_pin : kept_pins.pins) {
+        kept_pin_clb_nets[kept_pin.atom_net] = ClusterNetId::INVALID();
+    }
 
     /* 3. Walk each routing in the atom netlist. If a node is on the tile, add a ClusterPinId for it.
      * Add the associated net and port too if they don't exist */
     for (AtomNetId atom_net_id : atom_ctx.netlist().nets()) {
         const vtr::optional<RouteTree>& tree = get_route_tree_from_atom_net_id(atom_net_id);
+        if (!tree)
+            continue; // No route tree for this atom net.
 
         ClusterNetId clb_net_id;
         int clb_nets_so_far = 0;
@@ -340,20 +516,7 @@ static void sync_clustered_netlist_to_routing(void) {
 
             const t_pb_graph_pin* pb_graph_pin = get_pb_pin_from_pin_physical_num(physical_tile, clb_netlist.block_type(clb), pin_index);
 
-            /* Get or create port */
-            ClusterPortId port_id = clb_netlist.find_port(clb, pb_graph_pin->port->name);
-            if (!port_id) {
-                PortType port_type;
-                if (pb_graph_pin->port->is_clock)
-                    port_type = PortType::CLOCK;
-                else if (pb_graph_pin->port->type == IN_PORT)
-                    port_type = PortType::INPUT;
-                else if (pb_graph_pin->port->type == OUT_PORT)
-                    port_type = PortType::OUTPUT;
-                else
-                    VPR_FATAL_ERROR(VPR_ERROR_PACK, "Unsupported port type.");
-                port_id = clb_netlist.create_port(clb, pb_graph_pin->port->name, pb_graph_pin->port->num_pins, port_type);
-            }
+            ClusterPortId port_id = get_or_create_port(clb_netlist, clb, pb_graph_pin);
             PinType pin_type = node_type == e_rr_type::OPIN ? PinType::DRIVER : PinType::SINK;
 
             // Pin already exists. This means a global net that was not routed (i.e. 'ideal' mode).
@@ -383,6 +546,9 @@ static void sync_clustered_netlist_to_routing(void) {
                 net_name = atom_ctx.netlist().net_name(atom_net_id) + "_" + std::to_string(clb_nets_so_far);
                 clb_net_id = clb_netlist.create_net(net_name);
                 atom_ctx.mutable_lookup().add_atom_clb_net(atom_net_id, clb_net_id);
+                if (clb_nets_so_far == 0 && kept_pin_clb_nets.contains(atom_net_id)) {
+                    kept_pin_clb_nets[atom_net_id] = clb_net_id;
+                }
                 clb_nets_so_far++;
             }
 
@@ -390,9 +556,43 @@ static void sync_clustered_netlist_to_routing(void) {
             clb_netlist.set_pin_net(new_pin, pin_type, clb_net_id);
         }
     }
+
+    // Restore the CLB input pins after processing all route trees so conflicts do not depend on net order.
+    for (const t_kept_pin& kept_pin : kept_pins.pins) {
+        const t_pb_graph_pin* pb_graph_pin = kept_pin.pb_graph_pin;
+
+        ClusterNetId kept_clb_net = kept_pin_clb_nets.at(kept_pin.atom_net);
+        if (!kept_clb_net) {
+            VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
+                            "Cluster '%s': pin %s has an unrouted connection of net '%s', but the routing of this net "
+                            "gives no clustered net to keep it on: the net leaves no cluster through an output pin, "
+                            "or only through output pins which have an unrouted net\n",
+                            clb_netlist.block_name(kept_pin.block).c_str(),
+                            pb_graph_pin->to_string().c_str(),
+                            atom_ctx.netlist().net_name(kept_pin.atom_net).c_str());
+        }
+
+        ClusterPortId port_id = get_or_create_port(clb_netlist, kept_pin.block, pb_graph_pin);
+        ClusterPinId existing_pin = clb_netlist.port_pin(port_id, pb_graph_pin->pin_number);
+        if (existing_pin) {
+            VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
+                            "Cluster '%s': pin %s has an unrouted connection of net '%s', "
+                            "but a routed path runs through this pin (clustered net '%s')\n",
+                            clb_netlist.block_name(kept_pin.block).c_str(),
+                            pb_graph_pin->to_string().c_str(),
+                            atom_ctx.netlist().net_name(kept_pin.atom_net).c_str(),
+                            clb_netlist.net_name(clb_netlist.pin_net(existing_pin)).c_str());
+        }
+
+        // The connection to this CLB input pin is ignored by the router.
+        ClusterPinId new_pin = clb_netlist.create_pin(port_id, pb_graph_pin->pin_number, kept_clb_net, PinType::SINK, pb_graph_pin->pin_count_in_cluster);
+        clb_netlist.set_pin_is_ignored(new_pin, true);
+    }
+
     /* 4. Rebuild internal cluster netlist lookups */
     remapped = clb_netlist.compress();
     rebuild_atom_nets_lookup(remapped);
+    check_kept_pin_blocks_unchanged(kept_pins, remapped);
     /* 5. Rebuild place_ctx.physical_pins lookup
      * TODO: maybe we don't need this fn and pin_index is enough? */
     BlkLocRegistry& blk_loc_registry = place_ctx.mutable_blk_loc_registry();
@@ -444,15 +644,17 @@ static void fixup_atom_pb_graph_pin_mapping(void) {
     }
 }
 
-static std::string describe_bus_mux_pin(const t_pb_graph_pin* pin, AtomNetId net) {
+static std::string describe_bus_mux_pin(const t_pb_graph_pin* pin, AtomNetId net, const std::unordered_set<int>& kept_pb_route_ids) {
     const AtomNetlist& atom_nlist = g_vpr_ctx.atom().netlist();
 
     VTR_ASSERT(net);
+    // A routed atom net can have ignored connections that retain their original intra-cluster routing.
+    bool is_flat_routed = get_route_tree_from_atom_net_id(net) && !kept_pb_route_ids.contains(pin->pin_count_in_cluster);
     return vtr::string_fmt("%s (net '%s', %s)", pin->to_string(false).c_str(), atom_nlist.net_name(net).c_str(),
-                           get_route_tree_from_atom_net_id(net) ? "flat-routed" : "not routed, packer path kept");
+                           is_flat_routed ? "flat-routed" : "not routed, packer path kept");
 }
 
-static void check_cluster_bus_mux_selects(ClusterBlockId clb_blk_id, const t_pb_routes& pb_route) {
+static void check_cluster_bus_mux_selects(ClusterBlockId clb_blk_id, const t_pb_routes& pb_route, const std::unordered_set<int>& kept_pb_route_ids) {
     const ClusteredNetlist& clb_nlist = g_vpr_ctx.clustering().clb_nlist;
 
     /** @brief A bus mux's input set and first pin/net, used to report conflicts. */
@@ -491,8 +693,8 @@ static void check_cluster_bus_mux_selects(ClusterBlockId clb_blk_id, const t_pb_
                                 "after routing: %s from set %d, but %s from set %d\n",
                                 clb_nlist.block_name(clb_blk_id).c_str(),
                                 key.interconnect->name.c_str(), key.owner->pb_type->name, key.owner->placement_index,
-                                describe_bus_mux_pin(found->pin, found->net).c_str(), found->set,
-                                describe_bus_mux_pin(pin, route.atom_net_id).c_str(), edge->driver_set);
+                                describe_bus_mux_pin(found->pin, found->net, kept_pb_route_ids).c_str(), found->set,
+                                describe_bus_mux_pin(pin, route.atom_net_id, kept_pb_route_ids).c_str(), edge->driver_set);
             }
             break;
         }
@@ -506,15 +708,18 @@ static void check_cluster_bus_mux_selects(ClusterBlockId clb_blk_id, const t_pb_
 void sync_netlists_to_routing_flat(void) {
     vtr::ScopedStartFinishTimer timer("Synchronize the packed netlist to routing optimization");
 
-    sync_clustered_netlist_to_routing();
-    sync_pb_routes_to_routing();
+    // Save CLB input pins with ignored atom sink pins and their intra-cluster routing before rebuilding.
+    const t_kept_pins kept_pins = collect_kept_pins();
+
+    sync_clustered_netlist_to_routing(kept_pins);
+    sync_pb_routes_to_routing(kept_pins);
     fixup_atom_pb_graph_pin_mapping();
 
     // Validate the rebuilt routes used to write .net.post_routing.
     const ClusteringContext& cluster_ctx = g_vpr_ctx.clustering();
     for (ClusterBlockId clb_blk_id : cluster_ctx.clb_nlist.blocks()) {
         if (cluster_ctx.clb_nlist.block_type(clb_blk_id)->has_bus_mux()) {
-            check_cluster_bus_mux_selects(clb_blk_id, cluster_ctx.clb_nlist.block_pb(clb_blk_id)->pb_route);
+            check_cluster_bus_mux_selects(clb_blk_id, cluster_ctx.clb_nlist.block_pb(clb_blk_id)->pb_route, get_kept_pb_route_ids(kept_pins, clb_blk_id));
         }
     }
 }

@@ -523,7 +523,7 @@ static std::vector<ClusterBlockId> find_centroid_loc(const t_pl_macro& pl_macro,
             if (cluster_ctx.clb_nlist.net_is_ignored(net_id)) {
                 continue;
             }
-            for (ClusterPinId sink_pin_id : cluster_ctx.clb_nlist.net_sinks(net_id)) {
+            for (ClusterPinId sink_pin_id : cluster_ctx.clb_nlist.net_non_ignored_sinks(net_id)) {
                 /* Ignore if one of the sinks is the block itself*/
                 if (pin_id == sink_pin_id)
                     continue;

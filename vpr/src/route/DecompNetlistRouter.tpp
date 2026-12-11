@@ -100,6 +100,9 @@ bool DecompNetlistRouter<HeapType>::should_decompose_net(RoutingNetId net_id, co
     int num_sinks = _net_list.net_sinks(net_id).size();
     if (num_sinks < MIN_DECOMP_SINKS)
         return false;
+    // Net has ignored sinks: the sink sampling does not know about them, so route it whole
+    if (_net_list.net_num_non_ignored_sinks(net_id) != size_t(num_sinks))
+        return false;
 
     return true;
 }

@@ -187,6 +187,9 @@ std::vector<tatum::DelayComponent> VprTimingGraphResolver::interconnect_delay_br
         // yet, e.g. during placement)
         RoutingNetId routing_net = RoutingNetId::INVALID();
 
+        // True for an ignored sink of a net which is routed
+        bool is_unrouted_sink_of_routed_net = false;
+
         tatum::Time net_delay;
         tatum::Time driver_clb_delay;
         tatum::Time sink_clb_delay;
@@ -209,6 +212,7 @@ std::vector<tatum::DelayComponent> VprTimingGraphResolver::interconnect_delay_br
             sink_clb_delay = tatum::Time(0);
 
             sink_net_pin_index = atom_ctx.netlist().pin_net_index(atom_sink_pin);
+            is_unrouted_sink_of_routed_net = atom_ctx.netlist().pin_is_ignored(atom_sink_pin) && !atom_ctx.netlist().net_is_ignored(atom_net);
 
             net_delay = tatum::Time(delay_calc_.inter_cluster_delay(atom_net, 0, sink_net_pin_index, delay_type));
 
@@ -229,6 +233,7 @@ std::vector<tatum::DelayComponent> VprTimingGraphResolver::interconnect_delay_br
             sink_clb_delay = delay_calc_.get_sink_clb_cached_delay(edge, delay_type);
 
             sink_net_pin_index = cluster_ctx.clb_nlist.pin_net_index(sink_pin);
+            is_unrouted_sink_of_routed_net = cluster_ctx.clb_nlist.pin_is_ignored(sink_pin) && !cluster_ctx.clb_nlist.net_is_ignored(cluster_net);
 
             net_delay = tatum::Time(delay_calc_.inter_cluster_delay(cluster_net, 0, sink_net_pin_index, delay_type));
 
@@ -265,13 +270,13 @@ std::vector<tatum::DelayComponent> VprTimingGraphResolver::interconnect_delay_br
             && routing_net.is_valid()) {
             // check if detailed timing report has been selected and that the routing
             // is not empty.
-            if (route_ctx.route_trees[routing_net]) {
+            if (route_ctx.route_trees[routing_net] && !is_unrouted_sink_of_routed_net) {
                 // the route tree exists, so we find the path of the net from source to sink.
                 // Note that the previously declared interblock_component will not be added to the
                 // vector of net components.
                 get_detailed_interconnect_components(components, routing_net, sink_net_pin_index, delay_type);
             } else {
-                // this is an unrouted net as part of global routing.
+                // this is an unrouted net (or an unrouted sink of a routed net) as part of global routing.
                 // We add the tag global net, and push the interblock into the vector of net components.
                 interblock_component.type_name += ":global net";
                 components.push_back(interblock_component);

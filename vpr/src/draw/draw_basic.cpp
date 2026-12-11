@@ -272,7 +272,7 @@ void draw_flylines_placement(ezgl::renderer* g) {
         }
 
         ezgl::point2d driver_center = draw_coords->get_absolute_clb_bbox(b1, cluster_ctx.clb_nlist.block_type(b1)).center();
-        for (ClusterPinId pin_id : cluster_ctx.clb_nlist.net_sinks(net_id)) {
+        for (ClusterPinId pin_id : cluster_ctx.clb_nlist.net_non_ignored_sinks(net_id)) {
             ClusterBlockId b2 = cluster_ctx.clb_nlist.pin_block(pin_id);
 
             //the layer of the pin block (net sinks)

@@ -363,6 +363,10 @@ class NetCostHandler {
     /// [0..cluster_ctx.clb_nlist.nets().size()-1]
     vtr::vector<ClusterNetId, uint32_t> net_ts_slot_;
 
+    /// Number of non-ignored pins of each net
+    /// [0..cluster_ctx.clb_nlist.nets().size()-1]
+    vtr::vector<ClusterNetId, size_t> net_num_non_ignored_pins_;
+
     /**
      * @brief Matrices below are used to precompute the inverse of the average
      * number of tracks per channel between [subhigh] and [sublow].  Access

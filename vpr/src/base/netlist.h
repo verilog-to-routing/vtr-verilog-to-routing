@@ -518,6 +518,11 @@ class Netlist {
     ///@brief Returns a range of all pins associated with the specified block
     pin_range block_pins(const BlockId blk_id) const;
 
+    ///@brief Returns a view over the pins of a block whose connections are not ignored
+    auto block_non_ignored_pins(const BlockId blk_id) const {
+        return block_pins(blk_id) | std::views::filter([this](PinId pin_id) { return !net_is_ignored(pin_net(pin_id)) && !pin_is_ignored(pin_id); });
+    }
+
     ///@brief Returns a range of all input pins associated with the specified block
     pin_range block_input_pins(const BlockId blk_id) const;
 
@@ -671,6 +676,14 @@ class Netlist {
 
     ///@brief Returns a (potentially empty) range consisting of net's sink pins
     pin_range net_sinks(const NetId net_id) const;
+
+    ///@brief Returns a view over the sinks of a net which are not ignored
+    auto net_non_ignored_sinks(const NetId net_id) const {
+        return net_sinks(net_id) | std::views::filter([this](PinId pin_id) { return !pin_is_ignored(pin_id); });
+    }
+
+    ///@brief Returns the number of sinks of a net which are not ignored; walks the sinks
+    size_t net_num_non_ignored_sinks(const NetId net_id) const;
 
     ///@brief Returns true if the net is driven by a constant pin (i.e. its value never changes)
     bool net_is_constant(const NetId net_id) const;
