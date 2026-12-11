@@ -10,12 +10,12 @@
 
 #include <unordered_set>
 #include "vtr_vector.h"
+#include "atom_netlist_fwd.h"
+#include "clustered_netlist_fwd.h"
 
 // Forward declarations
-class AtomBlockId;
 class AtomLookup;
 class AtomNetlist;
-class ClusterBlockId;
 class ClusteredNetlist;
 class PartitionRegion;
 class UserPlaceConstraints;
@@ -40,6 +40,7 @@ class VprContext;
  *  - The floorplanning constraints on the clusters are consistent with the
  *    floorplanning constraints on the atoms within each cluster.
  *  - Each relative placement group occupies one cluster; groups use distinct clusters.
+ *  - Each atom with a site constraint maps to the specified primitive.
  *
  * Assumptions (are not checked by this function):
  *  - The atom netlist is valid (matches the input design).

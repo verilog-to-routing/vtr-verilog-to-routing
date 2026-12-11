@@ -964,10 +964,6 @@ class t_pb_graph_edge {
  * index: Keep track of type in array for easy access
  * physical_tile_index: index of the corresponding physical tile type
  *
- * pin_logical_num_to_pb_pin_mapping: Contains all the pins, including pins on the root-level block and internal pins, in
- * the logical block. The key of this map is the logical number of the pin, and the value is a pointer to the
- * corresponding pb_graph_pin
- *
  * primitive_pb_pin_to_logical_class_num_mapping: Maps each pin to its corresponding class's logical number. To retrieve the actual class, use this number as an
  * index to logical_class_inf.
  *
@@ -1007,7 +1003,6 @@ struct t_logical_block_type {
     std::vector<t_physical_tile_type_ptr> equivalent_tiles; ///< List of physical tiles at which one could
                                                             ///< place this type of netlist block.
 
-    std::unordered_map<int, t_pb_graph_pin*> pin_logical_num_to_pb_pin_mapping;                    /* pin_logical_num_to_pb_pin_mapping[pin logical number] -> pb_graph_pin ptr} */
     std::unordered_map<const t_pb_graph_pin*, int> primitive_pb_pin_to_logical_class_num_mapping;  /* primitive_pb_pin_to_logical_class_num_mapping[pb_graph_pin ptr] -> class logical number */
     std::vector<t_class> primitive_logical_class_inf;                                              /* primitive_logical_class_inf[class_logical_number] -> class */
     std::unordered_map<const t_pb_graph_node*, t_class_range> primitive_pb_graph_node_class_range; /* primitive_pb_graph_node_class_range[primitive_pb_graph_node ptr] -> class range for that primitive*/
@@ -1017,6 +1012,18 @@ struct t_logical_block_type {
 
     /// Returns true if this logical block type is an IO block
     bool is_io() const;
+
+    /// @brief Returns the pb graph pin with the given pin_count_in_cluster.
+    const t_pb_graph_pin* pb_graph_pin(int pin_index) const {
+        VTR_ASSERT_SAFE(pin_index >= 0 && pin_index < (int)pb_graph_pins_.size());
+        return pb_graph_pins_[pin_index];
+    }
+
+    /// @brief Returns all pins of the pb graph, indexed by pin_count_in_cluster.
+    std::span<t_pb_graph_pin* const> pb_graph_pins() const { return pb_graph_pins_; }
+
+    /// @brief Replaces the pins of the pb graph. The index of each pin must be its pin_count_in_cluster.
+    void set_pb_graph_pins(std::vector<t_pb_graph_pin*>&& pins) { pb_graph_pins_ = std::move(pins); }
 
     /**
      * @brief Check if this logical block type contains a bus-based mux (<mux bus="true">).
@@ -1035,6 +1042,13 @@ struct t_logical_block_type {
      * @brief Returns the logical block port given the pin name and the corresponding logical block type
      */
     const t_port* get_port_by_pin(int pin) const;
+
+  private:
+    /// All pins of the pb graph under pb_graph_head, including pins on the
+    /// root-level block and internal pins. The index is the pin's
+    /// pin_count_in_cluster, which is also its logical number.
+    /// [0..total_pb_pins-1]
+    std::vector<t_pb_graph_pin*> pb_graph_pins_;
 };
 
 /*************************************************************************************************
@@ -1500,6 +1514,11 @@ class t_pb_graph_node {
 
     /// Returns true if this pb_graph_node represents a root graph node (ex. clb)
     bool is_root() const { return this->parent_pb_graph_node == nullptr; }
+
+    /// Returns the root pb_graph_node of the pb graph containing this node,
+    /// i.e. the pb_graph_head of its logical block type. Walks up the
+    /// parent nodes, so the cost grows with the depth of this node.
+    const t_pb_graph_node* find_root() const;
 
     /// Returns the number of pins on this graph node
     /// Note this is the total for all ports on this node excluding any children (i.e. sum of all num_input_pins, num_output_pins, num_clock_pins)
@@ -2109,33 +2128,6 @@ struct t_clock_arch_spec {
     std::vector<t_clock_connection_arch> clock_connections_arch;
 };
 
-struct t_lut_cell {
-    std::string name;
-    std::string init_param;
-    std::vector<std::string> inputs;
-};
-
-struct t_lut_bel {
-    std::string name;
-
-    std::vector<std::string> input_pins;
-    std::string output_pin;
-
-    bool operator==(const t_lut_bel& other) const {
-        return name == other.name && input_pins == other.input_pins && output_pin == other.output_pin;
-    }
-};
-
-struct t_lut_element {
-    std::string site_type;
-    int width;
-    std::vector<t_lut_bel> lut_bels;
-
-    bool operator==(const t_lut_element& other) const {
-        return site_type == other.site_type && width == other.width && lut_bels == other.lut_bels;
-    }
-};
-
 /**
  * Represents a Network-on-chip(NoC) Router data type. It is used
  * to store individual router information when parsing the arch file.
@@ -2256,32 +2248,8 @@ struct t_arch {
     /// determine which layers in multi-die FPGAs require to build global routing resources
     std::vector<bool> layer_global_routing;
 
-    // Constants
-    // VCC and GND cells are special virtual cells that are
-    // used to handle the constant network of the device.
-    //
-    // Similarly, the constant nets are defined to identify
-    // the generic name for the constant network.
-    //
-    // Given that usually, the constants have a dedicated network in
-    // real FPGAs, this information becomes relevant to identify which
-    // nets from the circuit netlist are belonging to the constant network,
-    // and assigned to it accordingly.
-    //
-    // NOTE: At the moment, the constant cells and nets are primarily used
-    // for the interchange netlist format, to determine which are the constants
-    // net names and which virtual cell is responsible to generate them.
-    // The information is present in the device database.
-    std::pair<std::string, std::string> gnd_cell;
-    std::pair<std::string, std::string> vcc_cell;
-
-    std::string gnd_net = "$__gnd_net";
-    std::string vcc_net = "$__vcc_net";
+    /// Name of the default clock network, used for the virtual clock network root in the RR graph.
     std::string default_clock_network_name = "clock_network";
-
-    // Luts
-    std::vector<t_lut_cell> lut_cells;
-    std::unordered_map<std::string, std::vector<t_lut_element>> lut_elements;
 
     /// The name of the switch used for the input connection block (i.e. to connect routing tracks to block pins).
     std::string ipin_cblock_switch_name;

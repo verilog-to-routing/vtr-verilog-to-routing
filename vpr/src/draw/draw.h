@@ -5,10 +5,19 @@
  * The main drawing file. Contains the setup for ezgl application, ui setup, and graphics functions
  *
  * This is VPR's main graphics application program. The program interacts with ezgl/graphics.hpp,
- * which provides an API for displaying graphics on both X11 and Win32. The most important
- * subroutine in this file is draw_main_canvas(), which is a callback function that will be called
- * whenever the screen needs to be updated. Then, draw_main_canvas() will decide what
- * drawing subroutines to call depending on whether PLACEMENT or ROUTING is shown on screen.
+ * which provides an API for displaying graphics on both X11 and Win32.
+ * draw_main_canvas_persistent() builds the main scene, including the device
+ * layout and routed connections, for the graphics stage shown on screen.
+ * draw_main_canvas_immediate() handles small drawing updates that are cheap
+ * to compute and may need to be (independently) refreshed more often than the main scene.
+ *
+ * ezgl runs the persistent callback first and the immediate callback second
+ * on a full redraw. After a pan or zoom, ezgl's GPU-backed RHI renderer can
+ * reuse the cached scene geometry if VPR confirms it is still valid. In that
+ * case, RHI reruns the immediate callback to paint an overlay above the scene
+ * and saves the work of rebuilding the main geometry. The immediate and deferred backends
+ * always perform a full redraw on view changes.
+ *
  * The initial_setup_X() functions link the menu button signals to the corresponding drawing functions.
  * As a note, looks into draw_global.c for understanding the data structures associated with drawing->
  *
@@ -18,6 +27,7 @@
  * Last updated: August 2022
  */
 
+#include "routing_netlist_fwd.h"
 #include "blk_loc_registry.h"
 #include "physical_types.h"
 #include "rr_graph_type.h"
@@ -135,9 +145,9 @@ ezgl::color to_ezgl_color(vtr::Color<float> color);
 /* This helper function determines whether a net has been highlighted. The highlighting
  * could be caused by the user clicking on a routing resource, toggled, or
  * fan-in/fan-out of a highlighted node. */
-bool draw_if_net_highlighted(ParentNetId inet);
+bool draw_if_net_highlighted(RoutingNetId inet);
 std::vector<RRNodeId> trace_routed_connection_rr_nodes(
-    ParentNetId net_id,
+    RoutingNetId net_id,
     int driver_pin,
     int sink_pin);
 

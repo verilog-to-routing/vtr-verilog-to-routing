@@ -61,6 +61,11 @@ target_link_libraries(parmys
     pthread
     ${CMAKE_DL_LIBS}
 )
+# MacOS require specific linker settings
+if(APPLE)
+  target_link_options(parmys PRIVATE -undefined dynamic_lookup)
+endif()
+
 
 # Yosys loads plugins by name from <datdir>/plugins/<name>.so (also on macOS)
 set_target_properties(parmys PROPERTIES PREFIX "" SUFFIX ".so")

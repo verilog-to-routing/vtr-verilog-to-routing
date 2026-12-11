@@ -17,6 +17,7 @@
 #include "physical_types.h"
 #include "globals.h"
 #include "vpr_utils.h"
+#include "routing_netlist.h"
 #include "cluster_placement.h"
 #include "device_grid.h"
 #include "user_route_constraints.h"
@@ -32,13 +33,11 @@ const std::regex REGISTER_MODEL_REGEX("(.subckt\\s+)?.*(latch|dff).*", std::rege
 const std::regex LOGIC_MODEL_REGEX("(.subckt\\s+)?.*(lut|names|lcell).*", std::regex::icase);
 
 /******************** Subroutine declarations ********************************/
-static void load_pb_graph_pin_lookup_from_index(t_pb_graph_pin** pb_graph_pin_lookup_from_index, t_pb_graph_node* pb_graph_node);
-
 static void load_pin_id_to_pb_mapping_rec(t_pb* cur_pb, t_pb** pin_id_to_pb_mapping);
 
 static std::vector<int> find_connected_internal_clb_sink_pins(ClusterBlockId clb, int pb_pin);
 static void find_connected_internal_clb_sink_pins_recurr(ClusterBlockId clb, int pb_pin, std::vector<int>& connected_sink_pb_pins);
-static AtomPinId find_atom_pin_for_pb_route_id(ClusterBlockId clb, int pb_route_id, const IntraLbPbPinLookup& pb_gpin_lookup);
+static AtomPinId find_atom_pin_for_pb_route_id(ClusterBlockId clb, int pb_route_id);
 
 static bool block_type_contains_blif_model(t_logical_block_type_ptr type, const std::regex& blif_model_regex);
 static bool pb_type_contains_blif_model(const t_pb_type* pb_type, const std::regex& blif_model_regex);
@@ -94,34 +93,9 @@ std::string rr_node_arch_name(RRNodeId inode, bool is_flat) {
     return rr_node_arch_name;
 }
 
-IntraLbPbPinLookup::IntraLbPbPinLookup(const std::vector<t_logical_block_type>& block_types)
-    : block_types_(block_types)
-    , intra_lb_pb_pin_lookup_(block_types.size(), nullptr) {
-    for (unsigned int itype = 0; itype < block_types_.size(); ++itype) {
-        intra_lb_pb_pin_lookup_[itype] = alloc_and_load_pb_graph_pin_lookup_from_index(&block_types_[itype]);
-    }
-}
-
-IntraLbPbPinLookup::IntraLbPbPinLookup(const IntraLbPbPinLookup& rhs)
-    : IntraLbPbPinLookup(rhs.block_types_) {
-    //nop
-}
-
-IntraLbPbPinLookup::~IntraLbPbPinLookup() {
-    for (unsigned int itype = 0; itype < intra_lb_pb_pin_lookup_.size(); ++itype) {
-        free_pb_graph_pin_lookup_from_index(intra_lb_pb_pin_lookup_[itype]);
-    }
-}
-
-const t_pb_graph_pin* IntraLbPbPinLookup::pb_gpin(unsigned int itype, int ipin) const {
-    VTR_ASSERT(itype < block_types_.size());
-
-    return intra_lb_pb_pin_lookup_[itype][ipin];
-}
-
 //Returns the set of pins which are connected to the top level clb pin
 //  The pin(s) may be input(s) or and output (returning the connected sinks or drivers respectively)
-std::vector<AtomPinId> find_clb_pin_connected_atom_pins(ClusterBlockId clb, int logical_pin, const IntraLbPbPinLookup& pb_gpin_lookup) {
+std::vector<AtomPinId> find_clb_pin_connected_atom_pins(ClusterBlockId clb, int logical_pin) {
     std::vector<AtomPinId> atom_pins;
     auto& clb_nlist = g_vpr_ctx.clustering().clb_nlist;
 
@@ -133,20 +107,20 @@ std::vector<AtomPinId> find_clb_pin_connected_atom_pins(ClusterBlockId clb, int 
 
     if (is_opin(physical_pin, physical_tile)) {
         //output
-        AtomPinId driver = find_clb_pin_driver_atom_pin(clb, logical_pin, pb_gpin_lookup);
+        AtomPinId driver = find_clb_pin_driver_atom_pin(clb, logical_pin);
         if (driver) {
             atom_pins.push_back(driver);
         }
     } else {
         //input
-        atom_pins = find_clb_pin_sink_atom_pins(clb, logical_pin, pb_gpin_lookup);
+        atom_pins = find_clb_pin_sink_atom_pins(clb, logical_pin);
     }
 
     return atom_pins;
 }
 
 //Returns the atom pin which drives the top level clb output pin
-AtomPinId find_clb_pin_driver_atom_pin(ClusterBlockId clb, int logical_pin, const IntraLbPbPinLookup& pb_gpin_lookup) {
+AtomPinId find_clb_pin_driver_atom_pin(ClusterBlockId clb, int logical_pin) {
     auto& cluster_ctx = g_vpr_ctx.clustering();
     auto& atom_ctx = g_vpr_ctx.atom();
 
@@ -167,7 +141,7 @@ AtomPinId find_clb_pin_driver_atom_pin(ClusterBlockId clb, int logical_pin, cons
     VTR_ASSERT(atom_net == pb_routes[pb_pin_id].atom_net_id);
 
     //Map the pb_pin_id to AtomPinId
-    AtomPinId atom_pin = find_atom_pin_for_pb_route_id(clb, pb_pin_id, pb_gpin_lookup);
+    AtomPinId atom_pin = find_atom_pin_for_pb_route_id(clb, pb_pin_id);
     VTR_ASSERT(atom_pin);
 
     VTR_ASSERT_MSG(atom_ctx.netlist().pin_net(atom_pin) == atom_net, "Driver atom pin should drive the same net");
@@ -176,7 +150,7 @@ AtomPinId find_clb_pin_driver_atom_pin(ClusterBlockId clb, int logical_pin, cons
 }
 
 //Returns the set of atom sink pins associated with the top level clb input pin
-std::vector<AtomPinId> find_clb_pin_sink_atom_pins(ClusterBlockId clb, int logical_pin, const IntraLbPbPinLookup& pb_gpin_lookup) {
+std::vector<AtomPinId> find_clb_pin_sink_atom_pins(ClusterBlockId clb, int logical_pin) {
     auto& cluster_ctx = g_vpr_ctx.clustering();
     auto& atom_ctx = g_vpr_ctx.atom();
 
@@ -197,7 +171,7 @@ std::vector<AtomPinId> find_clb_pin_sink_atom_pins(ClusterBlockId clb, int logic
     std::vector<AtomPinId> sink_atom_pins;
     for (int sink_pb_pin : connected_sink_pb_pins) {
         //Map the logical_pin_id to AtomPinId
-        AtomPinId atom_pin = find_atom_pin_for_pb_route_id(clb, sink_pb_pin, pb_gpin_lookup);
+        AtomPinId atom_pin = find_atom_pin_for_pb_route_id(clb, sink_pb_pin);
         VTR_ASSERT(atom_pin);
 
         VTR_ASSERT_MSG(atom_ctx.netlist().pin_net(atom_pin) == atom_net, "Sink atom pins should be driven by the same net");
@@ -230,14 +204,14 @@ static void find_connected_internal_clb_sink_pins_recurr(ClusterBlockId clb, int
 }
 
 //Maps from a CLB's pb_route ID to it's matching AtomPinId (if the pb_route is a primitive pin)
-static AtomPinId find_atom_pin_for_pb_route_id(ClusterBlockId clb, int pb_route_id, const IntraLbPbPinLookup& pb_gpin_lookup) {
+static AtomPinId find_atom_pin_for_pb_route_id(ClusterBlockId clb, int pb_route_id) {
     auto& cluster_ctx = g_vpr_ctx.clustering();
     auto& atom_ctx = g_vpr_ctx.atom();
 
     VTR_ASSERT_MSG(cluster_ctx.clb_nlist.block_pb(clb)->pb_route[pb_route_id].atom_net_id, "PB route should correspond to a valid atom net");
 
     //Find the graph pin associated with this pb_route
-    const t_pb_graph_pin* gpin = pb_gpin_lookup.pb_gpin(cluster_ctx.clb_nlist.block_type(clb)->index, pb_route_id);
+    const t_pb_graph_pin* gpin = cluster_ctx.clb_nlist.block_type(clb)->pb_graph_pin(pb_route_id);
     VTR_ASSERT(gpin);
 
     //Get the PB associated with this block
@@ -378,16 +352,13 @@ t_physical_tile_type_ptr physical_tile_type(AtomBlockId atom_blk) {
     return physical_tile_type(block_locs[cluster_blk].loc);
 }
 
-t_physical_tile_type_ptr physical_tile_type(ParentBlockId blk_id, bool is_flat) {
+t_physical_tile_type_ptr physical_tile_type(const RoutingNetlist& net_list, RoutingBlockId blk_id) {
     auto& block_locs = g_vpr_ctx.placement().block_locs();
 
-    if (is_flat) {
-        return physical_tile_type(convert_to_atom_block_id(blk_id));
-    } else {
-        ClusterBlockId cluster_blk_id = convert_to_cluster_block_id(blk_id);
-        t_pl_loc block_loc = block_locs[cluster_blk_id].loc;
-        return physical_tile_type(block_loc);
-    }
+    ClusterBlockId cluster_blk_id = net_list.cluster_block(blk_id);
+    VTR_ASSERT(cluster_blk_id != ClusterBlockId::INVALID());
+
+    return physical_tile_type(block_locs[cluster_blk_id].loc);
 }
 
 int get_sub_tile_index(ClusterBlockId blk,
@@ -486,11 +457,11 @@ t_class_range get_class_range_for_block(const AtomBlockId atom_blk) {
                                                   pb_graph_node);
 }
 
-t_class_range get_class_range_for_block(const ParentBlockId blk_id, bool is_flat) {
-    if (is_flat) {
-        return get_class_range_for_block(convert_to_atom_block_id(blk_id));
+t_class_range get_class_range_for_block(const RoutingNetlist& net_list, const RoutingBlockId blk_id) {
+    if (net_list.is_flat()) {
+        return get_class_range_for_block(net_list.atom_block(blk_id));
     } else {
-        return get_class_range_for_block(convert_to_cluster_block_id(blk_id));
+        return get_class_range_for_block(net_list.cluster_block(blk_id));
     }
 }
 
@@ -514,42 +485,27 @@ std::pair<int, int> get_pin_range_for_block(const ClusterBlockId blk_id) {
     return {pin_low, pin_high};
 }
 
-t_block_loc get_block_loc(const ParentBlockId& block_id, bool is_flat) {
+t_block_loc get_block_loc(const RoutingNetlist& net_list, const RoutingBlockId block_id) {
     auto& place_ctx = g_vpr_ctx.placement();
-    ClusterBlockId cluster_block_id = ClusterBlockId::INVALID();
 
-    if (is_flat) {
-        AtomBlockId atom_block_id = convert_to_atom_block_id(block_id);
-        auto& atom_look_up = g_vpr_ctx.atom().lookup();
-        cluster_block_id = atom_look_up.atom_clb(atom_block_id);
-    } else {
-        cluster_block_id = convert_to_cluster_block_id(block_id);
-    }
-
+    ClusterBlockId cluster_block_id = net_list.cluster_block(block_id);
     VTR_ASSERT(cluster_block_id != ClusterBlockId::INVALID());
-    auto blk_loc = place_ctx.block_locs()[cluster_block_id];
 
-    return blk_loc;
+    return place_ctx.block_locs()[cluster_block_id];
 }
 
-int get_block_num_class(const ParentBlockId& block_id, bool is_flat) {
-    auto type = physical_tile_type(block_id, is_flat);
-    return get_tile_class_max_ptc(type, is_flat);
-}
-
-int get_block_pin_class_num(const ParentBlockId block_id, const ParentPinId pin_id, bool is_flat) {
+int get_block_pin_class_num(const RoutingNetlist& net_list, const RoutingBlockId block_id, const RoutingPinId pin_id) {
     const auto& blk_loc_registry = g_vpr_ctx.placement().blk_loc_registry();
     auto& block_locs = blk_loc_registry.block_locs();
 
     int class_num;
 
-    if (is_flat) {
-        AtomPinId atom_pin_id = convert_to_atom_pin_id(pin_id);
-        class_num = get_atom_pin_class_num(atom_pin_id);
+    if (net_list.is_flat()) {
+        class_num = get_atom_pin_class_num(net_list.atom_pin(pin_id));
     } else {
-        ClusterBlockId cluster_block_id = convert_to_cluster_block_id(block_id);
+        ClusterBlockId cluster_block_id = net_list.cluster_block(block_id);
         t_pl_loc block_loc = block_locs[cluster_block_id].loc;
-        ClusterPinId cluster_pin_id = convert_to_cluster_pin_id(pin_id);
+        ClusterPinId cluster_pin_id = net_list.cluster_pin(pin_id);
         auto type = physical_tile_type(block_loc);
         int phys_pin = blk_loc_registry.tile_pin_index(cluster_pin_id);
         class_num = get_class_num_from_pin_physical_num(type, phys_pin);
@@ -978,68 +934,6 @@ const t_pb_graph_pin* find_pb_graph_pin(const t_pb_graph_node* pb_gnode, const s
     return nullptr;
 }
 
-/* Populate pb_graph_pin_lookup_from_index with the pins of a pb_graph_node */
-static void load_pb_graph_pin_lookup_from_index(t_pb_graph_pin** pb_graph_pin_lookup_from_index, t_pb_graph_node* pb_graph_node) {
-    for (int iport = 0; iport < pb_graph_node->num_input_ports; iport++) {
-        for (int ipin = 0; ipin < pb_graph_node->num_input_pins[iport]; ipin++) {
-            t_pb_graph_pin* pb_pin = &pb_graph_node->pins_by_input_port[iport][ipin];
-            VTR_ASSERT(pb_graph_pin_lookup_from_index[pb_pin->pin_count_in_cluster] == nullptr);
-            pb_graph_pin_lookup_from_index[pb_pin->pin_count_in_cluster] = pb_pin;
-        }
-    }
-    for (int iport = 0; iport < pb_graph_node->num_output_ports; iport++) {
-        for (int ipin = 0; ipin < pb_graph_node->num_output_pins[iport]; ipin++) {
-            t_pb_graph_pin* pb_pin = &pb_graph_node->pins_by_output_port[iport][ipin];
-            VTR_ASSERT(pb_graph_pin_lookup_from_index[pb_pin->pin_count_in_cluster] == nullptr);
-            pb_graph_pin_lookup_from_index[pb_pin->pin_count_in_cluster] = pb_pin;
-        }
-    }
-    for (int iport = 0; iport < pb_graph_node->num_clock_ports; iport++) {
-        for (int ipin = 0; ipin < pb_graph_node->num_clock_pins[iport]; ipin++) {
-            t_pb_graph_pin* pb_pin = &pb_graph_node->pins_by_clock_port[iport][ipin];
-            VTR_ASSERT(pb_graph_pin_lookup_from_index[pb_pin->pin_count_in_cluster] == nullptr);
-            pb_graph_pin_lookup_from_index[pb_pin->pin_count_in_cluster] = pb_pin;
-        }
-    }
-}
-
-/* Create a lookup that returns a pb_graph_pin pointer given the pb_graph_pin index */
-t_pb_graph_pin** alloc_and_load_pb_graph_pin_lookup_from_index(t_logical_block_type_ptr type) {
-    t_pb_graph_pin** pb_graph_pin_lookup_from_type = nullptr;
-
-    t_pb_graph_node* pb_graph_head = type->pb_graph_head;
-    if (pb_graph_head == nullptr) {
-        return nullptr;
-    }
-    int num_pins = pb_graph_head->total_pb_pins;
-
-    VTR_ASSERT(num_pins > 0);
-
-    pb_graph_pin_lookup_from_type = new t_pb_graph_pin*[num_pins];
-    for (int id = 0; id < num_pins; id++) {
-        pb_graph_pin_lookup_from_type[id] = nullptr;
-    }
-
-    VTR_ASSERT(pb_graph_pin_lookup_from_type);
-
-    for (t_pb_graph_node& pb_graph_node : pb_graph_head->subtree())
-        load_pb_graph_pin_lookup_from_index(pb_graph_pin_lookup_from_type, &pb_graph_node);
-
-    for (int id = 0; id < num_pins; id++) {
-        VTR_ASSERT(pb_graph_pin_lookup_from_type[id] != nullptr);
-    }
-
-    return pb_graph_pin_lookup_from_type;
-}
-
-/* Free pb_graph_pin lookup array */
-void free_pb_graph_pin_lookup_from_index(t_pb_graph_pin** pb_graph_pin_lookup_from_type) {
-    if (pb_graph_pin_lookup_from_type == nullptr) {
-        return;
-    }
-    delete[] pb_graph_pin_lookup_from_type;
-}
-
 /**
  * Create lookup table that returns a pointer to the pb given [index to block][pin_id].
  */
@@ -1151,7 +1045,7 @@ std::vector<int> get_cluster_internal_pins(ClusterBlockId cluster_blk_id) {
     auto& cluster_net_list = g_vpr_ctx.clustering().clb_nlist;
 
     auto [physical_tile, sub_tile, rel_cap, logical_block] = get_cluster_blk_physical_spec(cluster_blk_id);
-    internal_pins.reserve(logical_block->pin_logical_num_to_pb_pin_mapping.size());
+    internal_pins.reserve(logical_block->pb_graph_pins().size());
 
     std::list<const t_pb*> internal_pbs;
     const t_pb* pb = cluster_net_list.block_pb(cluster_blk_id);
@@ -1174,7 +1068,7 @@ std::vector<int> get_cluster_internal_pins(ClusterBlockId cluster_blk_id) {
         add_pb_child_to_list(internal_pbs, pb);
     }
     internal_pins.shrink_to_fit();
-    VTR_ASSERT(internal_pins.size() <= logical_block->pin_logical_num_to_pb_pin_mapping.size());
+    VTR_ASSERT(internal_pins.size() <= logical_block->pb_graph_pins().size());
     return internal_pins;
 }
 
@@ -1751,8 +1645,10 @@ std::pair<ClusterBlockId, t_pb_graph_pin*> get_rr_node_cluster_blk_id_pb_graph_p
 
     t_physical_tile_type_ptr physical_tile = device_ctx.grid.get_physical_type({x, y, layer});
 
-    auto [sub_tile, sub_tile_num] = get_sub_tile_from_pin_physical_num(physical_tile, pin_physical_num);
-    VTR_ASSERT(sub_tile && sub_tile_num >= 0 && sub_tile_num < physical_tile->capacity);
+    auto [sub_tile, rel_cap] = get_sub_tile_from_pin_physical_num(physical_tile, pin_physical_num);
+    VTR_ASSERT(sub_tile && rel_cap >= 0);
+    int sub_tile_num = sub_tile->capacity.low + rel_cap;
+    VTR_ASSERT(sub_tile->capacity.is_in_range(sub_tile_num));
 
     ClusterBlockId blk_id = place_ctx.grid_blocks().block_at_location({x, y, sub_tile_num, layer});
     VTR_ASSERT(blk_id != ClusterBlockId::INVALID());

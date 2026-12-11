@@ -1,6 +1,9 @@
 #include <algorithm>
+#include <cmath>
 #include <vector>
 #include <list>
+#include <map>
+#include <thread>
 
 #include "setup_vpr.h"
 #include "physical_types_util.h"
@@ -15,7 +18,6 @@
 
 #include "globals.h"
 #include "read_xml_arch_file.h"
-#include "read_fpga_interchange_arch.h"
 #include "pb_type_graph.h"
 #include "pack_types.h"
 #include "echo_arch.h"
@@ -206,27 +208,12 @@ void SetupVPR(const t_options* options,
 
     if (readArchFile) {
         vtr::ScopedStartFinishTimer t("Loading Architecture Description");
-        switch (options->arch_format) {
-            case e_arch_format::VTR:
-                xml_read_arch(options->ArchFile.value().c_str(),
-                              timingenabled,
-                              arch,
-                              device_ctx.physical_tile_types,
-                              device_ctx.logical_block_types,
-                              options->device_model_warnings);
-                break;
-            case e_arch_format::FPGAInterchange:
-                VTR_LOG("Use FPGA Interchange device\n");
-                FPGAInterchangeReadArch(options->ArchFile.value().c_str(),
-                                        timingenabled,
-                                        arch,
-                                        device_ctx.physical_tile_types,
-                                        device_ctx.logical_block_types,
-                                        options->device_model_warnings);
-                break;
-            default:
-                VPR_FATAL_ERROR(VPR_ERROR_ARCH, "Invalid architecture format!");
-        }
+        xml_read_arch(options->ArchFile.value().c_str(),
+                      timingenabled,
+                      arch,
+                      device_ctx.physical_tile_types,
+                      device_ctx.logical_block_types,
+                      options->device_model_warnings);
     }
     VTR_LOG("\n");
 
@@ -640,6 +627,7 @@ static void setup_ap_opts(const t_options& options,
     apOpts.detailed_placer_type = options.ap_detailed_placer.value();
     apOpts.ap_timing_tradeoff = options.ap_timing_tradeoff.value();
     apOpts.ap_high_fanout_threshold = options.ap_high_fanout_threshold.value();
+    apOpts.ap_ram_group_density = options.ap_ram_group_density.value();
     apOpts.ap_partial_legalizer_target_density = options.ap_partial_legalizer_target_density.value();
     apOpts.appack_max_dist_th = options.appack_max_dist_th.value();
     apOpts.appack_unrelated_clustering_args = options.appack_unrelated_clustering_args.value();
@@ -673,6 +661,7 @@ void setup_packer_opts(const t_options& Options,
     PackerOpts->use_ram_mapper = Options.use_ram_mapper;
     PackerOpts->memoize_cluster_packings = Options.memoize_cluster_packings;
     PackerOpts->cluster_router_hot_start = Options.cluster_router_hot_start;
+    PackerOpts->cluster_router_lookahead = Options.cluster_router_lookahead;
     PackerOpts->enable_pin_feasibility_filter = Options.enable_clustering_pin_feasibility_filter;
     PackerOpts->balance_block_type_utilization = Options.balance_block_type_utilization;
     PackerOpts->target_external_pin_util = Options.target_external_pin_util;
@@ -755,6 +744,13 @@ static void setup_placer_opts(const t_options& Options, t_placer_opts* PlacerOpt
     PlacerOpts->rlim_escape_fraction = Options.place_rlim_escape_fraction;
     PlacerOpts->move_stats_file = Options.place_move_stats_file;
     PlacerOpts->placement_saves_per_temperature = Options.placement_saves_per_temperature;
+    // 0 requests the host's maximum concurrency; resolve it here so the placer
+    // always sees a concrete worker count (>= 1, where 1 means sequential).
+    PlacerOpts->swap_eval_num_workers = Options.place_swap_eval_num_workers;
+    if (PlacerOpts->swap_eval_num_workers <= 0) {
+        const unsigned int hw_concurrency = std::thread::hardware_concurrency();
+        PlacerOpts->swap_eval_num_workers = (hw_concurrency > 0) ? (int)hw_concurrency : 1;
+    }
     PlacerOpts->place_delta_delay_matrix_calculation_method = Options.place_delta_delay_matrix_calculation_method;
 
     PlacerOpts->strict_checks = Options.strict_checks;
@@ -961,7 +957,7 @@ static void alloc_and_load_intra_cluster_resources(bool reachability_analysis) {
                 sub_tile.pb_pin_physical_nums[sub_tile_inst].resize(device_ctx.logical_block_types.size());
                 for (t_logical_block_type_ptr logic_block_ptr : sub_tile.equivalent_sites) {
                     int num_classes = (int)logic_block_ptr->primitive_logical_class_inf.size();
-                    int num_pins = (int)logic_block_ptr->pin_logical_num_to_pb_pin_mapping.size();
+                    int num_pins = (int)logic_block_ptr->pb_graph_pins().size();
                     int logical_block_idx = logic_block_ptr->index;
                     t_logical_block_type* mutable_logical_block = &device_ctx.logical_block_types[logical_block_idx];
                     VTR_ASSERT(mutable_logical_block == logic_block_ptr);
@@ -1024,7 +1020,8 @@ static void set_root_pin_to_pb_pin_map(t_physical_tile_type* physical_type) {
                 auto find_res = direct_map.find(sub_tile_physical_pin);
                 VTR_ASSERT(find_res != direct_map.inverse_end());
                 t_logical_pin logical_pin = find_res->second;
-                t_pb_graph_pin* pb_pin = eq_site->pin_logical_num_to_pb_pin_mapping.at(logical_pin.pin);
+                VTR_ASSERT(logical_pin.pin >= 0 && logical_pin.pin < (int)eq_site->pb_graph_pins().size());
+                t_pb_graph_pin* pb_pin = eq_site->pb_graph_pins()[logical_pin.pin];
 
                 auto map_find_res = physical_type->on_tile_pin_num_to_pb_pin.find(physical_pin_num);
                 if (map_find_res == physical_type->on_tile_pin_num_to_pb_pin.end()) {
@@ -1041,9 +1038,8 @@ static void set_root_pin_to_pb_pin_map(t_physical_tile_type* physical_type) {
 static void add_logical_pin_to_physical_tile(int physical_pin_offset,
                                              t_logical_block_type_ptr logical_block_ptr,
                                              t_physical_tile_type* physical_type) {
-    for (auto logical_pin_pair : logical_block_ptr->pin_logical_num_to_pb_pin_mapping) {
-        int pin_logical_num = logical_pin_pair.first;
-        t_pb_graph_pin* pb_pin = logical_pin_pair.second;
+    for (t_pb_graph_pin* pb_pin : logical_block_ptr->pb_graph_pins()) {
+        int pin_logical_num = pb_pin->pin_count_in_cluster;
         int pin_physical_num = pin_logical_num + physical_pin_offset;
         physical_type->pin_num_to_pb_pin.insert({pin_physical_num, pb_pin});
         physical_type->pb_pin_to_pin_num.insert({pb_pin, pin_physical_num});
@@ -1056,10 +1052,10 @@ static void load_pb_pin_physical_nums(const t_physical_tile_type& physical_type,
                                       t_logical_block_type_ptr logical_block,
                                       int physical_pin_offset) {
     std::vector<int>& pin_physical_nums = sub_tile.pb_pin_physical_nums[sub_tile_inst][logical_block->index];
-    pin_physical_nums.resize(logical_block->pin_logical_num_to_pb_pin_mapping.size());
+    pin_physical_nums.resize(logical_block->pb_graph_pins().size());
     // The logical number of a pin is its pin_count_in_cluster
-    for (const auto& [pin_count_in_cluster, pb_pin] : logical_block->pin_logical_num_to_pb_pin_mapping) {
-        VTR_ASSERT(pin_count_in_cluster == pb_pin->pin_count_in_cluster);
+    for (const t_pb_graph_pin* pb_pin : logical_block->pb_graph_pins()) {
+        int pin_count_in_cluster = pb_pin->pin_count_in_cluster;
         VTR_ASSERT(pin_count_in_cluster < (int)pin_physical_nums.size());
         if (pb_pin->is_root_block_pin()) {
             pin_physical_nums[pin_count_in_cluster] = get_physical_pin_at_sub_tile_location(&physical_type,
@@ -1083,7 +1079,8 @@ static void add_primitive_pin_to_physical_tile(const std::vector<int>& pin_list,
 static void add_intra_tile_switches() {
     DeviceContext& device_ctx = g_vpr_ctx.mutable_device();
 
-    std::unordered_map<float, int> pb_edge_delays;
+    // Switch index of each (min, max) delay pair of the pb graph edges
+    std::map<std::pair<float, float>, int> pb_edge_delays;
 
     VTR_ASSERT(device_ctx.all_sw_inf.size() == device_ctx.arch_switch_inf.size());
 
@@ -1105,15 +1102,14 @@ static void add_intra_tile_switches() {
             for (const t_pb_graph_pin& pb_pin : pb_graph_node->pins()) {
                 for (int out_edge_idx = 0; out_edge_idx < pb_pin.num_output_edges; out_edge_idx++) {
                     t_pb_graph_edge* pb_graph_edge = pb_pin.output_edges[out_edge_idx];
-                    float max_delay = pb_graph_edge->delay_max;
+                    std::pair<float, float> delays(pb_graph_edge->delay_min, pb_graph_edge->delay_max);
+                    VTR_ASSERT_MSG(!std::isnan(delays.first) && !std::isnan(delays.second),
+                                   "Pb graph edge delays are expected to be annotated");
 
-                    if (pb_edge_delays.find(max_delay) == pb_edge_delays.end()) {
-                        switch_type_id = (int)device_ctx.all_sw_inf.size();
-                        pb_edge_delays.insert(std::make_pair(max_delay, switch_type_id));
-                        // TODO: Only the max delay of pb graph edges is used, so intra-cluster switches have min == max
-                        // and hold analysis with flat routing is optimistic. Key pb_edge_delays on both delay_min and
-                        // delay_max, and pass pb_graph_edge->delay_min here.
-                        t_arch_switch_inf arch_switch_inf = create_internal_arch_sw(/*delay_min=*/max_delay, /*delay_max=*/max_delay);
+                    auto [it, inserted] = pb_edge_delays.try_emplace(delays, (int)device_ctx.all_sw_inf.size());
+                    switch_type_id = it->second;
+                    if (inserted) {
+                        t_arch_switch_inf arch_switch_inf = create_internal_arch_sw(delays.first, delays.second);
                         // AM: In the function that arch_sw to rr_swith remapping takes place, we assumed that the delay of the intra-cluster
                         // switches is fixed, and it is not dependent on the fan-in.
                         VTR_ASSERT_MSG(arch_switch_inf.fixed_Tdel(), "Intra-cluster switch is expected to have a fixed delay");
@@ -1121,8 +1117,6 @@ static void add_intra_tile_switches() {
                         VTR_ASSERT_MSG(arch_switch_inf.configurable(), "Intra-cluster switch is expected to be configurable");
 
                         device_ctx.all_sw_inf.insert(std::make_pair(switch_type_id, arch_switch_inf));
-                    } else {
-                        switch_type_id = pb_edge_delays.at(max_delay);
                     }
 
                     // The data type of the number of switches is short - We add this assertion to make sure that overflow doesn't happen
