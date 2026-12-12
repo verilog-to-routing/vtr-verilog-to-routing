@@ -2,6 +2,7 @@
 #include "rr_graph_tile_nodes.h"
 
 #include <algorithm>
+#include <string_view>
 
 #include "rr_graph_builder.h"
 #include "rr_graph_view.h"
@@ -136,6 +137,53 @@ void add_muxes_rr_graph(RRGraphBuilder& rr_graph_builder,
     }
 }
 
+/**
+ * @brief Returns the RR nodes of the tile-level pins that belong to the port called @p port_name
+ *        of the physical tile rooted at @p root_loc.
+ *
+ * Pins are looked up by the name of the port on the physical tile (every sub-tile and every
+ * capacity instance that has such a port), never by position. Only tile-level pins are returned:
+ * the intra-cluster pins that flat routing places at the same location belong to pb_type ports,
+ * not to tile ports, so they are never visited here. Clock ports and ports whose direction is not
+ * @p port_type are skipped. A tile type without such a port yields an empty list.
+ */
+static std::vector<RRNodeId> find_tile_port_pin_nodes(const RRSpatialLookup& node_lookup,
+                                                      t_physical_tile_type_ptr physical_type,
+                                                      const t_physical_tile_loc& root_loc,
+                                                      std::string_view port_name,
+                                                      PORTS port_type) {
+    std::vector<RRNodeId> pin_nodes;
+
+    for (const t_sub_tile& sub_tile : physical_type->sub_tiles) {
+        const int num_instances = sub_tile.capacity.total();
+        if (num_instances <= 0) {
+            continue;
+        }
+        const int pins_per_instance = sub_tile.num_phy_pins / num_instances;
+
+        for (const t_physical_tile_port& port : sub_tile.ports) {
+            if (port.type != port_type || port.is_clock || port_name != port.name) {
+                continue;
+            }
+
+            for (int instance = 0; instance < num_instances; instance++) {
+                for (int port_pin = 0; port_pin < port.num_pins; port_pin++) {
+                    const int sub_tile_pin = instance * pins_per_instance + port.absolute_first_pin_index + port_pin;
+                    const int pin_physical_num = sub_tile.sub_tile_to_tile_pin_indices[sub_tile_pin];
+                    VTR_ASSERT(is_pin_on_tile(physical_type, pin_physical_num));
+
+                    RRNodeId pin_node = get_pin_rr_node_id(node_lookup, physical_type, root_loc, pin_physical_num);
+                    if (pin_node != RRNodeId::INVALID()) {
+                        pin_nodes.push_back(pin_node);
+                    }
+                }
+            }
+        }
+    }
+
+    return pin_nodes;
+}
+
 void connect_opins_muxes_to_ipins(RRGraphBuilder& rr_graph_builder,
                                   const RRGraphView& rr_graph,
                                   const DeviceGrid& grid,
@@ -144,43 +192,48 @@ void connect_opins_muxes_to_ipins(RRGraphBuilder& rr_graph_builder,
                                   bool switches_remapped) {
     const RRSpatialLookup& node_lookup = rr_graph_builder.node_lookup();
 
-    auto sort_by_ptc = [&rr_graph](std::vector<RRNodeId>& nodes) {
-        std::sort(nodes.begin(), nodes.end(), [](RRNodeId lhs, RRNodeId rhs) {
-            return size_t(lhs) < size_t(rhs);
-        });
-        nodes.erase(std::unique(nodes.begin(), nodes.end()), nodes.end());
-        std::sort(nodes.begin(), nodes.end(), [&rr_graph](RRNodeId lhs, RRNodeId rhs) {
-            const int lhs_ptc = rr_graph.node_ptc_num(lhs);
-            const int rhs_ptc = rr_graph.node_ptc_num(rhs);
-            if (lhs_ptc != rhs_ptc) {
-                return lhs_ptc < rhs_ptc;
+    // Names of the tile ports whose pins are fabric queues. Each queue can be bound to any
+    // color, so these pins form a full crossbar with the color MUX nodes of the tile.
+    // Pins of every other port (clocks, and ports that do not go through a color) get no
+    // MUX edges.
+    constexpr std::string_view COLOR_OUTPUT_PORT_NAME = "out";
+    constexpr std::string_view COLOR_INPUT_PORT_NAME = "in";
+
+    for (const t_physical_tile_loc& root_loc : grid.all_locations()) {
+        if (!grid.is_root_location(root_loc)) {
+            continue;
+        }
+
+        t_physical_tile_type_ptr physical_type = grid.get_physical_type(root_loc);
+
+        std::vector<RRNodeId> opin_nodes = find_tile_port_pin_nodes(node_lookup, physical_type, root_loc, COLOR_OUTPUT_PORT_NAME, OUT_PORT);
+        std::vector<RRNodeId> ipin_nodes = find_tile_port_pin_nodes(node_lookup, physical_type, root_loc, COLOR_INPUT_PORT_NAME, IN_PORT);
+
+        // A pin is connected to the color MUXes of the grid location that the pin itself is at
+        // (for a 1x1 tile that is the root location).
+        auto color_muxes_at_pin = [&](RRNodeId pin_node) {
+            return node_lookup.find_grid_nodes_at_all_sides(rr_graph.node_layer_low(pin_node),
+                                                            rr_graph.node_xlow(pin_node),
+                                                            rr_graph.node_ylow(pin_node),
+                                                            e_rr_type::MUX);
+        };
+
+        for (RRNodeId opin_node : opin_nodes) {
+            VTR_ASSERT(rr_graph.node_type(opin_node) == e_rr_type::OPIN);
+            for (RRNodeId mux_node : color_muxes_at_pin(opin_node)) {
+                if (mux_node != RRNodeId::INVALID()) {
+                    rr_edges_to_create.emplace_back(opin_node, mux_node, delayless_switch, switches_remapped);
+                }
             }
-            return size_t(lhs) < size_t(rhs);
-        });
-    };
+        }
 
-    for (const t_physical_tile_loc& grid_loc : grid.all_locations()) {
-        std::vector<RRNodeId> opin_nodes = node_lookup.find_grid_nodes_at_all_sides(grid_loc.layer_num,
-                                                                                   grid_loc.x,
-                                                                                   grid_loc.y,
-                                                                                   e_rr_type::OPIN);
-        std::vector<RRNodeId> mux_nodes = node_lookup.find_grid_nodes_at_all_sides(grid_loc.layer_num,
-                                                                                  grid_loc.x,
-                                                                                  grid_loc.y,
-                                                                                  e_rr_type::MUX);
-        std::vector<RRNodeId> ipin_nodes = node_lookup.find_grid_nodes_at_all_sides(grid_loc.layer_num,
-                                                                                   grid_loc.x,
-                                                                                   grid_loc.y,
-                                                                                   e_rr_type::IPIN);
-
-        sort_by_ptc(opin_nodes);
-        sort_by_ptc(mux_nodes);
-        sort_by_ptc(ipin_nodes);
-
-        const size_t num_chains = std::min({opin_nodes.size(), mux_nodes.size(), ipin_nodes.size()});
-        for (size_t inode = 0; inode < num_chains; inode++) {
-            rr_edges_to_create.emplace_back(opin_nodes[inode], mux_nodes[inode], delayless_switch, switches_remapped);
-            rr_edges_to_create.emplace_back(mux_nodes[inode], ipin_nodes[inode], delayless_switch, switches_remapped);
+        for (RRNodeId ipin_node : ipin_nodes) {
+            VTR_ASSERT(rr_graph.node_type(ipin_node) == e_rr_type::IPIN);
+            for (RRNodeId mux_node : color_muxes_at_pin(ipin_node)) {
+                if (mux_node != RRNodeId::INVALID()) {
+                    rr_edges_to_create.emplace_back(mux_node, ipin_node, delayless_switch, switches_remapped);
+                }
+            }
         }
     }
 }

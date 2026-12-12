@@ -55,7 +55,14 @@ void connect_src_sink_to_pins(RRGraphBuilder& rr_graph_builder,
                               t_physical_tile_type_ptr physical_type_ptr,
                               bool switches_remapped);
 
-/// @brief Add local OPIN->MUX->IPIN edges by increasing ptc at each grid location.
+/**
+ * @brief Add the crossbar between the tile-level queue pins and the color MUX nodes of each tile.
+ *
+ * Every tile-level OPIN of the tile port named "out" gets an edge to every color MUX of the tile,
+ * and every color MUX gets an edge to every tile-level IPIN of the tile port named "in". The pins
+ * are found by the port name on the physical tile, so pins of other ports (e.g. clk), intra-cluster
+ * pins, and tiles without such ports get no MUX edges.
+ */
 void connect_opins_muxes_to_ipins(RRGraphBuilder& rr_graph_builder,
                                   const RRGraphView& rr_graph,
                                   const DeviceGrid& grid,
