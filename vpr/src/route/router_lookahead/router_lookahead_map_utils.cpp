@@ -358,7 +358,8 @@ std::pair<int, int> get_adjusted_rr_position(const RRNodeId rr) {
     } else if (is_src_sink(rr_type)) {
         return get_adjusted_rr_src_sink_position(rr);
     } else {
-        VTR_ASSERT_SAFE(is_chanz(rr_type));
+        // CHANZ and MUX nodes are at a single (x, y) location, so their position needs no adjustment
+        VTR_ASSERT_SAFE(is_chanz(rr_type) || rr_type == e_rr_type::MUX);
         return {rr_graph.node_xlow(rr), rr_graph.node_ylow(rr)};
     }
 }

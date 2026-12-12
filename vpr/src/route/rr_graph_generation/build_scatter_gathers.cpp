@@ -946,7 +946,7 @@ std::vector<t_bottleneck_link> alloc_and_load_scatter_gather_connections(const s
     // spatially (by X,Y) for easier lookup during RR graph construction.
     interdie_3d_links.clear();
     if (grid.get_num_layers() > 1) {
-        interdie_3d_links.resize({grid.width(), grid.height()});
+        interdie_3d_links = vtr::NdMatrix<std::vector<t_bottleneck_link>, 2>({grid.width(), grid.height()});
     }
 
     // Pre-calculate the mapping of wire type names to their indices in the channel
