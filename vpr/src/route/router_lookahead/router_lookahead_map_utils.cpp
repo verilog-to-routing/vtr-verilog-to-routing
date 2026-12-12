@@ -1010,10 +1010,10 @@ static void dijkstra_flood_to_ipins(RRNodeId node, util::t_chan_ipins_delays& ch
                 // Pins not reached yet get an infinite delay, so that the first path to reach them is kept.
                 // compute_router_chan_ipin_lookahead() sets the delay of pins that are never reached to 0.
                 util::t_reachable_wire_inf unreached_pin{.wire_rr_type = e_rr_type::IPIN,
-                                                   .wire_seg_index = UNDEFINED,
-                                                   .layer_number = root_layer,
-                                                   .congestion = 0.f,
-                                                   .delay = std::numeric_limits<float>::infinity()};
+                                                         .wire_seg_index = UNDEFINED,
+                                                         .layer_number = root_layer,
+                                                         .congestion = 0.f,
+                                                         .delay = std::numeric_limits<float>::infinity()};
                 chan_ipins_delays[root_layer][itile].resize(ptc + 1, unreached_pin); //Inefficient but functional...
             }
 

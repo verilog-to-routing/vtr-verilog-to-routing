@@ -21,13 +21,13 @@ struct t_chan_loc {
 
 /// Represents a candidate for scatter/gather connections: a wire, or for local patterns also a tile pin or a local mux.
 struct t_sg_candidate {
-    t_chan_loc chan_loc;                         ///< WIRE: Channel location (coordinates, type, side) where the wire lies.
-    t_wire_switchpoint wire_switchpoint;         ///< WIRE: Wire index and its valid switchpoint
-    e_sg_conn_kind kind = e_sg_conn_kind::WIRE;  ///< Kind of routing resource this candidate is.
-    t_physical_tile_loc pin_loc{};               ///< PIN: A grid location of the tile where the pin is (the mux's own location if the pin is there).
-    int pin = -1;                                ///< PIN: Physical pin index of the pin in its tile.
-    int mux_ptc = -1;                            ///< SG: ptc (mux number) of a local mux at the same location.
-    int switch_override_indx = DEFAULT_SWITCH;   ///< Switch of the edge to or from this candidate, or DEFAULT_SWITCH for the usual switch.
+    t_chan_loc chan_loc;                        ///< WIRE: Channel location (coordinates, type, side) where the wire lies.
+    t_wire_switchpoint wire_switchpoint;        ///< WIRE: Wire index and its valid switchpoint
+    e_sg_conn_kind kind = e_sg_conn_kind::WIRE; ///< Kind of routing resource this candidate is.
+    t_physical_tile_loc pin_loc{};              ///< PIN: A grid location of the tile where the pin is (the mux's own location if the pin is there).
+    int pin = -1;                               ///< PIN: Physical pin index of the pin in its tile.
+    int mux_ptc = -1;                           ///< SG: ptc (mux number) of a local mux at the same location.
+    int switch_override_indx = DEFAULT_SWITCH;  ///< Switch of the edge to or from this candidate, or DEFAULT_SWITCH for the usual switch.
 };
 
 /// Represents a scatter/gather bottleneck connection between two locations.
