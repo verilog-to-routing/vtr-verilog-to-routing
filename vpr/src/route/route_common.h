@@ -175,6 +175,30 @@ void reset_rr_node_route_structs(const t_router_opts& route_opts);
 
 void reserve_locally_used_opins(HeapInterface* heap, float pres_fac, float acc_fac, bool rip_up_local_opins, bool is_flat);
 
+/**
+ * @brief Returns true if inode is an OPIN that drives color MUX nodes, i.e. a tile-level
+ *        output queue pin of the fabric.
+ *
+ * An output queue sends on exactly one color, so within one net's route tree such an OPIN may
+ * have at most one (MUX) child. A net that needs a second color must branch upstream of it
+ * (at the intra-cluster pin or the SOURCE) and go through a different output queue pin.
+ * To enforce this, these OPINs are never re-expanded (RouteTreeNode::re_expand is false) and
+ * the connection router is not allowed to route through them once they are in the route tree
+ * (see ConnectionRouter::add_route_tree_to_heap). Intra-cluster OPINs have no MUX edges and
+ * are not affected.
+ */
+inline bool is_color_mux_driver_opin(const RRGraphView& rr_graph, RRNodeId inode) {
+    if (rr_graph.node_type(inode) != e_rr_type::OPIN) {
+        return false;
+    }
+    for (t_edge_size iedge = 0; iedge < rr_graph.num_edges(inode); ++iedge) {
+        if (rr_graph.node_type(rr_graph.edge_sink_node(inode, iedge)) == e_rr_type::MUX) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void print_rr_node_route_inf();
 void print_rr_node_route_inf_dot();
 void print_invalid_routing_info(const Netlist<>& net_list, bool is_flat);

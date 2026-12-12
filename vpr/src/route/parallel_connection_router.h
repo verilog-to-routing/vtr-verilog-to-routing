@@ -1,5 +1,6 @@
 #pragma once
 
+#include <limits>
 #include "connection_router.h"
 
 #include "multi_queue_d_ary_heap.h"
@@ -436,6 +437,24 @@ class ParallelConnectionRouter : public ConnectionRouter<MultiQueueDAryHeap<Heap
         RRNodeId target_node,
         const t_conn_cost_params& cost_params,
         const t_bb& net_bb) final;
+
+    /**
+     * @brief Makes a route tree node unreachable for the next path search
+     * @note Every path that reaches a node is pruned unless its backward cost is lower than
+     * the best one recorded for the node, so -infinity prunes them all. The node goes on the
+     * modified list, hence reset_path_costs() restores it once the connection is routed.
+     * @param inode RR node of the route tree node to block
+     */
+    void block_route_tree_node(RRNodeId inode) final {
+        constexpr float BLOCKED_COST = -std::numeric_limits<float>::infinity();
+        if (this->rr_node_route_inf_[inode].backward_path_cost == BLOCKED_COST) {
+            return; // Already blocked for this search
+        }
+        add_to_mod_list(inode, 0 /*main thread*/);
+        this->rr_node_route_inf_[inode].path_cost = BLOCKED_COST;
+        this->rr_node_route_inf_[inode].backward_path_cost = BLOCKED_COST;
+        this->rr_node_route_inf_[inode].prev_edge = RREdgeId::INVALID();
+    }
 
     /**
      * @brief [Not supported] Finds shortest paths from current heap to all nodes in the RR graph

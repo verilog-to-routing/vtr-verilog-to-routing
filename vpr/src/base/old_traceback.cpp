@@ -38,7 +38,7 @@ void TracebackCompat::traceback_to_route_tree_x(t_trace* trace, RouteTree& tree,
     new_node->C_downstream = std::numeric_limits<float>::quiet_NaN();
     new_node->Tdel = std::numeric_limits<float>::quiet_NaN();
     e_rr_type node_type = rr_graph.node_type(inode);
-    if (node_type == e_rr_type::IPIN || node_type == e_rr_type::SINK)
+    if (node_type == e_rr_type::IPIN || node_type == e_rr_type::SINK || is_color_mux_driver_opin(rr_graph, inode))
         new_node->re_expand = false;
     else
         new_node->re_expand = true;

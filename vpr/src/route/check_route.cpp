@@ -177,6 +177,24 @@ void check_route(const Netlist<>& net_list,
                 check_sink(net_list, inode, net_pin_index, net_id, pin_done.get());
                 num_sinks += 1;
             }
+
+            // An OPIN that drives color MUXes is an output queue, which sends on a single
+            // color: the net may leave it through one MUX only.
+            if (rr_graph.node_type(inode) == e_rr_type::OPIN) {
+                int num_mux_children = 0;
+                for (const RouteTreeNode& child : rt_node.child_nodes()) {
+                    if (rr_graph.node_type(child.inode) == e_rr_type::MUX) {
+                        num_mux_children++;
+                    }
+                }
+                if (num_mux_children > 1) {
+                    VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
+                                    "in check_route: net %zu (%s) leaves an output pin through %d color MUXes (at most 1 is legal):\n"
+                                    "  %s\n",
+                                    size_t(net_id), net_list.net_name(net_id).c_str(), num_mux_children,
+                                    describe_rr_node(rr_graph, device_ctx.grid, device_ctx.rr_indexed_data, inode, is_flat).c_str());
+                }
+            }
         }
 
         if (num_sinks != net_list.net_sinks(net_id).size()) {

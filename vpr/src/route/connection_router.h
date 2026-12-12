@@ -247,6 +247,18 @@ class ConnectionRouter : public ConnectionRouterInterface {
         const t_bb& net_bb) = 0;
 
     /**
+     * @brief Makes a node of the current route tree unreachable for the path search that is
+     * about to start, so that no new branch can pass through it or attach to it.
+     * @note Used for route tree nodes that are not put on the heap but could still be reached
+     * through an edge from another route tree node (output queue pins that already drive a
+     * color MUX, see is_color_mux_driver_opin()). The node's path costs are set to -infinity,
+     * which prunes every path that reaches it, and it is recorded as modified so that
+     * reset_path_costs() restores it afterwards.
+     * @param inode RR node of the route tree node to block
+     */
+    virtual void block_route_tree_node(RRNodeId inode) = 0;
+
+    /**
      * @brief Calculates the cost of reaching to_node
      * @param to Neighbor node to calculate costs before being expanded
      * @param cost_params Cost function parameters

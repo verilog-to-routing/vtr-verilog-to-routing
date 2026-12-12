@@ -386,6 +386,13 @@ void ConnectionRouter<Heap>::add_route_tree_to_heap(
     // IPINs and SINKS are not re_expanded
     if (rt_node.re_expand) {
         add_route_tree_node_to_heap(rt_node, target_node, cost_params, net_bb);
+    } else if (is_color_mux_driver_opin(*rr_graph_, rt_node.inode)) {
+        // An output queue pin that is already in the route tree drives its one color MUX.
+        // Not putting it on the heap is not enough: its parent (e.g. the intra-cluster
+        // output pin) is on the heap and has an edge to it, so the search could reach it
+        // again and leave through another MUX, and the new branch would then be attached
+        // under this OPIN. Make it unreachable for this search.
+        block_route_tree_node(rt_node.inode);
     }
 
     for (const RouteTreeNode& child_node : rt_node.child_nodes()) {
@@ -471,8 +478,14 @@ t_bb ConnectionRouter<Heap>::add_high_fanout_route_tree_to_heap(
             if (bin_y > spatial_rt_lookup.dim_size(1) - 1) continue; //Out of range
 
             for (const RouteTreeNode& rt_node : spatial_rt_lookup[bin_x][bin_y]) {
-                if (!rt_node.re_expand) // Some nodes (like IPINs) shouldn't be re-expanded
+                if (!rt_node.re_expand) { // Some nodes (like IPINs) shouldn't be re-expanded
+                    // Output queue pins must not be routed through either. Anything in the
+                    // tree that has an edge to such a pin is in the same tile, hence in the
+                    // same bin, so the pin is always blocked when its parent is on the heap.
+                    if (is_color_mux_driver_opin(*rr_graph_, rt_node.inode))
+                        block_route_tree_node(rt_node.inode);
                     continue;
+                }
                 RRNodeId rr_node_to_add = rt_node.inode;
 
                 /* Flat router: don't go into clusters other than the target one */
