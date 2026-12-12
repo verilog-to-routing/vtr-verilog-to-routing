@@ -16,6 +16,7 @@
 #include <string>
 #include <tuple>
 #include <vector>
+#include <cstring>
 #include "atom_lookup.h"
 #include "atom_netlist.h"
 #include "cluster_placement.h"

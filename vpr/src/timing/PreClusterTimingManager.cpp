@@ -23,6 +23,8 @@
 #include "vpr_types.h"
 #include "vtr_assert.h"
 #include "vtr_time.h"
+#include "globals.h"
+#include "timing_util.h"
 
 /**
  * Since the parameters of a switch may change as a function of its fanin,

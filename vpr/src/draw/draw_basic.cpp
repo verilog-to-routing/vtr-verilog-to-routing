@@ -25,6 +25,7 @@
 #include "draw_global.h"
 #include "move_utils.h"
 #include "route_export.h"
+#include "route_common.h"
 #include "tatum/report/TimingPathCollector.hpp"
 #include "partial_placement.h"
 

@@ -498,6 +498,18 @@ static int get_opin_direct_connections(RRGraphBuilder& rr_graph_builder,
                 if (clb_to_clb_directs[i].to_clb_type == target_type
                     && z + directs[i].sub_tile_offset < int(target_type->capacity)
                     && z + directs[i].sub_tile_offset >= 0) {
+                    // Skip links removed by a <direct_cut>. The cut is checked between the root
+                    // locations of the driving and receiving tiles (cuts never pass through a tile).
+                    if (device_ctx.grid.has_direct_cuts()) {
+                        t_physical_tile_loc from_root = device_ctx.grid.get_root_location({x, y, layer});
+                        t_physical_tile_loc to_root = device_ctx.grid.get_root_location({x + directs[i].x_offset,
+                                                                                         y + directs[i].y_offset,
+                                                                                         layer});
+                        if (device_ctx.grid.is_direct_link_cut(i, from_root, to_root)) {
+                            continue;
+                        }
+                    }
+
                     // Compute index of opin with regards to given pins
                     int max_index, min_index;
                     bool swap = false;

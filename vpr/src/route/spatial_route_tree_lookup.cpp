@@ -2,6 +2,7 @@
 
 #include "globals.h"
 #include "routing_netlist.h"
+#include "route_tree.h"
 
 SpatialRouteTreeLookup build_route_tree_spatial_lookup(const RoutingNetlist& net_list,
                                                        const vtr::vector<RoutingNetId, t_bb>& net_bound_box,

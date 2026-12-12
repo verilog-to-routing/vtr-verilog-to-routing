@@ -4,6 +4,7 @@
 #include "globals.h"
 #include "grid_block.h"
 #include "vtr_assert.h"
+#include "blk_loc_registry.h"
 
 #include <algorithm>
 

@@ -10,6 +10,7 @@
 #include "physical_types_util.h"
 #include "placer_state.h"
 #include "vpr_error.h"
+#include "vpr_utils.h"
 
 /**
  * @brief Returns the delay of one point to point connection.

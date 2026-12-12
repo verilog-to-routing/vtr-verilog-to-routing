@@ -15,6 +15,7 @@
 #include "physical_types_util.h"
 #include "place_macro.h"
 #include "placer_state.h"
+#include "globals.h"
 
 #ifndef NO_GRAPHICS
 #include "draw_global.h"

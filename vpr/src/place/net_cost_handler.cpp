@@ -344,16 +344,6 @@ void NetCostHandler::update_net_info_on_pin_move_(const PlaceDelayModel* delay_m
     VTR_ASSERT_SAFE_MSG(net_id,
                         "Only valid nets should be found in compressed netlist block pins");
 
-    if (cluster_ctx.clb_nlist.net_is_ignored(net_id)) {
-        //TODO: Do we require anything special here for global nets?
-        //"Global nets are assumed to span the whole chip, and do not effect costs."
-        return;
-    }
-
-    if (cluster_ctx.clb_nlist.pin_is_ignored(pin_id)) {
-        return;
-    }
-
     // Record effected nets
     record_affected_net_(net_id);
 
@@ -922,8 +912,8 @@ bool NetCostHandler::find_affected_nets_and_update_costs(const PlaceDelayModel* 
         std::vector<ClusterPinId>& affected_pins = blocks_affected.affected_pins;
         ClusterBlockId blk_id = moving_block.block_num;
 
-        // Go through all the pins in the moved block.
-        for (ClusterPinId blk_pin : clb_nlist.block_pins(blk_id)) {
+        // Go through the pins of the moved block whose connections are not ignored.
+        for (ClusterPinId blk_pin : clb_nlist.block_non_ignored_pins(blk_id)) {
             // Abandon the update if the caller no longer needs this evaluation.
             // A subsequent revert restores everything.
             if (cancel_token.cancelled()) {

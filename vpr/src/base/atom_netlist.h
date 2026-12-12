@@ -67,6 +67,7 @@
 
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "vtr_logic.h"
 #include "vtr_vector_map.h"

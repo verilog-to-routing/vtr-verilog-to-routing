@@ -25,6 +25,7 @@
 #include "vpr_error.h"
 #include "physical_types.h"
 #include "echo_files.h"
+#include "device_grid.h"
 
 /**
  * @brief Determines whether a cluster net is driven by a constant generator (e.g. gnd/vcc).
@@ -194,6 +195,16 @@ PlaceMacros::PlaceMacros(const std::vector<t_direct_inf>& directs,
             pl_macros_[imacro].members[imember].offset.sub_tile = directs[pl_macro_idirect[imacro]].sub_tile_offset;
             pl_macros_[imacro].members[imember].blk_index = pl_macro_member_blk_num[imacro][imember];
         }
+
+        // Record the direct link from each member to the next, so that placement can reject
+        // positions where a <direct_cut> splits the macro.
+        for (size_t imember = 0; imember + 1 < pl_macros_[imacro].members.size(); imember++) {
+            const t_pl_macro_direct_link direct_link{
+                .from_member_idx = imember,
+                .to_member_idx = imember + 1,
+                .direct_idx = pl_macro_idirect[imacro]};
+            pl_macros_[imacro].direct_links.push_back(direct_link);
+        }
     }
 
     append_relative_placement_macros_(relative_macros, clb_nlist, atom_lookup);
@@ -253,29 +264,48 @@ struct t_macro_offset_conflict {
 static std::optional<t_macro_offset_conflict> merge_macros(t_pl_macro& into,
                                                            const t_pl_macro& from,
                                                            ClusterBlockId shared_clb_id) {
-    std::unordered_map<ClusterBlockId, t_pl_offset> into_offset_of_cluster;
-    for (const t_pl_macro_member& member : into.members) {
-        into_offset_of_cluster.emplace(member.blk_index, member.offset);
+    // The index in into.members of each cluster of `into`
+    std::unordered_map<ClusterBlockId, size_t> into_member_idx_of_cluster;
+    for (size_t iinto = 0; iinto < into.members.size(); iinto++) {
+        into_member_idx_of_cluster.emplace(into.members[iinto].blk_index, iinto);
     }
 
     // Rebase the offsets of `from` onto the head of `into` through the shared cluster
-    auto into_shared_it = into_offset_of_cluster.find(shared_clb_id);
+    auto into_shared_it = into_member_idx_of_cluster.find(shared_clb_id);
     auto from_shared_it = std::ranges::find(from.members, shared_clb_id, &t_pl_macro_member::blk_index);
-    VTR_ASSERT(into_shared_it != into_offset_of_cluster.end() && from_shared_it != from.members.end());
-    t_pl_offset base = into_shared_it->second - from_shared_it->offset;
+    VTR_ASSERT(into_shared_it != into_member_idx_of_cluster.end() && from_shared_it != from.members.end());
+    t_pl_offset base = into.members[into_shared_it->second].offset - from_shared_it->offset;
 
+    // The index in into.members (once merged) of each member of `from`
+    std::vector<size_t> into_member_idx_of_from_member(from.members.size());
     std::vector<t_pl_macro_member> new_members;
-    for (const t_pl_macro_member& from_member : from.members) {
+    for (size_t ifrom = 0; ifrom < from.members.size(); ifrom++) {
+        const t_pl_macro_member& from_member = from.members[ifrom];
         t_pl_offset offset = base + from_member.offset;
-        auto into_it = into_offset_of_cluster.find(from_member.blk_index);
-        if (into_it == into_offset_of_cluster.end()) {
+        auto into_it = into_member_idx_of_cluster.find(from_member.blk_index);
+        if (into_it == into_member_idx_of_cluster.end()) {
+            into_member_idx_of_from_member[ifrom] = into.members.size() + new_members.size();
             new_members.push_back({from_member.blk_index, offset});
-        } else if (into_it->second != offset) {
-            return t_macro_offset_conflict{from_member.blk_index, into_it->second, offset};
+        } else {
+            const t_pl_offset into_offset = into.members[into_it->second].offset;
+            if (into_offset != offset) {
+                return t_macro_offset_conflict{from_member.blk_index, into_offset, offset};
+            }
+            into_member_idx_of_from_member[ifrom] = into_it->second;
         }
     }
 
     into.members.insert(into.members.end(), new_members.begin(), new_members.end());
+
+    // Keep the direct links of the absorbed chain, re-indexed onto the members of the merged
+    // macro, so that it is still never placed across a <direct_cut> of the chain's direct
+    for (const t_pl_macro_direct_link& link : from.direct_links) {
+        const t_pl_macro_direct_link merged_link{
+            .from_member_idx = into_member_idx_of_from_member[link.from_member_idx],
+            .to_member_idx = into_member_idx_of_from_member[link.to_member_idx],
+            .direct_idx = link.direct_idx};
+        into.direct_links.push_back(merged_link);
+    }
     return std::nullopt;
 }
 
@@ -979,4 +1009,22 @@ static void validate_macros(const std::vector<t_pl_macro>& macros,
             VPR_FATAL_ERROR(VPR_ERROR_PLACE, msg.str().c_str());
         }
     }
+}
+
+bool macro_spans_direct_cut(const t_pl_macro& pl_macro, const t_pl_loc& head_pos, const DeviceGrid& grid) {
+    if (!grid.has_direct_cuts()) {
+        return false;
+    }
+
+    for (const t_pl_macro_direct_link& link : pl_macro.direct_links) {
+        VTR_ASSERT_SAFE(link.from_member_idx < pl_macro.members.size() && link.to_member_idx < pl_macro.members.size());
+        t_pl_loc from_pos = head_pos + pl_macro.members[link.from_member_idx].offset;
+        t_pl_loc to_pos = head_pos + pl_macro.members[link.to_member_idx].offset;
+        if (grid.is_direct_link_cut(link.direct_idx,
+                                    {from_pos.x, from_pos.y, from_pos.layer},
+                                    {to_pos.x, to_pos.y, to_pos.layer})) {
+            return true;
+        }
+    }
+    return false;
 }

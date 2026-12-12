@@ -1,0 +1,311 @@
+<!--
+  Test architecture for <direct_cut> (vtr_reg_strong/strong_direct_cut*), derived from
+  soft_fpu_arch_timing_chain.xml. The clb tile is two grid rows high and the carry chain
+  direct 'adder_carry' has a y_offset of -2, so links span more than one row and the
+  separation rule for offsets larger than one is exercised.
+
+  Layouts (all fixed layouts have 8 columns of 12 clb, rows 1-24, with io on the perimeter):
+    - auto_layout:       carry chains cut every 8 rows.
+    - direct_cut_8:      carry chains cut between rows 8/9, 16/17 and 24/25: uncut spans of 4 clb.
+                         microbenchmarks/adder_chains.blif (20 chains of 3 clb) fits.
+    - direct_cut_4:      carry chains cut every 4 rows: uncut spans of 2 clb. The 3-clb chains of
+                         adder_chains.blif cannot be placed, which VPR reports before placement.
+    - interposer_cut_4:  the same spans as direct_cut_4, made by interposer cuts instead.
+  Cut positions are even so that they lie on the boundaries of the two-row clb tiles.
+-->
+<!-- Use Virtex II-like architecture  N04K04L04.FC15FO25.AREA1DELAY1.CMOS130NM.BPTM     Width = 72 
+  Assume adder delay == LUT delay
+  Assume Carry delay = Stratix IV carry delay * 3 (130nm/40nm is approximately 3, so linear scaling -> delay is 3x more)
+-->
+<architecture>
+  <!-- ODIN II specific config -->
+  <models>
+    <model name="adder">
+      <input_ports>
+        <port name="a" combinational_sink_ports="sumout cout"/>
+        <port name="b" combinational_sink_ports="sumout cout"/>
+        <port name="cin" combinational_sink_ports="sumout cout"/>
+      </input_ports>
+      <output_ports>
+        <port name="cout"/>
+        <port name="sumout"/>
+      </output_ports>
+    </model>
+  </models>
+  <tiles>
+    <tile name="clb" height="2">
+      <sub_tile name="clb">
+        <equivalent_sites>
+          <site pb_type="clb" pin_mapping="direct"/>
+        </equivalent_sites>
+        <input name="I" num_pins="10" equivalent="full"/>
+        <input name="cin" num_pins="1" equivalent="none"/>
+        <output name="O" num_pins="4" equivalent="none"/>
+        <output name="cout" num_pins="1" equivalent="none"/>
+        <clock name="clk" num_pins="1"/>
+        <fc in_type="frac" in_val="0.15" out_type="frac" out_val="0.25">
+          <!-- carry chain links across logic blocks should have no access to general routing -->
+          <fc_override port_name="cin" fc_type="frac" fc_val="0"/>
+          <fc_override port_name="cout" fc_type="frac" fc_val="0"/>
+        </fc>
+        <pinlocations pattern="spread"/>
+      </sub_tile>
+    </tile>
+    <tile name="io">
+      <sub_tile name="io" capacity="3">
+        <equivalent_sites>
+          <site pb_type="io" pin_mapping="direct"/>
+        </equivalent_sites>
+        <input name="outpad" num_pins="1"/>
+        <output name="inpad" num_pins="1"/>
+        <clock name="clock" num_pins="1"/>
+        <fc in_type="frac" in_val="1.00" out_type="frac" out_val="0.25"/>
+        <pinlocations pattern="custom">
+          <loc side="left">io.outpad io.inpad io.clock</loc>
+          <loc side="top">io.outpad io.inpad io.clock</loc>
+          <loc side="right">io.outpad io.inpad io.clock</loc>
+          <loc side="bottom">io.outpad io.inpad io.clock</loc>
+        </pinlocations>
+      </sub_tile>
+    </tile>
+  </tiles>
+  <!-- ODIN II specific config ends -->
+  <!-- Physical descriptions begin (area optimized for N8-K6-L4 -->
+  <layout>
+    <auto_layout aspect_ratio="1.0">
+      <!--Perimeter of 'io' blocks with 'EMPTY' blocks at corners-->
+      <perimeter type="io" priority="100"/>
+      <corners type="EMPTY" priority="101"/>
+      <!--Fill with 'clb', starting just above the bottom row so that the two-row tiles line up with the perimeter-->
+      <col type="clb" startx="1" starty="1" repeatx="1" priority="10"/>
+      <!--Carry chains stop every 8 rows (between rows 8/9, 16/17, ...)-->
+      <direct_cut directs="adder_carry" y="8" repeat="8"/>
+    </auto_layout>
+    <!--Uncut spans of 4 clb: chains of up to 4 clb can be placed-->
+    <fixed_layout name="direct_cut_8" width="10" height="26">
+      <perimeter type="io" priority="100"/>
+      <corners type="EMPTY" priority="101"/>
+      <col type="clb" startx="1" starty="1" repeatx="1" priority="10"/>
+      <direct_cut directs="adder_carry" y="8" repeat="8"/>
+    </fixed_layout>
+    <!--Uncut spans of 2 clb: chains of 3 clb cannot be placed-->
+    <fixed_layout name="direct_cut_4" width="10" height="26">
+      <perimeter type="io" priority="100"/>
+      <corners type="EMPTY" priority="101"/>
+      <col type="clb" startx="1" starty="1" repeatx="1" priority="10"/>
+      <direct_cut directs="adder_carry" y="4" repeat="4"/>
+    </fixed_layout>
+    <!--Dies of 2 clb rows: chains of 3 clb cannot be placed within one die-->
+    <fixed_layout name="interposer_cut_4" width="10" height="26">
+      <perimeter type="io" priority="100"/>
+      <corners type="EMPTY" priority="101"/>
+      <col type="clb" startx="1" starty="1" repeatx="1" priority="10"/>
+      <interposer_cut y="4"/>
+      <interposer_cut y="8"/>
+      <interposer_cut y="12"/>
+      <interposer_cut y="16"/>
+      <interposer_cut y="20"/>
+    </fixed_layout>
+  </layout>
+  <device>
+    <sizing R_minW_nmos="2800.310059" R_minW_pmos="7077.009766"/>
+    <area grid_logic_tile_area="2292.209961"/>
+    <chan_width_distr>
+      <x distr="uniform" peak="1.000000"/>
+      <y distr="uniform" peak="1.000000"/>
+    </chan_width_distr>
+    <switch_block type="wilton" fs="3"/>
+    <connection_block input_switch_name="ipin_cblock"/>
+  </device>
+  <switchlist>
+    <switch type="mux" name="0" R="0.000000" Cin="0.000000e+00" Cout="0.000000e+00" Tdel="1.102000e-10" mux_trans_size="1.214940" buf_size="11.910600"/>
+    <!--switch ipin_cblock resistance set to yeild for 4x minimum drive strength buffer-->
+    <switch type="mux" name="ipin_cblock" R="700.07751475" Cout="0." Cin="0.000000e+00" Tdel="8.607000e-11" mux_trans_size="1.221260" buf_size="auto"/>
+  </switchlist>
+  <segmentlist>
+    <segment freq="1.000000" length="4" type="unidir" Rmetal="0.000000" Cmetal="0.000000e+00">
+      <mux name="0"/>
+      <sb type="pattern">1 1 1 1 1</sb>
+      <cb type="pattern">1 1 1 1</cb>
+    </segment>
+  </segmentlist>
+  <directlist>
+    <direct name="adder_carry" from_pin="clb.cout" to_pin="clb.cin" x_offset="0" y_offset="-2" z_offset="0"/>
+  </directlist>
+  <complexblocklist>
+    <!-- Capacity is a unique property of I/Os, it is the maximum number of I/Os that can be placed at the same (X,Y) location on the FPGA -->
+    <pb_type name="io">
+      <input name="outpad" num_pins="1"/>
+      <output name="inpad" num_pins="1"/>
+      <clock name="clock" num_pins="1"/>
+      <!-- IOs can operate as either inputs or outputs -->
+      <mode name="inpad">
+        <pb_type name="inpad" blif_model=".input" num_pb="1">
+          <output name="inpad" num_pins="1"/>
+        </pb_type>
+        <interconnect>
+          <direct name="inpad" input="inpad.inpad" output="io.inpad">
+            <delay_constant max="9.762000e-11" in_port="inpad.inpad" out_port="io.inpad"/>
+          </direct>
+        </interconnect>
+      </mode>
+      <mode name="outpad">
+        <pb_type name="outpad" blif_model=".output" num_pb="1">
+          <input name="outpad" num_pins="1"/>
+        </pb_type>
+        <interconnect>
+          <direct name="outpad" input="io.outpad" output="outpad.outpad">
+            <delay_constant max="2.700000e-11" in_port="io.outpad" out_port="outpad.outpad"/>
+          </direct>
+        </interconnect>
+      </mode>
+      <!-- IOs go on the periphery of the FPGA, for consistency, 
+          make it physically equivalent on all sides so that only one definition of I/Os is needed.
+          If I do not make a physically equivalent definition, then I need to define 4 different I/Os, one for each side of the FPGA
+        -->
+    </pb_type>
+    <!-- Describe general-purpose complex block -->
+    <pb_type name="clb">
+      <input name="I" num_pins="10" equivalent="full"/>
+      <input name="cin" num_pins="1" equivalent="none"/>
+      <output name="O" num_pins="4" equivalent="none"/>
+      <output name="cout" num_pins="1" equivalent="none"/>
+      <clock name="clk" num_pins="1"/>
+      <mode name="logic">
+        <pb_type name="ble" num_pb="4">
+          <input name="in" num_pins="4"/>
+          <input name="cin" num_pins="1"/>
+          <output name="out" num_pins="1"/>
+          <output name="cout" num_pins="1"/>
+          <clock name="clk" num_pins="1"/>
+          <pb_type name="soft_logic" num_pb="1">
+            <input name="in" num_pins="4"/>
+            <input name="cin" num_pins="1"/>
+            <output name="cout" num_pins="1"/>
+            <output name="out" num_pins="1"/>
+            <mode name="n1_lut4">
+              <pb_type name="lut4" blif_model=".names" num_pb="1" class="lut">
+                <input name="in" num_pins="4" port_class="lut_in"/>
+                <output name="out" num_pins="1" port_class="lut_out"/>
+                <!-- LUT timing using delay matrix -->
+                <delay_matrix type="max" in_port="lut4.in" out_port="lut4.out">
+                    2.581000e-10
+                    2.581000e-10
+                    2.581000e-10
+                    2.581000e-10
+                  </delay_matrix>
+              </pb_type>
+              <interconnect>
+                <direct name="direct1" input="soft_logic.in[3:0]" output="lut4[0:0].in[3:0]"/>
+                <direct name="direct2" input="lut4[0:0].out" output="soft_logic.out[0:0]">
+                  <pack_pattern name="ble" in_port="lut4[0:0].out" out_port="soft_logic.out[0:0]"/>
+                </direct>
+              </interconnect>
+            </mode>
+            <mode name="arithmetic">
+              <pb_type name="arithmetic" num_pb="1">
+                <input name="in" num_pins="3"/>
+                <input name="cin" num_pins="1"/>
+                <output name="out" num_pins="1"/>
+                <output name="cout" num_pins="1"/>
+                <!-- Special dual-LUT mode that drives adder only -->
+                <!-- Linear scaling of 40 nm adder to 130 nm technology -->
+                <pb_type name="lut3" blif_model=".names" num_pb="2" class="lut">
+                  <input name="in" num_pins="3" port_class="lut_in"/>
+                  <output name="out" num_pins="1" port_class="lut_out"/>
+                  <delay_matrix type="max" in_port="lut3.in" out_port="lut3.out">
+                        2.581000e-10
+                        2.581000e-10
+                        2.581000e-10
+                      </delay_matrix>
+                </pb_type>
+                <pb_type name="adder" blif_model=".subckt adder" num_pb="1">
+                  <input name="a" num_pins="1"/>
+                  <input name="b" num_pins="1"/>
+                  <input name="cin" num_pins="1"/>
+                  <output name="cout" num_pins="1"/>
+                  <output name="sumout" num_pins="1"/>
+                  <delay_constant max="1.35e-9" in_port="adder.a" out_port="adder.sumout"/>
+                  <delay_constant max="1.35e-9" in_port="adder.b" out_port="adder.sumout"/>
+                  <delay_constant max="1.35e-9" in_port="adder.cin" out_port="adder.sumout"/>
+                  <delay_constant max="1.35e-9" in_port="adder.a" out_port="adder.cout"/>
+                  <delay_constant max="1.35e-9" in_port="adder.b" out_port="adder.cout"/>
+                  <delay_constant max="0.045e-9" in_port="adder.cin" out_port="adder.cout"/>
+                </pb_type>
+                <interconnect>
+                  <direct name="lut_in1" input="arithmetic.in[2:0]" output="lut3[0:0].in[2:0]"/>
+                  <direct name="lut_in2" input="arithmetic.in[2:0]" output="lut3[1:1].in[2:0]"/>
+                  <direct name="lut_to_add1" input="lut3[0:0].out" output="adder.a">
+                      </direct>
+                  <direct name="lut_to_add2" input="lut3[1:1].out" output="adder.b">
+                      </direct>
+                  <direct name="add_to_ble_out" input="adder.sumout" output="arithmetic.out">
+                    <pack_pattern name="chain" in_port="adder.sumout" out_port="arithmetic.out"/>
+                  </direct>
+                  <direct name="carry_in" input="arithmetic.cin" output="adder.cin">
+                    <pack_pattern name="chain" in_port="arithmetic.cin" out_port="adder.cin"/>
+                  </direct>
+                  <direct name="carry_out" input="adder.cout" output="arithmetic.cout">
+                    <pack_pattern name="chain" in_port="adder.cout" out_port="arithmetic.cout"/>
+                  </direct>
+                </interconnect>
+              </pb_type>
+              <interconnect>
+                <direct name="direct1" input="soft_logic.in[2:0]" output="arithmetic.in"/>
+                <direct name="carry_in" input="soft_logic.cin" output="arithmetic.cin">
+                  <pack_pattern name="chain" in_port="soft_logic.cin" out_port="arithmetic.cin"/>
+                </direct>
+                <direct name="carry_out" input="arithmetic.cout" output="soft_logic.cout">
+                  <pack_pattern name="chain" in_port="arithmetic.cout" out_port="soft_logic.cout"/>
+                </direct>
+                <direct name="direct3" input="arithmetic.out" output="soft_logic.out">
+                  <pack_pattern name="chain" in_port="arithmetic.out" out_port="soft_logic.out"/>
+                </direct>
+              </interconnect>
+            </mode>
+          </pb_type>
+          <pb_type name="ff" blif_model=".latch" num_pb="1" class="flipflop">
+            <input name="D" num_pins="1" port_class="D"/>
+            <output name="Q" num_pins="1" port_class="Q"/>
+            <clock name="clk" num_pins="1" port_class="clock"/>
+            <T_setup value="2.359000e-10" port="ff.D" clock="clk"/>
+            <T_clock_to_Q max="1.508000e-10" port="ff.Q" clock="clk"/>
+          </pb_type>
+          <interconnect>
+            <direct name="direct1" input="soft_logic.out[0:0]" output="ff.D">
+              <pack_pattern name="ble" in_port="soft_logic.out[0:0]" out_port="ff.D"/>
+              <pack_pattern name="chain" in_port="soft_logic.out[0:0]" out_port="ff.D"/>
+            </direct>
+            <direct name="direct2" input="ble.in" output="soft_logic.in"/>
+            <direct name="direct3" input="ble.clk" output="ff.clk"/>
+            <direct name="direct4" input="ble.cin" output="soft_logic.cin">
+              <pack_pattern name="chain" in_port="ble.cin" out_port="soft_logic.cin"/>
+            </direct>
+            <direct name="direct5" input="soft_logic.cout" output="ble.cout">
+              <pack_pattern name="chain" in_port="soft_logic.cout" out_port="ble.cout"/>
+            </direct>
+            <mux name="mux1" input="ff.Q soft_logic.out[0:0]" output="ble.out[0:0]"/>
+          </interconnect>
+        </pb_type>
+        <interconnect>
+          <complete name="complete1" input="clb.I ble[3:0].out" output="ble[3:0].in">
+            <delay_constant max="7.586000e-11" in_port="clb.I" out_port="ble[3:0].in"/>
+            <delay_constant max="7.260000e-11" in_port="ble[3:0].out" out_port="ble[3:0].in"/>
+          </complete>
+          <complete name="complete2" input="clb.clk" output="ble[3:0].clk"/>
+          <direct name="direct1" input="ble[3:0].out" output="clb.O"/>
+          <direct name="direct2" input="ble[2:0].cout" output="ble[3:1].cin">
+            <pack_pattern name="chain" in_port="ble[2:0].cout" out_port="ble[3:1].cin"/>
+          </direct>
+          <direct name="direct3" input="clb.cin" output="ble[0:0].cin">
+            <delay_constant max="0.72e-9" in_port="clb.cin" out_port="ble[0:0].cin"/>
+            <pack_pattern name="chain" in_port="clb.cin" out_port="ble[0:0].cin"/>
+          </direct>
+          <direct name="direct4" input="ble[3:3].cout" output="clb.cout">
+            <pack_pattern name="chain" in_port="ble[3:3].cout" out_port="clb.cout"/>
+          </direct>
+        </interconnect>
+      </mode>
+    </pb_type>
+  </complexblocklist>
+</architecture>

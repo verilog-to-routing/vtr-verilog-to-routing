@@ -6,6 +6,8 @@
 
 #include "read_xml_util.h"
 
+#include <set>
+
 using pugiutil::ReqOpt;
 
 static void process_vib(pugi::xml_node Vib_node, t_arch* arch, const pugiutil::loc_data& loc_data);

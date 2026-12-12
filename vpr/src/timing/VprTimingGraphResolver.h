@@ -4,6 +4,7 @@
 #include "atom_netlist_fwd.h"
 #include "atom_lookup.h"
 #include "AnalysisDelayCalculator.h"
+#include "route_tree_fwd.h"
 
 class BlkLocRegistry;
 class LogicalModels;

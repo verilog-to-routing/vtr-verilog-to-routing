@@ -52,6 +52,8 @@
 #include "draw_noc.h"
 #include "draw_floorplanning.h"
 #include "draw_crit_path.h"
+#include "describe_rr_node.h"
+#include "route_common.h"
 
 #include "ui_setup.h"
 #include "ezgl/qt/render_backend.hpp"

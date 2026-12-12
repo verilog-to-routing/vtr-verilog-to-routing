@@ -30,6 +30,8 @@
 #include "breakpoint.h"
 #include "manual_moves.h"
 
+#include "noc_data_types.h"
+
 #include "ezgl/rectangle.hpp"
 #include "ezgl/color.hpp"
 #include "ezgl/application.hpp"

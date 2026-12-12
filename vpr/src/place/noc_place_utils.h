@@ -3,6 +3,10 @@
 #include <string_view>
 #include "move_utils.h"
 #include "place_util.h"
+#include "noc_data_types.h"
+#include "noc_storage.h"
+#include "noc_traffic_flows.h"
+#include "noc_routing.h"
 
 class PlaceMacros;
 

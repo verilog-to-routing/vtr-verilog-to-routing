@@ -1,6 +1,7 @@
 #include "cluster_util.h"
 #include <algorithm>
 #include <unordered_set>
+#include <cstring>
 
 #include "atom_netlist.h"
 #include "attraction_groups.h"

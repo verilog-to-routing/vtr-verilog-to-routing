@@ -11,6 +11,8 @@
 #include "vpr_utils.h"
 
 #include "NetPinTimingInvalidator.h"
+#include "connection_based_routing_fwd.h"
+#include "route_tree.h"
 
 /** Results from attempting to route a net.
  * success: Could we route it?
