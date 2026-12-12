@@ -3,6 +3,8 @@
 #include "connection_router.h"
 
 #include <algorithm>
+#include <limits>
+#include <vector>
 #include "describe_rr_node.h"
 #include "route_common.h"
 #include "rr_graph_fwd.h"
@@ -533,9 +535,81 @@ t_bb ConnectionRouter<Heap>::add_high_fanout_route_tree_to_heap(
         add_route_tree_to_heap(rt_root, target_node, cost_params, net_bounding_box);
         return net_bounding_box;
     } else {
+        //A message can only be sent from the source tile of the net, so the routing near the target never leads
+        //into the packet network. Add the way in, and stretch the bounding box over the source tile.
+        add_message_entry_to_heap(rt_root, target_node, cost_params, net_bounding_box, highfanout_bb);
         //We found nearby routing, replace original bounding box to be localized around that routing
         adjust_highfanout_bounding_box(highfanout_bb, net_bounding_box);
         return highfanout_bb;
+    }
+}
+
+/* True if inode is a pin of the message output queue, or a pin that drives one: a node from
+ * which a new message can start. */
+inline bool leads_into_message_network(const RRGraphView& rr_graph, RRNodeId inode) {
+    if (is_mp_driver_opin(rr_graph, inode)) {
+        return true;
+    }
+    for (t_edge_size iedge = 0; iedge < rr_graph.num_edges(inode); ++iedge) {
+        if (is_mp_driver_opin(rr_graph, rr_graph.edge_sink_node(inode, iedge))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+template<typename Heap>
+void ConnectionRouter<Heap>::add_message_entry_to_heap(
+    const RouteTreeNode& rt_root,
+    RRNodeId target_node,
+    const t_conn_cost_params& cost_params,
+    const t_bb& net_bounding_box,
+    t_bb& highfanout_bb) {
+    //The SOURCE and the chain of output pins below it are the source block's own pins, all in its tile.
+    //Message-passing nodes already in the tree are never starting points (each message pays its whole
+    //path, see is_no_re_expand_rr_node()), so a new message has to start from one of these.
+    std::vector<const RouteTreeNode*> source_pins;
+    std::vector<const RouteTreeNode*> to_visit{&rt_root};
+    while (!to_visit.empty()) {
+        const RouteTreeNode* rt_node = to_visit.back();
+        to_visit.pop_back();
+        source_pins.push_back(rt_node);
+        for (const RouteTreeNode& child : rt_node->child_nodes()) {
+            if (rr_graph_->node_type(child.inode) == e_rr_type::OPIN) {
+                to_visit.push_back(&child);
+            }
+        }
+    }
+
+    //Nothing to do if the source cannot send messages (e.g. message passing is off): the search is then
+    //exactly the localized one.
+    bool can_send = std::any_of(source_pins.begin(), source_pins.end(), [&](const RouteTreeNode* rt_node) {
+        return leads_into_message_network(*rr_graph_, rt_node->inode);
+    });
+    if (!can_send) {
+        return;
+    }
+
+    for (const RouteTreeNode* rt_node : source_pins) {
+        if (!rt_node->re_expand) {
+            //An output queue pin already drives its one color MUX. Its parent is about to go on the heap,
+            //so it must be blocked, or the search could leave through it on a second color.
+            if (is_color_mux_driver_opin(*rr_graph_, rt_node->inode)) {
+                block_route_tree_node(rt_node->inode);
+            }
+            continue;
+        }
+        //The target's bins may already hold the source tile; do not put a node on the heap twice.
+        if (rr_node_route_inf_[rt_node->inode].path_cost != std::numeric_limits<float>::infinity()) {
+            continue;
+        }
+        if (!inside_bb(rt_node->inode, net_bounding_box)) {
+            continue;
+        }
+        add_route_tree_node_to_heap(*rt_node, target_node, cost_params, net_bounding_box);
+        //The path a message takes, along X and then along Y, stays inside the rectangle spanned by the
+        //source and the target tile, so this box holds it.
+        expand_highfanout_bounding_box(highfanout_bb, net_bounding_box, rt_node->inode, rr_graph_);
     }
 }
 

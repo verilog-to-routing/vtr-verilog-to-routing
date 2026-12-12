@@ -22,13 +22,15 @@ struct t_bottleneck_link;
  * @param index Pointer to the global RR node index counter; incremented as new RR nodes are assigned.
  * @param chan_details_x Channel details describing segment and track properties for CHANX (horizontal) routing tracks.
  * @param chan_details_y Channel details describing segment and track properties for CHANY (vertical) routing tracks.
+ * @param with_mp_nodes Whether every grid tile also gets the message-passing nodes (see rr_graph_mp.h).
  */
 void alloc_and_load_rr_node_indices(RRGraphBuilder& rr_graph_builder,
                                     const t_chan_width& nodes_per_chan,
                                     const DeviceGrid& grid,
                                     int* index,
                                     const t_chan_details& chan_details_x,
-                                    const t_chan_details& chan_details_y);
+                                    const t_chan_details& chan_details_y,
+                                    bool with_mp_nodes);
 
 /**
  * @brief Allocates extra nodes within the RR graph to support 3D custom switch blocks for multi-die FPGAs

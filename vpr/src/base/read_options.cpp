@@ -2928,6 +2928,54 @@ argparse::ArgumentParser create_arg_parser(const std::string& prog_name, t_optio
         .default_value("off")
         .show_in(argparse::ShowIn::HELP_ONLY);
 
+    route_grp.add_argument<bool, ParseOnOff>(args.mp_routing, "--mp_routing")
+        .help(
+            "Adds the message-passing (packet) network of the fabric to the routing resource graph, so that"
+            " a net sink can be reached by a message instead of a static color.\n"
+            "Every grid tile gets six extra MUX-type RR nodes whose ptc numbers follow those of the color"
+            " MUXes (C = route_chan_width / 4): C+0 INJ (a message enters the network at the tile),"
+            " C+1 / C+2 the links leaving the tile toward x+1 / x-1, C+3 / C+4 the links leaving the tile"
+            " toward y+1 / y-1, and C+5 EJ (a message leaves the network at the tile).\n"
+            "The pins of the tile port named 'mp_out' drive INJ and EJ drives the pins of the tile port"
+            " named 'mp_in'. Messages are routed along X first, then along Y, and every sink reached by a"
+            " message pays for its whole path (INJ, one link per tile travelled, EJ), even if it shares"
+            " the path with another sink of the same net.\n"
+            "Edges of the packet network have no delay, so use --max_criticality 0 to let the router"
+            " choose between colors and messages on cost alone.\n"
+            "With 'off' the routing resource graph has no such nodes.")
+        .default_value("off")
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
+    route_grp.add_argument<float>(args.mp_hop_cost, "--mp_hop_cost")
+        .help(
+            "Base cost of a message-passing link node, i.e. the cost of moving a message by one tile."
+            " It is used as given, whatever --base_cost_type is. Only used with --mp_routing on.")
+        .default_value("4.0")
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
+    route_grp.add_argument<float>(args.mp_message_cost, "--mp_message_cost")
+        .help(
+            "Fixed cost of reaching a net sink by a message, on top of the hop costs. Half of it is the"
+            " base cost of the INJ node and half that of the EJ node. It is used as given, whatever"
+            " --base_cost_type is. Only used with --mp_routing on.")
+        .default_value("40.0")
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
+    route_grp.add_argument<int>(args.mp_link_capacity, "--mp_link_capacity")
+        .help(
+            "Number of nets that may send messages over one message-passing link (the capacity of a link"
+            " node), from 1 to 32767. Only used with --mp_routing on.")
+        .default_value("32767")
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
+    route_grp.add_argument<int>(args.mp_endpoint_capacity, "--mp_endpoint_capacity")
+        .help(
+            "Number of nets that may inject messages at one tile, and number of nets whose messages may be"
+            " delivered at one tile (the capacity of the INJ and EJ nodes), from 1 to 32767."
+            " Only used with --mp_routing on.")
+        .default_value("32767")
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
     route_grp.add_argument<bool, ParseOnOff>(args.router_opt_choke_points, "--router_opt_choke_points")
         .help(
             ""

@@ -38,6 +38,7 @@
 #include "rr_node_types.h"
 #include "rr_graph_fwd.h"
 #include "rr_graph_cost.h"
+#include "rr_graph_mp.h"
 #include "rr_graph_type.h"
 
 /*******************************************************************************
@@ -1353,6 +1354,10 @@ struct t_router_opts {
 
     bool flat_routing;
     bool has_choke_point;
+
+    /// Message-passing nodes of the RR graph: whether they exist, their base costs and capacities
+    /// (--mp_routing, --mp_hop_cost, --mp_message_cost, --mp_link_capacity, --mp_endpoint_capacity).
+    t_mp_rr_params mp;
 
     bool with_timing_analysis;
 

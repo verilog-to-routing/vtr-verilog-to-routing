@@ -17,8 +17,9 @@ RouteTreeNode::RouteTreeNode(RRNodeId _inode, RRSwitchId _parent_switch, RouteTr
     const auto& device_ctx = g_vpr_ctx.device();
     const auto& rr_graph = device_ctx.rr_graph;
 
-    // An OPIN that drives color MUXes (an output queue) may only ever have one child
-    re_expand = !is_color_mux_driver_opin(rr_graph, _inode);
+    // An OPIN that drives color MUXes (an output queue) may only ever have one child, and the
+    // nodes of the packet network are paid for again by every sink that is reached by a message
+    re_expand = !is_no_re_expand_rr_node(rr_graph, _inode);
     net_pin_index = UNDEFINED;
     C_downstream = rr_graph.node_C(_inode);
     R_upstream = rr_graph.node_R(_inode);
@@ -574,9 +575,11 @@ RouteTree::add_subtree_from_heap(RTExploredNode* hptr, int target_net_pin_index,
         } else if (node_type == e_rr_type::SINK) {
             new_node->re_expand = false;
             new_node->net_pin_index = target_net_pin_index; // net pin index is invalid for non-SINK nodes
-        } else if (is_color_mux_driver_opin(rr_graph, new_branch_inodes[i])) {
+        } else if (is_no_re_expand_rr_node(rr_graph, new_branch_inodes[i])) {
             // An output queue pin sends on one color only: it already has its single MUX child
             // (the next node of this branch), so later sinks of the net must not branch from it.
+            // A node of the packet network is not a free starting point either: a later sink
+            // that is reached by a message has to pay for its whole path again.
             new_node->re_expand = false;
         } else {
             new_node->re_expand = true;
@@ -638,7 +641,7 @@ void RouteTree::add_non_configurable_nodes(RouteTreeNode* rt_node,
         new_node->net_pin_index = UNDEFINED;
         if (rr_graph.node_type(to_rr_node) == e_rr_type::IPIN && !is_flat) {
             new_node->re_expand = false;
-        } else if (is_color_mux_driver_opin(rr_graph, to_rr_node)) {
+        } else if (is_no_re_expand_rr_node(rr_graph, to_rr_node)) {
             new_node->re_expand = false;
         } else {
             new_node->re_expand = true;

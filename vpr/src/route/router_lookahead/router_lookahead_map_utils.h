@@ -16,6 +16,7 @@
 
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <vector>
 #include <queue>
 #include <unordered_map>
@@ -371,6 +372,37 @@ std::pair<float, float> get_cost_from_src_opin(const std::map<int, util::t_reach
                                                int delta_y,
                                                int to_layer_num,
                                                WireCostFunc wire_cost_func);
+
+/// Cost returned by get_mp_cost_to_target() when no message can get from the node to the target.
+/// Very large, so that the router explores such a node last, but finite.
+constexpr float MP_UNREACHABLE_COST = std::numeric_limits<float>::max() / 1e12;
+
+/**
+ * @brief Congestion cost that a message at @p from_node still has to pay to be delivered to the
+ *        tile of @p target_node.
+ *
+ * Messages are routed along X first, then along Y, so there is exactly one path from a node of
+ * the packet network to a tile, and the cost of the nodes that follow @p from_node on it is known
+ * exactly: one link base cost per link node that is left, plus the base cost of the EJ node
+ * (the estimate ignores congestion on these nodes, as every lookahead does).
+ *
+ *  - from INJ at (x,y) the message needs |tx-x| + |ty-y| link nodes, and at least one;
+ *  - from the link leaving (x,y) toward x+1 the target must be at tx > x, and (tx-x-1) + |ty-y|
+ *    link nodes are left; likewise toward x-1;
+ *  - from the link leaving (x,y) toward y+1 the target must be at tx == x, ty > y, and ty-y-1
+ *    link nodes are left; likewise toward y-1;
+ *  - from EJ nothing is left, and the target must be in this tile;
+ *  - from a pin of the message output queue (an OPIN that drives INJ) the cost is the base cost
+ *    of INJ plus the cost from INJ.
+ *
+ * A target tile without a message input queue cannot be reached by a message at all.
+ *
+ * @return std::nullopt if @p from_node is neither a node of the packet network nor a pin of the
+ *         message output queue. Otherwise the cost, not scaled by the criticality and without
+ *         the cost of getting from the message input queue pin to the sink inside the tile, or
+ *         MP_UNREACHABLE_COST if no message can get from @p from_node to the target.
+ */
+std::optional<float> get_mp_cost_to_target(RRNodeId from_node, RRNodeId target_node);
 
 void dump_readable_router_lookahead_map(const std::string& file_name,
                                         const std::vector<int>& dim_sizes,

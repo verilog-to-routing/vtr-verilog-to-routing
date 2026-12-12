@@ -6,6 +6,7 @@
 #include "check_rr_graph.h"
 
 #include "rr_node.h"
+#include "rr_graph_mp.h"
 #include "physical_types_util.h"
 
 #include "describe_rr_node.h"
@@ -249,6 +250,14 @@ void check_rr_graph(const RRGraphView& rr_graph,
             }
         }
 
+        // Every grid tile gets the message-passing nodes, whether or not its type has the
+        // message queues. In a tile that cannot send messages nothing leads to the INJ node.
+        if (rr_type == e_rr_type::MUX
+            && mp_rr_node_kind(rr_graph, rr_node, num_color_muxes_per_tile(chan_width)) == e_mp_node::INJ
+            && !tile_has_mp_output_queue(type)) {
+            continue;
+        }
+
         if (rr_type != e_rr_type::SOURCE) {
             if (total_edges_to_node[inode] < 1 && !rr_node_is_global_clb_ipin(rr_graph, grid, rr_node)) {
                 /* A global CLB input pin will not have any edges, and neither will  *
@@ -486,6 +495,23 @@ void check_rr_node(const RRGraphView& rr_graph,
             break;
         case e_rr_type::MUX:
             VTR_ASSERT(mux_max_ptc >= 0);
+            if (is_mp_rr_node(rr_graph, rr_node)) {
+                // The message-passing nodes of a tile follow its color MUXes in ptc order, and
+                // their cost index must be the one of their kind (link or INJ/EJ). A color is
+                // used by one net, but the packet network carries the messages of many nets,
+                // so these nodes may have any positive capacity.
+                e_mp_node mp_kind = mp_rr_node_kind(rr_graph, rr_node, mux_max_ptc);
+                if (mp_kind == e_mp_node::NONE || size_t(cost_index) != size_t(mp_node_cost_index(mp_kind))) {
+                    VPR_ERROR(VPR_ERROR_ROUTE,
+                              "in check_rr_node: message-passing inode %d (type %d) had a ptc_num of %d and a cost index of %zu.\n",
+                              inode, rr_type, ptc_num, size_t(cost_index));
+                }
+                if (capacity < 1) {
+                    VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
+                                    "in check_rr_node: message-passing inode %d (type %d) has a capacity of %d.\n", inode, rr_type, capacity);
+                }
+                break;
+            }
             if (ptc_num >= mux_max_ptc) {
                 VPR_ERROR(VPR_ERROR_ROUTE,
                           "in check_rr_node: inode %d (type %d) had a ptc_num of %d.\n", inode, rr_type, ptc_num);

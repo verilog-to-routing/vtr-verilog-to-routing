@@ -8,6 +8,7 @@
 #include "physical_types_util.h"
 #include "rr_graph2.h"
 #include "rr_graph_fwd.h"
+#include "rr_graph_mp.h"
 #include "rr_node_types.h"
 #include "vpr_utils.h"
 
@@ -55,11 +56,13 @@ static void load_chan_rr_indices(const int max_chan_width,
  * @brief Assigns and loads rr_node indices for routing MUX nodes.
  *
  * Each (layer, x, y) location gets max channel width / 4 point MUX nodes. The MUX ptc
- * identifies the color index.
+ * identifies the color index. If @p with_mp_nodes is set, the message-passing nodes of the
+ * location follow, with the ptc numbers after the last color (see rr_graph_mp.h).
  */
 static void load_mux_rr_indices(RRGraphBuilder& rr_graph_builder,
                                 const DeviceGrid& grid,
                                 const t_chan_width& nodes_per_chan,
+                                bool with_mp_nodes,
                                 int* index);
 
 static void add_classes_spatial_lookup(RRGraphBuilder& rr_graph_builder,
@@ -231,8 +234,10 @@ static void load_chan_rr_indices(const int max_chan_width,
 static void load_mux_rr_indices(RRGraphBuilder& rr_graph_builder,
                                 const DeviceGrid& grid,
                                 const t_chan_width& nodes_per_chan,
+                                bool with_mp_nodes,
                                 int* index) {
-    const int num_mux_nodes = nodes_per_chan.max / 4;
+    // The color MUXes of a tile come first (ptc = color), then its message-passing nodes
+    const int num_mux_nodes = num_color_muxes_per_tile(nodes_per_chan) + (with_mp_nodes ? NUM_MP_NODES_PER_TILE : 0);
 
     for (const t_physical_tile_loc& grid_loc : grid.all_locations()) {
         rr_graph_builder.node_lookup().reserve_nodes(grid_loc.layer_num,
@@ -242,13 +247,13 @@ static void load_mux_rr_indices(RRGraphBuilder& rr_graph_builder,
                                                      num_mux_nodes,
                                                      TOTAL_2D_SIDES[0]);
 
-        for (int color = 0; color < num_mux_nodes; color++) {
+        for (int mux_ptc = 0; mux_ptc < num_mux_nodes; mux_ptc++) {
             rr_graph_builder.node_lookup().add_node(RRNodeId(*index),
                                                     grid_loc.layer_num,
                                                     grid_loc.x,
                                                     grid_loc.y,
                                                     e_rr_type::MUX,
-                                                    color,
+                                                    mux_ptc,
                                                     TOTAL_2D_SIDES[0]);
             ++(*index);
         }
@@ -348,7 +353,8 @@ void alloc_and_load_rr_node_indices(RRGraphBuilder& rr_graph_builder,
                                     const DeviceGrid& grid,
                                     int* index,
                                     const t_chan_details& chan_details_x,
-                                    const t_chan_details& chan_details_y) {
+                                    const t_chan_details& chan_details_y,
+                                    bool with_mp_nodes) {
     // Alloc the lookup table
     for (e_rr_type rr_type : RR_TYPES) {
         rr_graph_builder.node_lookup().resize_nodes(grid.get_num_layers(), grid.width(), grid.height(), rr_type, NUM_2D_SIDES);
@@ -357,8 +363,8 @@ void alloc_and_load_rr_node_indices(RRGraphBuilder& rr_graph_builder,
     // Assign indices for block nodes
     load_block_rr_indices(rr_graph_builder, grid, index);
 
-    // Assign indices for color MUX nodes
-    load_mux_rr_indices(rr_graph_builder, grid, nodes_per_chan, index);
+    // Assign indices for color MUX nodes and, if requested, message-passing nodes
+    load_mux_rr_indices(rr_graph_builder, grid, nodes_per_chan, with_mp_nodes, index);
 
     // Load the data for x and y channels
     load_chan_rr_indices(nodes_per_chan.x_max, grid, grid.width(), grid.height(),

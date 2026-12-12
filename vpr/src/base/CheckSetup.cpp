@@ -121,6 +121,24 @@ void CheckSetup(const t_packer_opts& packer_opts,
         }
     }
 
+    if (router_opts.mp.enabled) {
+        // An RR node's capacity is stored in a short
+        constexpr int MAX_RR_NODE_CAPACITY = 32767;
+        if (router_opts.mp.link_capacity < 1 || router_opts.mp.link_capacity > MAX_RR_NODE_CAPACITY
+            || router_opts.mp.endpoint_capacity < 1 || router_opts.mp.endpoint_capacity > MAX_RR_NODE_CAPACITY) {
+            VPR_FATAL_ERROR(VPR_ERROR_OTHER,
+                            "mp_link_capacity and mp_endpoint_capacity must be between 1 and %d.\n", MAX_RR_NODE_CAPACITY);
+        }
+        if (router_opts.mp.hop_cost < 0. || router_opts.mp.message_cost < 0.) {
+            VPR_FATAL_ERROR(VPR_ERROR_OTHER,
+                            "mp_hop_cost and mp_message_cost must not be negative.\n");
+        }
+        if (e_route_type::DETAILED != router_opts.route_type) {
+            VPR_FATAL_ERROR(VPR_ERROR_OTHER,
+                            "mp_routing requires detailed routing.\n");
+        }
+    }
+
     if (e_route_type::DETAILED == router_opts.route_type) {
         if ((chans.chan_x_dist.type != e_stat::UNIFORM)
             || (chans.chan_y_dist.type != e_stat::UNIFORM)) {

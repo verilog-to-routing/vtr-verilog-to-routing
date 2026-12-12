@@ -26,7 +26,8 @@ static void load_rr_indexed_data_base_costs(const RRGraphView& rr_graph,
                                             e_base_cost_type base_cost_type,
                                             const bool echo_enabled,
                                             const char* echo_file_name,
-                                            bool device_model_warnings);
+                                            bool device_model_warnings,
+                                            const t_mp_rr_params& mp_params);
 
 static float get_delay_normalization_fac(const vtr::vector<RRIndexedDataId, t_rr_indexed_data>& rr_indexed_data, const bool echo_enabled, const char* echo_file_name, bool device_model_warnings);
 
@@ -91,7 +92,8 @@ void alloc_and_load_rr_indexed_data(const RRGraphView& rr_graph,
                                     e_base_cost_type base_cost_type,
                                     const bool echo_enabled,
                                     const char* echo_file_name,
-                                    bool device_model_warnings) {
+                                    bool device_model_warnings,
+                                    const t_mp_rr_params& mp_params) {
     const size_t total_num_segment = segment_inf_x.size() + segment_inf_y.size() + segment_inf_z.size();
 
     // CHAX & CHANY segment list sizes may differ, but if we're using uniform channels, they will have equal sizes
@@ -100,10 +102,10 @@ void alloc_and_load_rr_indexed_data(const RRGraphView& rr_graph,
 
     // For rr_types that aren't CHANX/CHANY/CHANZ, base_cost is valid, but most
     // other fields are invalid. For IPINs, the T_linear field is also valid;
-    // all other fields are invalid. For SOURCES, SINKs and OPINs, all fields
-    // other than base_cost are invalid. Mark invalid fields as LIBRRGRAPH_UNDEFINED_VAL
-    // for safety.
-    for (int i = SOURCE_COST_INDEX; i <= IPIN_COST_INDEX; i++) {
+    // all other fields are invalid. For SOURCES, SINKs, OPINs, color MUXes and
+    // message-passing nodes, all fields other than base_cost are invalid.
+    // Mark invalid fields as LIBRRGRAPH_UNDEFINED_VAL for safety.
+    for (int i = SOURCE_COST_INDEX; i < CHANX_COST_INDEX_START; i++) {
         rr_indexed_data[RRIndexedDataId(i)].ortho_cost_index = LIBRRGRAPH_UNDEFINED_VAL;
         rr_indexed_data[RRIndexedDataId(i)].seg_index = LIBRRGRAPH_UNDEFINED_VAL;
         rr_indexed_data[RRIndexedDataId(i)].inv_length = std::numeric_limits<float>::quiet_NaN();;
@@ -163,7 +165,7 @@ void alloc_and_load_rr_indexed_data(const RRGraphView& rr_graph,
 
     fixup_rr_indexed_data_T_values(rr_indexed_data, total_num_segment);
 
-    load_rr_indexed_data_base_costs(rr_graph, rr_indexed_data, base_cost_type, echo_enabled, echo_file_name, device_model_warnings);
+    load_rr_indexed_data_base_costs(rr_graph, rr_indexed_data, base_cost_type, echo_enabled, echo_file_name, device_model_warnings, mp_params);
 
     if (echo_enabled) {
         print_rr_index_info(rr_indexed_data,
@@ -351,7 +353,8 @@ static void load_rr_indexed_data_base_costs(const RRGraphView& rr_graph,
                                             e_base_cost_type base_cost_type,
                                             const bool echo_enabled,
                                             const char* echo_file_name,
-                                            bool device_model_warnings) {
+                                            bool device_model_warnings,
+                                            const t_mp_rr_params& mp_params) {
     // Loads the base_cost member of rr_indexed_data according to the specified base_cost_type.
 
     float delay_normalization_fac;
@@ -372,6 +375,12 @@ static void load_rr_indexed_data_base_costs(const RRGraphView& rr_graph,
     // To make result validation for SPEC easier, we choose all router parameters to result in calculations that fit perfectly in a 24-bit binary mantissa.
     // .875 = 1/2 + 1/4 + 1/8 can be perfectly represented in a binary mantissa with only the first 3 bits set.
     rr_indexed_data[RRIndexedDataId(IPIN_COST_INDEX)].base_cost = 0.875 * delay_normalization_fac;
+
+    // A message costs the same whatever the base cost type is: a fixed part, split evenly
+    // between entering (INJ) and leaving (EJ) the packet network, and one hop cost per link
+    // node, i.e. per tile the message moves. These costs are not normalized to a delay.
+    rr_indexed_data[RRIndexedDataId(MP_LINK_COST_INDEX)].base_cost = mp_params.hop_cost;
+    rr_indexed_data[RRIndexedDataId(MP_ENDPOINT_COST_INDEX)].base_cost = 0.5f * mp_params.message_cost;
 
     auto rr_segment_counts = count_rr_segment_types(rr_graph, rr_indexed_data);
     size_t total_segments = std::accumulate(rr_segment_counts.begin(), rr_segment_counts.end(), 0u);
@@ -806,9 +815,13 @@ static void print_rr_index_info(const vtr::vector<RRIndexedDataId, t_rr_indexed_
             string_stream << cost_index << " OPIN";
         } else if (cost_index == IPIN_COST_INDEX) {
             string_stream << cost_index << " IPIN";
-        } else if (cost_index <= IPIN_COST_INDEX + y_chan_cost_offset) {
+        } else if (cost_index == MP_LINK_COST_INDEX) {
+            string_stream << cost_index << " MP_LINK";
+        } else if (cost_index == MP_ENDPOINT_COST_INDEX) {
+            string_stream << cost_index << " MP_ENDPOINT";
+        } else if (cost_index < CHANX_COST_INDEX_START + y_chan_cost_offset) {
             string_stream << cost_index << " CHANX " << segment_inf[index_data.seg_index].name;
-        } else if (cost_index <= IPIN_COST_INDEX + z_chan_cost_offset){
+        } else if (cost_index < CHANX_COST_INDEX_START + z_chan_cost_offset) {
             string_stream << cost_index << " CHANY " << segment_inf[index_data.seg_index].name;
         } else {
             string_stream << cost_index << " CHANZ " << segment_inf[index_data.seg_index].name;

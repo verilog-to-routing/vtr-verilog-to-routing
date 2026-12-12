@@ -239,6 +239,11 @@ struct t_options {
     argparse::ArgValue<int> reorder_rr_graph_nodes_threshold;
     argparse::ArgValue<int> reorder_rr_graph_nodes_seed;
     argparse::ArgValue<bool> flat_routing;
+    argparse::ArgValue<bool> mp_routing;
+    argparse::ArgValue<float> mp_hop_cost;
+    argparse::ArgValue<float> mp_message_cost;
+    argparse::ArgValue<int> mp_link_capacity;
+    argparse::ArgValue<int> mp_endpoint_capacity;
     argparse::ArgValue<bool> router_opt_choke_points;
     argparse::ArgValue<int> route_verbosity;
     argparse::ArgValue<bool> device_model_warnings;

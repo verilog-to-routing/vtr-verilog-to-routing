@@ -9,6 +9,7 @@
 #include "rr_graph_type.h"
 #include "rr_rc_data.h"
 #include "rr_graph_cost.h"
+#include "rr_graph_mp.h"
 #include "physical_types_util.h"
 #include "vpr_utils.h"
 #include "globals.h"
@@ -103,36 +104,58 @@ void add_pins_rr_graph(RRGraphBuilder& rr_graph_builder,
 
 void add_muxes_rr_graph(RRGraphBuilder& rr_graph_builder,
                         const t_chan_width& nodes_per_chan,
-                        const DeviceGrid& grid) {
+                        const DeviceGrid& grid,
+                        const t_mp_rr_params& mp_params) {
     auto& mutable_device_ctx = g_vpr_ctx.mutable_device();
     const RRSpatialLookup& node_lookup = rr_graph_builder.node_lookup();
-    const int num_mux_nodes = nodes_per_chan.max / 4;
+    const int num_color_muxes = num_color_muxes_per_tile(nodes_per_chan);
+
+    if (mp_params.enabled) {
+        VTR_ASSERT(mp_params.link_capacity >= 1 && mp_params.link_capacity <= std::numeric_limits<short>::max());
+        VTR_ASSERT(mp_params.endpoint_capacity >= 1 && mp_params.endpoint_capacity <= std::numeric_limits<short>::max());
+    }
+
+    // Sets up the point MUX node with ptc number mux_ptc of a grid location
+    auto init_mux_node = [&](const t_physical_tile_loc& grid_loc, int mux_ptc, short capacity, e_cost_indices cost_index) {
+        RRNodeId node_id = node_lookup.find_node(grid_loc.layer_num,
+                                                 grid_loc.x,
+                                                 grid_loc.y,
+                                                 e_rr_type::MUX,
+                                                 mux_ptc,
+                                                 TOTAL_2D_SIDES[0]);
+        VTR_ASSERT(node_id != RRNodeId::INVALID());
+
+        rr_graph_builder.set_node_type(node_id, e_rr_type::MUX);
+        rr_graph_builder.set_node_capacity(node_id, capacity);
+        rr_graph_builder.set_node_cost_index(node_id, RRIndexedDataId(cost_index));
+        rr_graph_builder.set_node_rc_index(node_id, find_create_rr_rc_data(0, 0, mutable_device_ctx.rr_rc_data));
+        rr_graph_builder.set_node_mux_num(node_id, mux_ptc);
+        rr_graph_builder.set_node_coordinates(node_id,
+                                              grid_loc.x,
+                                              grid_loc.y,
+                                              grid_loc.x,
+                                              grid_loc.y);
+        rr_graph_builder.set_node_layer(node_id, grid_loc.layer_num, grid_loc.layer_num);
+    };
 
     for (const t_physical_tile_loc& grid_loc : grid.all_locations()) {
         VTR_ASSERT(grid_loc.x <= std::numeric_limits<short>::max()
                    && grid_loc.y <= std::numeric_limits<short>::max()
                    && grid_loc.layer_num <= std::numeric_limits<short>::max());
 
-        for (int color = 0; color < num_mux_nodes; color++) {
-            RRNodeId node_id = node_lookup.find_node(grid_loc.layer_num,
-                                                     grid_loc.x,
-                                                     grid_loc.y,
-                                                     e_rr_type::MUX,
-                                                     color,
-                                                     TOTAL_2D_SIDES[0]);
-            VTR_ASSERT(node_id != RRNodeId::INVALID());
+        // A color carries one net through a tile
+        for (int color = 0; color < num_color_muxes; color++) {
+            init_mux_node(grid_loc, color, 1, MUX_COST_INDEX);
+        }
 
-            rr_graph_builder.set_node_type(node_id, e_rr_type::MUX);
-            rr_graph_builder.set_node_capacity(node_id, 1);
-            rr_graph_builder.set_node_cost_index(node_id, RRIndexedDataId(MUX_COST_INDEX));
-            rr_graph_builder.set_node_rc_index(node_id, find_create_rr_rc_data(0, 0, mutable_device_ctx.rr_rc_data));
-            rr_graph_builder.set_node_mux_num(node_id, color);
-            rr_graph_builder.set_node_coordinates(node_id,
-                                                  grid_loc.x,
-                                                  grid_loc.y,
-                                                  grid_loc.x,
-                                                  grid_loc.y);
-            rr_graph_builder.set_node_layer(node_id, grid_loc.layer_num, grid_loc.layer_num);
+        // The packet network carries the messages of many nets: its nodes follow the colors
+        // in ptc order and get their own capacities and cost indices.
+        if (mp_params.enabled) {
+            for (int ikind = 0; ikind < NUM_MP_NODES_PER_TILE; ikind++) {
+                const e_mp_node kind = static_cast<e_mp_node>(ikind);
+                const int capacity = is_mp_link(kind) ? mp_params.link_capacity : mp_params.endpoint_capacity;
+                init_mux_node(grid_loc, num_color_muxes + ikind, (short)capacity, mp_node_cost_index(kind));
+            }
         }
     }
 }
@@ -192,12 +215,10 @@ void connect_opins_muxes_to_ipins(RRGraphBuilder& rr_graph_builder,
                                   bool switches_remapped) {
     const RRSpatialLookup& node_lookup = rr_graph_builder.node_lookup();
 
-    // Names of the tile ports whose pins are fabric queues. Each queue can be bound to any
-    // color, so these pins form a full crossbar with the color MUX nodes of the tile.
-    // Pins of every other port (clocks, and ports that do not go through a color) get no
-    // MUX edges.
-    constexpr std::string_view COLOR_OUTPUT_PORT_NAME = "out";
-    constexpr std::string_view COLOR_INPUT_PORT_NAME = "in";
+    // The pins of the tile ports COLOR_OUTPUT_PORT_NAME / COLOR_INPUT_PORT_NAME are the static
+    // fabric queues. Each queue can be bound to any color, so these pins form a full crossbar
+    // with the color MUX nodes of the tile. Pins of every other port (clocks, the
+    // message-passing queues, and ports that do not go through a color) get no color MUX edges.
 
     for (const t_physical_tile_loc& root_loc : grid.all_locations()) {
         if (!grid.is_root_location(root_loc)) {
@@ -210,12 +231,17 @@ void connect_opins_muxes_to_ipins(RRGraphBuilder& rr_graph_builder,
         std::vector<RRNodeId> ipin_nodes = find_tile_port_pin_nodes(node_lookup, physical_type, root_loc, COLOR_INPUT_PORT_NAME, IN_PORT);
 
         // A pin is connected to the color MUXes of the grid location that the pin itself is at
-        // (for a 1x1 tile that is the root location).
+        // (for a 1x1 tile that is the root location). The message-passing nodes of the location
+        // are MUX nodes too, but a static queue never reaches them.
         auto color_muxes_at_pin = [&](RRNodeId pin_node) {
-            return node_lookup.find_grid_nodes_at_all_sides(rr_graph.node_layer_low(pin_node),
-                                                            rr_graph.node_xlow(pin_node),
-                                                            rr_graph.node_ylow(pin_node),
-                                                            e_rr_type::MUX);
+            std::vector<RRNodeId> mux_nodes = node_lookup.find_grid_nodes_at_all_sides(rr_graph.node_layer_low(pin_node),
+                                                                                      rr_graph.node_xlow(pin_node),
+                                                                                      rr_graph.node_ylow(pin_node),
+                                                                                      e_rr_type::MUX);
+            std::erase_if(mux_nodes, [&](RRNodeId mux_node) {
+                return mux_node == RRNodeId::INVALID() || !is_color_mux_rr_node(rr_graph, mux_node);
+            });
+            return mux_nodes;
         };
 
         for (RRNodeId opin_node : opin_nodes) {
@@ -234,6 +260,93 @@ void connect_opins_muxes_to_ipins(RRGraphBuilder& rr_graph_builder,
                     rr_edges_to_create.emplace_back(mux_node, ipin_node, delayless_switch, switches_remapped);
                 }
             }
+        }
+    }
+}
+
+void connect_mp_nodes(RRGraphBuilder& rr_graph_builder,
+                      const RRGraphView& rr_graph,
+                      const DeviceGrid& grid,
+                      const t_chan_width& nodes_per_chan,
+                      t_rr_edge_info_set& rr_edges_to_create,
+                      const int delayless_switch,
+                      bool switches_remapped) {
+    const RRSpatialLookup& node_lookup = rr_graph_builder.node_lookup();
+    const int num_color_muxes = num_color_muxes_per_tile(nodes_per_chan);
+
+    // The message-passing node of the given kind at a grid location, or INVALID if the location
+    // is outside the grid.
+    auto mp_node_at = [&](int layer, int x, int y, e_mp_node kind) {
+        if (x < 0 || x >= (int)grid.width() || y < 0 || y >= (int)grid.height()) {
+            return RRNodeId::INVALID();
+        }
+        RRNodeId node = node_lookup.find_node(layer, x, y, e_rr_type::MUX,
+                                              num_color_muxes + static_cast<int>(kind),
+                                              TOTAL_2D_SIDES[0]);
+        VTR_ASSERT(node != RRNodeId::INVALID());
+        VTR_ASSERT(mp_rr_node_kind(rr_graph, node, num_color_muxes) == kind);
+        return node;
+    };
+
+    auto add_edge = [&](RRNodeId from_node, RRNodeId to_node) {
+        if (from_node != RRNodeId::INVALID() && to_node != RRNodeId::INVALID()) {
+            rr_edges_to_create.emplace_back(from_node, to_node, delayless_switch, switches_remapped);
+        }
+    };
+
+    for (const t_physical_tile_loc& loc : grid.all_locations()) {
+        const int layer = loc.layer_num;
+        const int x = loc.x;
+        const int y = loc.y;
+
+        // A message that enters the network here may leave the tile in any direction
+        RRNodeId inj_node = mp_node_at(layer, x, y, e_mp_node::INJ);
+        for (e_mp_node link : {e_mp_node::L_XINC, e_mp_node::L_XDEC, e_mp_node::L_YINC, e_mp_node::L_YDEC}) {
+            add_edge(inj_node, mp_node_at(layer, x, y, link));
+        }
+
+        // A message travelling along X arrives in the next tile of its row. There it goes on
+        // along X, turns into the column (in either direction) or is delivered.
+        for (e_mp_node link : {e_mp_node::L_XINC, e_mp_node::L_XDEC}) {
+            const int next_x = (link == e_mp_node::L_XINC) ? x + 1 : x - 1;
+            RRNodeId link_node = mp_node_at(layer, x, y, link);
+            for (e_mp_node next : {link, e_mp_node::L_YINC, e_mp_node::L_YDEC, e_mp_node::EJ}) {
+                add_edge(link_node, mp_node_at(layer, next_x, y, next));
+            }
+        }
+
+        // A message travelling along Y arrives in the next tile of its column. Messages are
+        // routed along X first, so there it can only go on along Y or be delivered.
+        for (e_mp_node link : {e_mp_node::L_YINC, e_mp_node::L_YDEC}) {
+            const int next_y = (link == e_mp_node::L_YINC) ? y + 1 : y - 1;
+            RRNodeId link_node = mp_node_at(layer, x, y, link);
+            for (e_mp_node next : {link, e_mp_node::EJ}) {
+                add_edge(link_node, mp_node_at(layer, x, next_y, next));
+            }
+        }
+
+        // The pins of the message-passing queues. Each pin is connected to the INJ / EJ node of
+        // the grid location that the pin itself is at (for a 1x1 tile that is the root location).
+        if (!grid.is_root_location(loc)) {
+            continue;
+        }
+        t_physical_tile_type_ptr physical_type = grid.get_physical_type(loc);
+
+        for (RRNodeId opin_node : find_tile_port_pin_nodes(node_lookup, physical_type, loc, MP_OUTPUT_PORT_NAME, OUT_PORT)) {
+            VTR_ASSERT(rr_graph.node_type(opin_node) == e_rr_type::OPIN);
+            add_edge(opin_node, mp_node_at(rr_graph.node_layer_low(opin_node),
+                                           rr_graph.node_xlow(opin_node),
+                                           rr_graph.node_ylow(opin_node),
+                                           e_mp_node::INJ));
+        }
+
+        for (RRNodeId ipin_node : find_tile_port_pin_nodes(node_lookup, physical_type, loc, MP_INPUT_PORT_NAME, IN_PORT)) {
+            VTR_ASSERT(rr_graph.node_type(ipin_node) == e_rr_type::IPIN);
+            add_edge(mp_node_at(rr_graph.node_layer_low(ipin_node),
+                                rr_graph.node_xlow(ipin_node),
+                                rr_graph.node_ylow(ipin_node),
+                                e_mp_node::EJ),
+                     ipin_node);
         }
     }
 }

@@ -555,6 +555,11 @@ static void setup_router_opts(const t_options& Options, t_router_opts* RouterOpt
     RouterOpts->max_logged_overused_rr_nodes = Options.max_logged_overused_rr_nodes;
     RouterOpts->generate_rr_node_overuse_report = Options.generate_rr_node_overuse_report;
     RouterOpts->flat_routing = Options.flat_routing;
+    RouterOpts->mp.enabled = Options.mp_routing;
+    RouterOpts->mp.hop_cost = Options.mp_hop_cost;
+    RouterOpts->mp.message_cost = Options.mp_message_cost;
+    RouterOpts->mp.link_capacity = Options.mp_link_capacity;
+    RouterOpts->mp.endpoint_capacity = Options.mp_endpoint_capacity;
     RouterOpts->has_choke_point = Options.router_opt_choke_points;
     RouterOpts->with_timing_analysis = Options.timing_analysis;
 

@@ -183,7 +183,9 @@ void check_route(const Netlist<>& net_list,
             if (rr_graph.node_type(inode) == e_rr_type::OPIN) {
                 int num_mux_children = 0;
                 for (const RouteTreeNode& child : rt_node.child_nodes()) {
-                    if (rr_graph.node_type(child.inode) == e_rr_type::MUX) {
+                    // Only color MUXes count: the INJ node below a pin of the message output
+                    // queue is a MUX node too, but that queue is not bound to a color.
+                    if (is_color_mux_rr_node(rr_graph, child.inode)) {
                         num_mux_children++;
                     }
                 }

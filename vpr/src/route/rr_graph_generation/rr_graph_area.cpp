@@ -378,6 +378,13 @@ static void count_unidir_routing_transistors(std::vector<t_segment_inf>& /*segme
             case e_rr_type::CHANX:
             case e_rr_type::CHANY:
             case e_rr_type::CHANZ:
+                // The nodes of the packet network model the cost of sending messages; they are
+                // not routing multiplexers and take no routing area. All edges into them and
+                // into the message input queue pins start at such a node.
+                if (is_mp_rr_node(rr_graph, from_rr_node)) {
+                    break;
+                }
+
                 num_edges = rr_graph.num_edges(RRNodeId(from_node));
 
                 // Increment number of inputs per cblock if IPIN

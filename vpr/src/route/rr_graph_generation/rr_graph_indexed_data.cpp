@@ -5,7 +5,7 @@ void load_rr_index_segments(const int num_segment) {
     auto& device_ctx = g_vpr_ctx.mutable_device();
     int iseg, i, index;
 
-    for (i = SOURCE_COST_INDEX; i <= IPIN_COST_INDEX; i++) {
+    for (i = SOURCE_COST_INDEX; i < CHANX_COST_INDEX_START; i++) {
         device_ctx.rr_indexed_data[RRIndexedDataId(i)].seg_index = UNDEFINED;
     }
 

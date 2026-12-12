@@ -155,6 +155,7 @@ static std::function<void(t_chan_width*)> alloc_and_load_rr_graph(RRGraphBuilder
                                                                   const std::vector<t_clb_to_clb_directs>& clb_to_clb_directs,
                                                                   bool is_global_graph,
                                                                   const e_clock_modeling clock_modeling,
+                                                                  const t_mp_rr_params& mp_params,
                                                                   const int route_verbosity,
                                                                   bool device_model_warnings);
 
@@ -274,6 +275,7 @@ static void build_rr_graph(e_graph_type graph_type,
                            const float R_minW_pmos,
                            const e_base_cost_type base_cost_type,
                            const e_clock_modeling clock_modeling,
+                           const t_mp_rr_params& mp_params,
                            const std::vector<t_direct_inf>& directs,
                            const std::vector<t_scatter_gather_pattern>& scatter_gather_patterns,
                            const std::vector<t_layer_def>& interposer_inf,
@@ -376,6 +378,7 @@ void create_rr_graph(e_graph_type graph_type,
                                det_routing_arch.R_minW_pmos,
                                router_opts.base_cost_type,
                                router_opts.clock_modeling,
+                               router_opts.mp,
                                directs,
                                device_ctx.arch->scatter_gather_patterns,
                                device_ctx.arch->grid_layout().layers,
@@ -548,6 +551,7 @@ static void build_rr_graph(e_graph_type graph_type,
                            const float R_minW_pmos,
                            const e_base_cost_type base_cost_type,
                            const e_clock_modeling clock_modeling,
+                           const t_mp_rr_params& mp_params,
                            const std::vector<t_direct_inf>& directs,
                            const std::vector<t_scatter_gather_pattern>& scatter_gather_patterns,
                            const std::vector<t_layer_def>& interposer_inf,
@@ -750,7 +754,8 @@ static void build_rr_graph(e_graph_type graph_type,
                                    grid,
                                    &num_rr_nodes,
                                    chan_details_x,
-                                   chan_details_y);
+                                   chan_details_y,
+                                   mp_params.enabled);
 
     size_t expected_node_count = num_rr_nodes;
     if (clock_modeling == DEDICATED_NETWORK) {
@@ -931,6 +936,7 @@ static void build_rr_graph(e_graph_type graph_type,
         clb_to_clb_directs,
         is_global_graph,
         clock_modeling,
+        mp_params,
         route_verbosity,
         device_model_warnings);
 
@@ -977,7 +983,7 @@ static void build_rr_graph(e_graph_type graph_type,
     // Save the channel widths for the newly constructed graph
     device_ctx.chan_width = nodes_per_chan;
 
-    rr_graph_externals(segment_inf, segment_inf_x, segment_inf_y, segment_inf_z, base_cost_type, device_model_warnings);
+    rr_graph_externals(segment_inf, segment_inf_x, segment_inf_y, segment_inf_z, base_cost_type, device_model_warnings, mp_params);
 
     const VibDeviceGrid vib_grid;
     check_rr_graph(device_ctx.rr_graph,
@@ -1110,7 +1116,8 @@ void rr_graph_externals(const std::vector<t_segment_inf>& segment_inf,
                         const std::vector<t_segment_inf>& segment_inf_y,
                         const std::vector<t_segment_inf>& segment_inf_z,
                         e_base_cost_type base_cost_type,
-                        bool device_model_warnings) {
+                        bool device_model_warnings,
+                        const t_mp_rr_params& mp_params) {
     const DeviceContext& device_ctx = g_vpr_ctx.device();
     const RRGraphView& rr_graph = device_ctx.rr_graph;
     const DeviceGrid& grid = device_ctx.grid;
@@ -1120,7 +1127,7 @@ void rr_graph_externals(const std::vector<t_segment_inf>& segment_inf,
     const char* echo_file_name = getEchoFileName(E_ECHO_RR_GRAPH_INDEXED_DATA);
     add_rr_graph_C_from_switches();
     alloc_and_load_rr_indexed_data(rr_graph, grid, segment_inf, segment_inf_x, segment_inf_y, segment_inf_z,
-                                   rr_indexed_data, base_cost_type, echo_enabled, echo_file_name, device_model_warnings);
+                                   rr_indexed_data, base_cost_type, echo_enabled, echo_file_name, device_model_warnings, mp_params);
     //load_rr_index_segments(segment_inf.size());
 }
 
@@ -1351,6 +1358,7 @@ static std::function<void(t_chan_width*)> alloc_and_load_rr_graph(RRGraphBuilder
                                                                   const std::vector<t_clb_to_clb_directs>& clb_to_clb_directs,
                                                                   bool is_global_graph,
                                                                   const e_clock_modeling clock_modeling,
+                                                                  const t_mp_rr_params& mp_params,
                                                                   const int route_verbosity,
                                                                   bool device_model_warnings) {
     // We take special care when creating RR graph edges (there are typically many more
@@ -1378,7 +1386,7 @@ static std::function<void(t_chan_width*)> alloc_and_load_rr_graph(RRGraphBuilder
     int num_edges = 0;
     // Connection SINKS and SOURCES to their pins - Initializing IPINs/OPINs.
 
-    add_muxes_rr_graph(rr_graph_builder, chan_width, grid);
+    add_muxes_rr_graph(rr_graph_builder, chan_width, grid, mp_params);
 
     for (const t_physical_tile_loc& tile_loc : grid.all_locations()) {
         if (grid.is_root_location(tile_loc)) {
@@ -1427,6 +1435,24 @@ static std::function<void(t_chan_width*)> alloc_and_load_rr_graph(RRGraphBuilder
     rr_edges_to_create.clear();
 
     VTR_LOGV(route_verbosity > 1, "OPIN->MUX->IPIN edge count:%d\n", num_edges);
+
+    if (mp_params.enabled) {
+        // The packet network: message queue pins, INJ/EJ and link nodes
+        num_edges = 0;
+        connect_mp_nodes(rr_graph_builder,
+                         rr_graph,
+                         grid,
+                         chan_width,
+                         rr_edges_to_create,
+                         delayless_switch,
+                         switches_remapped);
+        uniquify_edges(rr_edges_to_create);
+        alloc_and_load_edges(rr_graph_builder, rr_edges_to_create);
+        num_edges += rr_edges_to_create.size();
+        rr_edges_to_create.clear();
+
+        VTR_LOGV(route_verbosity > 1, "Message-passing edge count:%d\n", num_edges);
+    }
 
     num_edges = 0;
     int rr_edges_before_directs = 0;

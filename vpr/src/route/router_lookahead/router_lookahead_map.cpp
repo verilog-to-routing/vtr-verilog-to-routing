@@ -192,6 +192,16 @@ float MapLookahead::get_expected_cost(RRNodeId current_node, RRNodeId target_nod
     if (is_flat_) {
         return get_expected_cost_flat_router(current_node, target_node, params, R_upstream);
     } else {
+        // A node of the packet network, or a pin of the message output queue: what the message
+        // still has to pay is known exactly. No wire can be reached from these nodes, so the
+        // wire lookahead below has nothing to say about them.
+        if (from_rr_type == e_rr_type::MUX || from_rr_type == e_rr_type::OPIN) {
+            std::optional<float> mp_cost = util::get_mp_cost_to_target(current_node, target_node);
+            if (mp_cost) {
+                return (*mp_cost >= util::MP_UNREACHABLE_COST) ? *mp_cost : (1. - params.criticality) * (*mp_cost);
+            }
+        }
+
         if (from_rr_type == e_rr_type::CHANX || from_rr_type == e_rr_type::CHANY || from_rr_type == e_rr_type::CHANZ
             || from_rr_type == e_rr_type::SOURCE || from_rr_type == e_rr_type::OPIN) {
             // Get the total cost using the combined delay and congestion costs
@@ -240,6 +250,23 @@ float MapLookahead::get_expected_cost_flat_router(RRNodeId current_node, RRNodeI
         return delay_cost + cong_cost + delay_offset_cost + cong_offset_cost;
     } else if (from_rr_type == e_rr_type::OPIN || from_rr_type == e_rr_type::MUX) {
         if (is_inter_cluster_node(rr_graph, current_node)) {
+            // A node of the packet network, or a pin of the message output queue: the message
+            // has exactly one way to the target tile, so what it still has to pay is known
+            // exactly (INJ if it has not entered the network yet, one hop per link node left,
+            // and EJ). Like every congestion cost it is scaled by (1 - criticality); the edges
+            // of the packet network have no delay. No wire can be reached from these nodes, so
+            // they must not be looked up in the wire lookahead.
+            std::optional<float> mp_cost = util::get_mp_cost_to_target(current_node, target_node);
+            if (mp_cost) {
+                if (*mp_cost >= util::MP_UNREACHABLE_COST) {
+                    return *mp_cost;
+                }
+                cong_cost = (1. - params.criticality) * (*mp_cost);
+                delay_offset_cost = params.criticality * tile_min_cost.at(to_physical_type->index).at(to_node_ptc_num).delay;
+                cong_offset_cost = (1. - params.criticality) * tile_min_cost.at(to_physical_type->index).at(to_node_ptc_num).congestion;
+                return cong_cost + delay_offset_cost + cong_offset_cost;
+            }
+
             // Similar to CHANX and CHANY
             std::tie(delay_cost, cong_cost) = get_expected_delay_and_cong(current_node, target_node, params, R_upstream);
 

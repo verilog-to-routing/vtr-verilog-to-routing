@@ -22,6 +22,7 @@
 #include "vtr_math.h"
 #include "vtr_time.h"
 #include "route_common.h"
+#include "rr_graph_mp.h"
 #include "route_debug.h"
 #include "vtr_util.h"
 
@@ -919,6 +920,81 @@ std::pair<float, float> get_cost_from_src_opin(const std::map<int, util::t_reach
     return std::make_pair(expected_delay_cost, expected_cong_cost);
 }
 
+std::optional<float> get_mp_cost_to_target(RRNodeId from_node, RRNodeId target_node) {
+    const DeviceContext& device_ctx = g_vpr_ctx.device();
+    const RRGraphView& rr_graph = device_ctx.rr_graph;
+
+    // Which node of the packet network the message is at (a pin of the message output queue
+    // has still to enter the network through INJ)
+    e_mp_node kind = e_mp_node::NONE;
+    bool pays_inj = false;
+    e_rr_type from_type = rr_graph.node_type(from_node);
+    if (from_type == e_rr_type::MUX) {
+        kind = mp_rr_node_kind(rr_graph, from_node, num_color_muxes_per_tile(device_ctx.chan_width));
+    } else if (from_type == e_rr_type::OPIN && is_mp_driver_opin(rr_graph, from_node)) {
+        kind = e_mp_node::INJ;
+        pays_inj = true;
+    }
+    if (kind == e_mp_node::NONE) {
+        return std::nullopt;
+    }
+
+    const int x = rr_graph.node_xlow(from_node);
+    const int y = rr_graph.node_ylow(from_node);
+    const int tx = rr_graph.node_xlow(target_node);
+    const int ty = rr_graph.node_ylow(target_node);
+
+    // Number of link nodes after from_node on the way to the target tile, or -1 if the
+    // dimension ordered route of a message at from_node does not lead there
+    int links_left = -1;
+    switch (kind) {
+        case e_mp_node::INJ:
+            links_left = std::abs(tx - x) + std::abs(ty - y);
+            if (links_left == 0) {
+                links_left = -1; // A message always leaves its tile
+            }
+            break;
+        case e_mp_node::L_XINC:
+            if (tx > x) links_left = (tx - x - 1) + std::abs(ty - y);
+            break;
+        case e_mp_node::L_XDEC:
+            if (tx < x) links_left = (x - tx - 1) + std::abs(ty - y);
+            break;
+        case e_mp_node::L_YINC:
+            if (tx == x && ty > y) links_left = ty - y - 1;
+            break;
+        case e_mp_node::L_YDEC:
+            if (tx == x && ty < y) links_left = y - ty - 1;
+            break;
+        case e_mp_node::EJ:
+            if (tx == x && ty == y) links_left = 0;
+            break;
+        default:
+            VTR_ASSERT_MSG(false, "Unexpected message-passing node kind");
+    }
+
+    if (links_left < 0) {
+        return MP_UNREACHABLE_COST;
+    }
+
+    t_physical_tile_type_ptr target_type = device_ctx.grid.get_physical_type({tx, ty, rr_graph.node_layer_low(target_node)});
+    if (!tile_has_mp_input_queue(target_type)) {
+        return MP_UNREACHABLE_COST;
+    }
+
+    const float link_cost = device_ctx.rr_indexed_data[RRIndexedDataId(MP_LINK_COST_INDEX)].base_cost;
+    const float endpoint_cost = device_ctx.rr_indexed_data[RRIndexedDataId(MP_ENDPOINT_COST_INDEX)].base_cost;
+
+    float cost = links_left * link_cost;
+    if (kind != e_mp_node::EJ) {
+        cost += endpoint_cost; // EJ is still ahead
+    }
+    if (pays_inj) {
+        cost += endpoint_cost;
+    }
+    return cost;
+}
+
 void dump_readable_router_lookahead_map(const std::string& file_name, const std::vector<int>& dim_sizes, WireCostCallBackFunction wire_cost_func) {
     VTR_ASSERT(vtr::check_file_name_extension(file_name, ".csv"));
     const auto& grid = g_vpr_ctx.device().grid;
@@ -1062,6 +1138,13 @@ static void dijkstra_flood_to_wires(int itile,
             }
 
         } else if (curr_rr_type == e_rr_type::SOURCE || curr_rr_type == e_rr_type::OPIN || curr_rr_type == e_rr_type::IPIN || curr_rr_type == e_rr_type::MUX) {
+            // The packet network leads to no wire, and from a pin of the message output queue
+            // it spans the whole device: do not flood through it. The cost of reaching a sink
+            // by a message is computed exactly instead (see util::get_mp_cost_to_target()).
+            if (is_mp_rr_node(rr_graph, curr.node)) {
+                continue;
+            }
+
             // We allow expansion through SOURCE/OPIN/IPIN types
             RRIndexedDataId cost_index = rr_graph.node_cost_index(curr.node);
             float incr_cong = device_ctx.rr_indexed_data[cost_index].base_cost; // Current nodes congestion cost

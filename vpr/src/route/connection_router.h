@@ -316,6 +316,30 @@ class ConnectionRouter : public ConnectionRouterInterface {
         const SpatialRouteTreeLookup& spatial_route_tree_lookup,
         const t_bb& net_bounding_box);
 
+    /**
+     * @brief For the localized search of a high fanout net: adds the nodes from which a new message
+     * can start, and stretches @p highfanout_bb over them.
+     *
+     * A message is sent from the net's source tile, through a pin of the message output queue, and
+     * the message-passing nodes already in the route tree are never starting points. The routing
+     * near the target therefore never leads into the packet network. This puts the SOURCE and the
+     * source block's output pins that are in the route tree on the heap (blocking the output queue
+     * pins that already drive a color MUX), so a message to the target can still be found. Does
+     * nothing if none of those pins can feed the message output queue, e.g. with message passing off.
+     *
+     * @param rt_root Root (SOURCE) of the net's route tree
+     * @param target_node Target node ID to route to
+     * @param cost_params Cost function parameters
+     * @param net_bounding_box Do not push to heap if not in bounding box; also clips @p highfanout_bb
+     * @param highfanout_bb Bounding box of the localized search, expanded in place
+     */
+    void add_message_entry_to_heap(
+        const RouteTreeNode& rt_root,
+        RRNodeId target_node,
+        const t_conn_cost_params& cost_params,
+        const t_bb& net_bounding_box,
+        t_bb& highfanout_bb);
+
     /** Device grid */
     const DeviceGrid& grid_;
 

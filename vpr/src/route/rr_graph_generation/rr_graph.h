@@ -9,6 +9,7 @@
 #include "vpr_types.h"
 #include "rr_graph_builder.h"
 #include "rr_graph_type.h"
+#include "rr_graph_mp.h"
 #include "clb2clb_directs.h"
 
 /** @brief Warnings about the routing graph that can be returned.
@@ -44,12 +45,17 @@ void build_tile_rr_graph(RRGraphBuilder& rr_graph_builder,
 
 void free_rr_graph();
 
+/**
+ * @param mp_params Parameters of the message-passing nodes of the RR graph; they set the base
+ *                  costs of those nodes. An RR graph without such nodes uses the default.
+ */
 void rr_graph_externals(const std::vector<t_segment_inf>& segment_inf,
                         const std::vector<t_segment_inf>& segment_inf_x,
                         const std::vector<t_segment_inf>& segment_inf_y,
                         const std::vector<t_segment_inf>& segment_inf_z,
                         e_base_cost_type base_cost_type,
-                        bool device_model_warnings);
+                        bool device_model_warnings,
+                        const t_mp_rr_params& mp_params = t_mp_rr_params());
 
 std::vector<vtr::Matrix<int>> alloc_and_load_actual_fc(const std::vector<t_physical_tile_type>& types,
                                                        const int max_pins,

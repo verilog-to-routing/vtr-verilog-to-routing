@@ -7,6 +7,7 @@
 #include "router_stats.h"
 #include "globals.h"
 #include "rr_graph_fwd.h"
+#include "rr_graph_mp.h"
 #include "rr_graph_view.h"
 #include "vtr_assert.h"
 
@@ -186,17 +187,40 @@ void reserve_locally_used_opins(HeapInterface* heap, float pres_fac, float acc_f
  * the connection router is not allowed to route through them once they are in the route tree
  * (see ConnectionRouter::add_route_tree_to_heap). Intra-cluster OPINs have no MUX edges and
  * are not affected.
+ *
+ * The pins of the message-passing output queue are not affected either: they drive the INJ node
+ * of the packet network, not a color MUX, and the queue sends one message per sink. Such an OPIN
+ * stays usable for the next sink of the net that is reached by a message.
  */
 inline bool is_color_mux_driver_opin(const RRGraphView& rr_graph, RRNodeId inode) {
     if (rr_graph.node_type(inode) != e_rr_type::OPIN) {
         return false;
     }
     for (t_edge_size iedge = 0; iedge < rr_graph.num_edges(inode); ++iedge) {
-        if (rr_graph.node_type(rr_graph.edge_sink_node(inode, iedge)) == e_rr_type::MUX) {
+        if (is_color_mux_rr_node(rr_graph, rr_graph.edge_sink_node(inode, iedge))) {
             return true;
         }
     }
     return false;
+}
+
+/**
+ * @brief Returns true if a route tree node of @p inode must not be used as a free starting point
+ *        when the next sink of its net is routed, because of what the node stands for in the
+ *        fabric (RouteTreeNode::re_expand must be false).
+ *
+ * This holds for
+ *  - output queue pins that drive a color MUX (see is_color_mux_driver_opin()), which the router
+ *    additionally blocks, and
+ *  - the nodes of the packet network (see rr_graph_mp.h). Every message is paid for separately:
+ *    a sink that is reached by a message must pay for INJ, for every link on its way and for EJ,
+ *    even where an earlier sink of the net used the same nodes. Hence these nodes are never put
+ *    on the heap at no cost. They are not blocked: the path search may run through them again,
+ *    starting at the pin of the message output queue and paying their cost, and the new branch
+ *    is then attached below the last node it shares with the route tree.
+ */
+inline bool is_no_re_expand_rr_node(const RRGraphView& rr_graph, RRNodeId inode) {
+    return is_mp_rr_node(rr_graph, inode) || is_color_mux_driver_opin(rr_graph, inode);
 }
 
 void print_rr_node_route_inf();

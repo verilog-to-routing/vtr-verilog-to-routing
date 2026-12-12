@@ -236,6 +236,14 @@ static void show_router_opts(const t_router_opts& router_opts) {
         VTR_LOG("false\n");
     }
 
+    VTR_LOG("router_opts.mp_routing: %s\n", router_opts.mp.enabled ? "true" : "false");
+    if (router_opts.mp.enabled) {
+        VTR_LOG("router_opts.mp_hop_cost: %f\n", router_opts.mp.hop_cost);
+        VTR_LOG("router_opts.mp_message_cost: %f\n", router_opts.mp.message_cost);
+        VTR_LOG("router_opts.mp_link_capacity: %d\n", router_opts.mp.link_capacity);
+        VTR_LOG("router_opts.mp_endpoint_capacity: %d\n", router_opts.mp.endpoint_capacity);
+    }
+
     VTR_LOG("router_opts.choke_points: ");
     if (router_opts.has_choke_point) {
         VTR_LOG("on\n");
