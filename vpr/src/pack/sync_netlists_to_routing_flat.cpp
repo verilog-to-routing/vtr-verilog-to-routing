@@ -188,7 +188,7 @@ static t_kept_pins collect_kept_pins() {
             std::vector<AtomPinId> atom_sinks = find_clb_pin_sink_atom_pins(block, logical_pin);
             if (std::ranges::none_of(atom_sinks, is_ignored))
                 continue;
-            VTR_ASSERT_MSG(std::ranges::all_of(atom_sinks, is_ignored), "The atom sinks behind a clustered pin are all ignored or all routed");
+            VTR_ASSERT_MSG(std::ranges::all_of(atom_sinks, is_ignored), "The atom sinks behind a clustered pin are all ignored or all non-ignored");
 
             const t_pb_graph_pin* pb_graph_pin = get_pb_graph_node_pin_from_block_pin(block, logical_pin);
             VTR_ASSERT(pb_graph_pin->pin_count_in_cluster == logical_pin);
@@ -298,7 +298,7 @@ static void route_intra_cluster_conn(const t_pb_graph_pin* source_pin, const t_p
             const AtomNetlist& atom_nlist = g_vpr_ctx.atom().netlist();
             VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
                             "Cluster '%s': the routed path of net '%s' runs through pin %s, "
-                            "which is on the packer's path of an unrouted connection of net '%s'\n",
+                            "which is on the packer's path of an ignored connection of net '%s'\n",
                             out_pb->name.c_str(),
                             atom_nlist.net_name(net_id).c_str(),
                             cur_pin->to_string().c_str(),
@@ -564,9 +564,9 @@ static void sync_clustered_netlist_to_routing(const t_kept_pins& kept_pins) {
         ClusterNetId kept_clb_net = kept_pin_clb_nets.at(kept_pin.atom_net);
         if (!kept_clb_net) {
             VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
-                            "Cluster '%s': pin %s has an unrouted connection of net '%s', but the routing of this net "
+                            "Cluster '%s': pin %s has an ignored connection of net '%s', but the routing of this net "
                             "gives no clustered net to keep it on: the net leaves no cluster through an output pin, "
-                            "or only through output pins which have an unrouted net\n",
+                            "or only through output pins which have an ignored net\n",
                             clb_netlist.block_name(kept_pin.block).c_str(),
                             pb_graph_pin->to_string().c_str(),
                             atom_ctx.netlist().net_name(kept_pin.atom_net).c_str());
@@ -576,7 +576,7 @@ static void sync_clustered_netlist_to_routing(const t_kept_pins& kept_pins) {
         ClusterPinId existing_pin = clb_netlist.port_pin(port_id, pb_graph_pin->pin_number);
         if (existing_pin) {
             VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
-                            "Cluster '%s': pin %s has an unrouted connection of net '%s', "
+                            "Cluster '%s': pin %s has an ignored connection of net '%s', "
                             "but a routed path runs through this pin (clustered net '%s')\n",
                             clb_netlist.block_name(kept_pin.block).c_str(),
                             pb_graph_pin->to_string().c_str(),
