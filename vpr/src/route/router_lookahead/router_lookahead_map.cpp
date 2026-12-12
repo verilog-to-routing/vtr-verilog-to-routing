@@ -23,7 +23,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
+#include <queue>
 #include <utility>
 #include <vector>
 #include "connection_router_interface.h"
@@ -194,6 +196,9 @@ float MapLookahead::get_expected_cost(RRNodeId current_node, RRNodeId target_nod
             return delay_cost + cong_cost;
         } else if (from_rr_type == e_rr_type::IPIN) { // Change if you're allowing route-throughs
             return (device_ctx.rr_indexed_data[RRIndexedDataId(SINK_COST_INDEX)].base_cost);
+        } else if (from_rr_type == e_rr_type::MUX) {
+            auto [delay_cost, cong_cost] = get_expected_delay_and_cong_mux(current_node, target_node, params, R_upstream);
+            return delay_cost + cong_cost;
         } else { // Change this if you want to investigate route-throughs
             return 0.f;
         }
@@ -326,10 +331,114 @@ std::pair<float, float> MapLookahead::get_expected_delay_and_cong_flat_router(RR
             return {0., 0.};
         }
         return cost_to_sink_in_other_tile(current_node, target_node, params);
+    } else if (from_rr_type == e_rr_type::MUX) {
+        return get_expected_delay_and_cong_mux(current_node, target_node, params, R_upstream);
     } else {
         VTR_ASSERT(from_rr_type == e_rr_type::SINK);
         return {0., 0.};
     }
+}
+
+/// A node where a path leaves a group of MUX nodes (a wire or an IPIN), with the cost of reaching it.
+struct t_mux_exit {
+    RRNodeId node;    ///< The first non-MUX node of the path.
+    float delay;      ///< Sum of the switch delays along the path, weighted by criticality.
+    float congestion; ///< Sum of the base costs of the nodes after the starting mux up to `node`, weighted by (1 - criticality).
+};
+
+/**
+ * @brief Finds the nodes where paths from start_mux leave the MUX nodes, with the lowest cost to reach each.
+ *
+ * This is a Dijkstra search that only expands MUX nodes. Local muxes are inside one tile and can feed
+ * each other (also in cycles), so the search covers every chain of muxes. Every non-MUX fan-out of an
+ * expanded mux is an exit. An exit can be listed several times with different costs.
+ *
+ * @param start_mux The MUX node where the paths start.
+ * @param params Criticality used to weight the delay and congestion costs.
+ */
+static std::vector<t_mux_exit> find_mux_exits(RRNodeId start_mux, const t_conn_cost_params& params) {
+    const DeviceContext& device_ctx = g_vpr_ctx.device();
+    const RRGraphView& rr_graph = device_ctx.rr_graph;
+
+    struct t_mux_path {
+        RRNodeId mux;
+        float delay;
+        float congestion;
+
+        bool operator>(const t_mux_path& rhs) const {
+            return delay + congestion > rhs.delay + rhs.congestion;
+        }
+    };
+
+    std::priority_queue<t_mux_path, std::vector<t_mux_path>, std::greater<t_mux_path>> mux_queue;
+    // Few muxes are reached (those of one tile), so a vector is enough
+    std::vector<RRNodeId> expanded_muxes;
+    std::vector<t_mux_exit> exits;
+
+    mux_queue.push({start_mux, 0., 0.});
+    while (!mux_queue.empty()) {
+        t_mux_path path = mux_queue.top();
+        mux_queue.pop();
+
+        if (std::ranges::find(expanded_muxes, path.mux) != expanded_muxes.end()) {
+            continue;
+        }
+        expanded_muxes.push_back(path.mux);
+
+        for (t_edge_size edge : rr_graph.edges(path.mux)) {
+            RRNodeId next_node = rr_graph.edge_sink_node(path.mux, edge);
+            RRSwitchId switch_id = RRSwitchId(rr_graph.edge_switch(path.mux, edge));
+
+            float delay = path.delay + params.criticality * rr_graph.rr_switch_inf(switch_id).Tdel_max;
+            float congestion = path.congestion + (1. - params.criticality) * device_ctx.rr_indexed_data[rr_graph.node_cost_index(next_node)].base_cost;
+
+            if (rr_graph.node_type(next_node) == e_rr_type::MUX) {
+                mux_queue.push({next_node, delay, congestion});
+            } else {
+                exits.push_back({next_node, delay, congestion});
+            }
+        }
+    }
+
+    return exits;
+}
+
+std::pair<float, float> MapLookahead::get_expected_delay_and_cong_mux(RRNodeId mux_node,
+                                                                      RRNodeId target_node,
+                                                                      const t_conn_cost_params& params,
+                                                                      float R_upstream) const {
+    const RRGraphView& rr_graph = g_vpr_ctx.device().rr_graph;
+
+    float best_delay_cost = ROUTER_LOOKAHEAD_NO_PATH_SENTINEL;
+    float best_cong_cost = ROUTER_LOOKAHEAD_NO_PATH_SENTINEL;
+
+    for (const t_mux_exit& exit : find_mux_exits(mux_node, params)) {
+        e_rr_type exit_type = rr_graph.node_type(exit.node);
+
+        if (exit_type == e_rr_type::IPIN) {
+            // Route-through is not supported, so only the pins of the target's tile lead to the target
+            if (!node_in_same_physical_tile(exit.node, target_node)) {
+                continue;
+            }
+        } else if (exit_type != e_rr_type::CHANX && exit_type != e_rr_type::CHANY && exit_type != e_rr_type::CHANZ) {
+            continue;
+        }
+
+        // The estimate from the exit node starts after the exit node; the cost of reaching it is in `exit`
+        auto [exit_delay_cost, exit_cong_cost] = get_expected_delay_and_cong(exit.node, target_node, params, R_upstream);
+        if (exit_delay_cost == ROUTER_LOOKAHEAD_NO_PATH_SENTINEL || exit_cong_cost == ROUTER_LOOKAHEAD_NO_PATH_SENTINEL) {
+            continue;
+        }
+
+        float delay_cost = exit.delay + exit_delay_cost;
+        float cong_cost = exit.congestion + exit_cong_cost;
+        if (delay_cost + cong_cost < best_delay_cost + best_cong_cost) {
+            best_delay_cost = delay_cost;
+            best_cong_cost = cong_cost;
+        }
+    }
+
+    return {best_delay_cost, best_cong_cost};
 }
 
 /******** Function Definitions ********/
@@ -342,7 +451,7 @@ std::pair<float, float> MapLookahead::get_expected_delay_and_cong(RRNodeId from_
     return get_expected_delay_and_cong_global(from_node, to_node, params, R_upstream);
 }
 
-std::pair<float, float> MapLookahead::get_expected_delay_and_cong_global(RRNodeId from_node, RRNodeId to_node, const t_conn_cost_params& params, float /*R_upstream*/) const {
+std::pair<float, float> MapLookahead::get_expected_delay_and_cong_global(RRNodeId from_node, RRNodeId to_node, const t_conn_cost_params& params, float R_upstream) const {
     const DeviceContext& device_ctx = g_vpr_ctx.device();
     const RRGraphView& rr_graph = device_ctx.rr_graph;
 
@@ -421,6 +530,9 @@ std::pair<float, float> MapLookahead::get_expected_delay_and_cong_global(RRNodeI
         expected_cong_cost = cost_entry.congestion;
     } else if (from_type == e_rr_type::IPIN) { // Change if you're allowing route-throughs
         return std::make_pair(0., device_ctx.rr_indexed_data[RRIndexedDataId(SINK_COST_INDEX)].base_cost);
+    } else if (from_type == e_rr_type::MUX) {
+        // The estimate is built from the mux's fan-out nodes, whose estimates already include the interposer cost
+        return get_expected_delay_and_cong_mux(from_node, to_node, params, R_upstream);
     } else { // Change this if you want to investigate route-throughs
         return std::make_pair(0., 0.);
     }

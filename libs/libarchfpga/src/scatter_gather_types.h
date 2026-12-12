@@ -1,7 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <optional>
 #include <string>
+#include <vector>
 #include "switchblock_types.h"
 #include "arch_types.h"
 
@@ -16,15 +18,49 @@ enum class e_scatter_gather_type {
 };
 
 /**
+ * @brief Kind of routing resources that one connection specification of a <gather> or <scatter> tag selects.
+ */
+enum class e_sg_conn_kind {
+    WIRE, ///< Routing wires, from a <wireconn> tag. This is the only kind allowed in non-local patterns.
+    PIN,  ///< Pins of a tile port, from a <pinconn> tag. Only allowed in local patterns.
+    SG    ///< Local muxes of a local pattern at the same location, from a <sgconn> tag. Only allowed in the <gather> of local patterns.
+};
+
+/**
+ * @brief How the instances of a pattern at one location share the candidates of each connection specification.
+ *
+ * With N candidates, k connections per instance and instances numbered i = 0, 1, ...:
+ * - REPLICATE: every instance gets the first k candidates. This is the behaviour of non-local patterns.
+ * - ROTATE: instance i gets candidates (i*k + j) mod N for j = 0..k-1, so all candidates are used once
+ *   there are enough instances. This is the default for local patterns.
+ * - SHUFFLE: every instance gets the first k candidates of its own random permutation.
+ */
+enum class e_sg_distribution {
+    REPLICATE,
+    ROTATE,
+    SHUFFLE
+};
+
+/**
  * @brief Struct containing information of an <sg_location> tag.
  * An <sg_location> tag instantiates the scatter-gather pattern in some switchblock locations within the device.
  * `region` is only valid if type == e_sb_location::E_XY_SPECIFIED.
+ * The members after `sg_link_name` are only used by local patterns (see t_scatter_gather_pattern::is_local()).
  */
 struct t_sg_location {
     e_sb_location type;       ///< Type of locations that the pattern is instantiated at.
     t_specified_loc region;   ///< Specification of the region where gather is applied
     std::string num;          ///< Formula (variable W = channel width) for number of scatter-gather pattern instantiations per location.
     std::string sg_link_name; ///< Name of scatter-gather link to be used.
+
+    /// Index (t_physical_tile_type::index) of the tile type whose grid locations get local muxes.
+    int tile_type_index = ARCH_FPGA_UNDEFINED_VAL;
+    /// How the instances created at one location share the candidates of each connection specification.
+    e_sg_distribution distribution = e_sg_distribution::REPLICATE;
+    /// If set, only the grid locations at this x offset from the tile root get local muxes.
+    std::optional<int> width_offset = std::nullopt;
+    /// If set, only the grid locations at this y offset from the tile root get local muxes.
+    std::optional<int> height_offset = std::nullopt;
 };
 
 /**
@@ -45,20 +81,51 @@ struct t_sg_link {
     int y_offset;
     /// Z offset of where the scatter happens relative to the gather. If set, the X and Y offsets must be zero.
     int z_offset;
+
+    /// @brief Returns true if all offsets are zero, i.e. the link creates a local mux instead of a wire.
+    bool is_local() const {
+        return x_offset == 0 && y_offset == 0 && z_offset == 0;
+    }
+};
+
+/**
+ * @brief Struct containing information of one <wireconn>, <pinconn> or <sgconn> tag inside a <gather> or <scatter> tag.
+ */
+struct t_sg_conn {
+    /// Kind of routing resources this specification selects.
+    e_sg_conn_kind kind = e_sg_conn_kind::WIRE;
+    /// Every kind uses `num_conns_formula` (connections per instance) and `switch_override_indx` (switch of
+    /// the edges this specification creates). Only WIRE uses the switchpoint sets and `sides`.
+    t_wireconn_inf wireconn;
+    /// PIN only: index (t_physical_tile_type::index) of the tile type whose pins are selected.
+    int tile_type_index = ARCH_FPGA_UNDEFINED_VAL;
+    /// PIN only: physical pin indices of the selected pins in the tile, in increasing pin order of the port.
+    std::vector<int> tile_pins;
+    /// SG only: name of the local pattern whose instances are selected.
+    std::string sg_name;
 };
 
 /**
  * @brief Struct containing information of a <sg_pattern> tag. When instantiated in the device using sg_locations,
- * a scatter-gather pattern defined by this struct gathers connections according to gather_pattern, moves through
- * the device using one of the sg_links and fans out or scatters the connections according to scatter_pattern.
+ * a scatter-gather pattern defined by this struct gathers connections according to gather_conns, moves through
+ * the device using one of the sg_links and fans out or scatters the connections according to scatter_conns.
+ *
+ * A pattern whose links all have zero offsets is a local pattern: each instance is a mux node (e_rr_type::MUX)
+ * inside a tile instead of a wire. Non-local patterns have exactly one WIRE specification in gather_conns and
+ * one in scatter_conns.
  */
 struct t_scatter_gather_pattern {
     std::string name;
     e_scatter_gather_type type;
-    t_wireconn_inf gather_pattern;
-    t_wireconn_inf scatter_pattern;
+    std::vector<t_sg_conn> gather_conns;  ///< Connection specifications of the <gather> tag.
+    std::vector<t_sg_conn> scatter_conns; ///< Connection specifications of the <scatter> tag.
     std::vector<t_sg_link> sg_links;
     std::vector<t_sg_location> sg_locations;
+
+    /// @brief Returns true if this is a local pattern, i.e. all of its links have zero offsets.
+    bool is_local() const {
+        return !sg_links.empty() && std::ranges::all_of(sg_links, [](const t_sg_link& link) noexcept { return link.is_local(); });
+    }
 };
 
 /// Defines how OPINs connect to CHANZ wires via switch blocks.

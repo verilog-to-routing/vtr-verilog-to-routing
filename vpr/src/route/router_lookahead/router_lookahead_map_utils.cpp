@@ -12,6 +12,9 @@
 
 #include <fstream>
 #include <ranges>
+#include <cmath>
+#include <unordered_map>
+#include <unordered_set>
 #include "globals.h"
 #include "physical_types.h"
 #include "physical_types_util.h"
@@ -299,6 +302,17 @@ t_chan_ipins_delays compute_router_chan_ipin_lookahead(int route_verbosity,
         }
     }
 
+    // Pins that no sampled wire reaches get no CHAN -> IPIN delay
+    for (std::vector<std::vector<t_reachable_wire_inf>>& layer_delays : chan_ipins_delays) {
+        for (std::vector<t_reachable_wire_inf>& tile_delays : layer_delays) {
+            for (t_reachable_wire_inf& pin_inf : tile_delays) {
+                if (std::isinf(pin_inf.delay)) {
+                    pin_inf.delay = 0.f;
+                }
+            }
+        }
+    }
+
     return chan_ipins_delays;
 }
 
@@ -344,7 +358,8 @@ std::pair<int, int> get_adjusted_rr_position(const RRNodeId rr) {
     } else if (is_src_sink(rr_type)) {
         return get_adjusted_rr_src_sink_position(rr);
     } else {
-        VTR_ASSERT_SAFE(is_chanz(rr_type));
+        // CHANZ and MUX nodes are at a single (x, y) location, so their position needs no adjustment
+        VTR_ASSERT_SAFE(is_chanz(rr_type) || rr_type == e_rr_type::MUX);
         return {rr_graph.node_xlow(rr), rr_graph.node_ylow(rr)};
     }
 }
@@ -843,6 +858,11 @@ static void dijkstra_flood_to_wires(int itile,
     //
     // and there is a small number of fixed hops from SOURCE/OPIN to CHANX/CHANY or
     // to a SINK (via a direct-connect), so this runs very fast (i.e. O(1))
+    //
+    // MUX nodes (VIB muxes and local scatter-gather muxes) can also be on these paths, and local muxes
+    // can feed each other in cycles. To terminate, a MUX node is only expanded again if it is reached
+    // with a lower delay than before. Graphs without MUX nodes are unaffected.
+    std::unordered_map<RRNodeId, float> mux_best_delay;
 
     pq.push(root);
     while (!pq.empty()) {
@@ -885,6 +905,16 @@ static void dijkstra_flood_to_wires(int itile,
             }
 
         } else if (curr_rr_type == e_rr_type::SOURCE || curr_rr_type == e_rr_type::OPIN || curr_rr_type == e_rr_type::IPIN || curr_rr_type == e_rr_type::MUX) {
+            if (curr_rr_type == e_rr_type::MUX) {
+                auto [best_delay_it, first_visit] = mux_best_delay.try_emplace(curr.node, curr.delay);
+                if (!first_visit) {
+                    if (curr.delay >= best_delay_it->second) {
+                        continue;
+                    }
+                    best_delay_it->second = curr.delay;
+                }
+            }
+
             // We allow expansion through SOURCE/OPIN/IPIN types
             RRIndexedDataId cost_index = rr_graph.node_cost_index(curr.node);
             float incr_cong = device_ctx.rr_indexed_data[cost_index].base_cost; // Current nodes congestion cost
@@ -923,8 +953,10 @@ static void dijkstra_flood_to_ipins(RRNodeId node, util::t_chan_ipins_delays& ch
         RRNodeId node;
         int level;
 
+        // Reversed, so that the priority queue pops the lowest delay first: a MUX node is then first
+        // popped with its lowest delay, which is the only time it is expanded (see below).
         bool operator<(const t_pq_entry& rhs) const {
-            return this->delay < rhs.delay;
+            return this->delay > rhs.delay;
         }
     };
 
@@ -958,7 +990,7 @@ static void dijkstra_flood_to_ipins(RRNodeId node, util::t_chan_ipins_delays& ch
      */
     pq.push(root);
 
-    float site_pin_delay = std::numeric_limits<float>::infinity();
+    std::unordered_set<RRNodeId> expanded_muxes;
 
     while (!pq.empty()) {
         t_pq_entry curr = pq.top();
@@ -976,26 +1008,52 @@ static void dijkstra_flood_to_ipins(RRNodeId node, util::t_chan_ipins_delays& ch
             int ptc = rr_graph.node_ptc_num(curr.node);
 
             if (ptc >= int(chan_ipins_delays[root_layer][itile].size())) {
-                chan_ipins_delays[root_layer][itile].resize(ptc + 1); //Inefficient but functional...
+                // Pins not reached yet get an infinite delay, so that the first path to reach them is kept.
+                // compute_router_chan_ipin_lookahead() sets the delay of pins that are never reached to 0.
+                util::t_reachable_wire_inf unreached_pin{.wire_rr_type = e_rr_type::IPIN,
+                                                         .wire_seg_index = UNDEFINED,
+                                                         .layer_number = root_layer,
+                                                         .congestion = 0.f,
+                                                         .delay = std::numeric_limits<float>::infinity()};
+                chan_ipins_delays[root_layer][itile].resize(ptc + 1, unreached_pin); //Inefficient but functional...
             }
 
-            site_pin_delay = std::min(curr.delay, site_pin_delay);
-            //Keep costs of the best path to reach each wire type
-            chan_ipins_delays[root_layer][itile][ptc].wire_rr_type = curr_rr_type;
-            chan_ipins_delays[root_layer][itile][ptc].delay = site_pin_delay;
-            chan_ipins_delays[root_layer][itile][ptc].congestion = curr.congestion;
-        } else if (curr_rr_type == e_rr_type::CHANX || curr_rr_type == e_rr_type::CHANY) {
+            // Keep the costs of the fastest path to reach this pin, over the paths from all the sampled wires.
+            // On a tie the later path is kept.
+            util::t_reachable_wire_inf& pin_inf = chan_ipins_delays[root_layer][itile][ptc];
+            if (curr.delay <= pin_inf.delay) {
+                pin_inf.wire_rr_type = curr_rr_type;
+                pin_inf.delay = curr.delay;
+                pin_inf.congestion = curr.congestion;
+            }
+        } else if (curr_rr_type == e_rr_type::CHANX || curr_rr_type == e_rr_type::CHANY || curr_rr_type == e_rr_type::MUX) {
             if (curr.level >= MAX_EXPANSION_LEVEL) {
+                continue;
+            }
+
+            // MUX nodes (VIB muxes and local scatter-gather muxes) sit between the last wire and the IPINs:
+            // a path from the last wire through MUX nodes to an IPIN is one 'last hop'. So reaching a MUX node
+            // does not use an expansion level, and the delay and congestion along the MUX nodes add up.
+            // Local muxes can feed each other in cycles, so each MUX node is expanded once: the first time it
+            // is popped, which is with its lowest delay.
+            const bool curr_is_mux = (curr_rr_type == e_rr_type::MUX);
+            if (curr_is_mux && !expanded_muxes.insert(curr.node).second) {
                 continue;
             }
 
             // We allow expansion through SOURCE/OPIN/IPIN types
             RRIndexedDataId cost_index = rr_graph.node_cost_index(curr.node);
             float new_cong = device_ctx.rr_indexed_data[cost_index].base_cost; //Current nodes congestion cost
+            if (curr_is_mux) {
+                new_cong += curr.congestion;
+            }
 
             for (RREdgeId edge : rr_graph.edge_range(curr.node)) {
                 int iswitch = rr_graph.rr_nodes().edge_switch(edge);
                 float new_delay = rr_graph.rr_switch_inf(RRSwitchId(iswitch)).Tdel_max;
+                if (curr_is_mux) {
+                    new_delay += curr.delay;
+                }
 
                 RRNodeId next_node = rr_graph.rr_nodes().edge_sink_node(edge);
 
@@ -1008,7 +1066,7 @@ static void dijkstra_flood_to_ipins(RRNodeId node, util::t_chan_ipins_delays& ch
                 next.congestion = new_cong; //Of current node
                 next.delay = new_delay;     //To reach next node
                 next.node = next_node;
-                next.level = curr.level + 1;
+                next.level = (rr_graph.node_type(next_node) == e_rr_type::MUX) ? curr.level : curr.level + 1;
 
                 pq.push(next);
             }

@@ -1,5 +1,6 @@
 #include "router_lookahead_extended_map.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <vector>
 #include <queue>
@@ -431,6 +432,21 @@ static bool add_paths(RRNodeId start_node,
     }
     path.push_back(size_t(start_node));
 
+    // The last hop of the path: from the last wire, through any MUX nodes (VIB muxes and local scatter-gather
+    // muxes, see dijkstra_flood_to_ipins()), to the IPIN. path starts with the IPIN's parent.
+    auto last_wire = std::ranges::find_if(path, [&rr_graph](int path_node) {
+        return rr_graph.node_type(RRNodeId(path_node)) != e_rr_type::MUX;
+    });
+    VTR_ASSERT(last_wire != path.end());
+    float cost_to_last_wire = (size_t(*last_wire) == size_t(start_node)) ? 0.f : paths[*last_wire].cost;
+    float last_hop_cost = current.cost() - cost_to_last_wire;
+
+    // site_pin_delay is the fastest last hop to this pin found while sampling (see dijkstra_flood_to_ipins()),
+    // but this path's last hop can still be faster (e.g. its last wire is outside the sampled region). The costs
+    // of the wires on such a path become negative below, and they are clamped to 0.
+    // (For entries that only track the base cost, last_hop_cost is not a delay, and adjust_Tsw() does nothing.)
+    const bool last_hop_faster_than_site_pin = (last_hop_cost < site_pin_delay);
+
     // The site_pin_delay gets subtracted from the current path as it might prevent the addition
     // of the path to the final routing costs.
     //
@@ -466,8 +482,13 @@ static bool add_paths(RRNodeId start_node,
             parent = this_node;
         }
 
+        // A MUX node is not a wire type, so there is no map entry for it. Its cost is still in start_to_here.
+        if (rr_graph.node_type(this_node) == e_rr_type::MUX) {
+            continue;
+        }
+
         float cost = current.cost() - start_to_here.cost();
-        if (cost < 0.f && cost > -10e-15 /* 10 femtosecond */) {
+        if (cost < 0.f && (cost > -10e-15 /* 10 femtosecond */ || last_hop_faster_than_site_pin)) {
             cost = 0.f;
         }
 

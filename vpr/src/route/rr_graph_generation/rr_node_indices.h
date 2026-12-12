@@ -51,6 +51,9 @@ void alloc_and_load_inter_die_rr_node_indices(RRGraphBuilder& rr_graph_builder,
  * `chan_width_inf.y_max` for CHANY (tracks below are reserved for ordinary
  * channel wires).
  *
+ * Local links (chan_type == MUX) get a MUX node at their location instead, whose
+ * ptc is the link's mux number (t_bottleneck_link::mux_ptc). They use no track.
+ *
  * @return A list of created RR node IDs paired with their track numbers.
  */
 std::vector<std::pair<RRNodeId, int>> alloc_and_load_non_3d_sg_pattern_rr_node_indices(RRGraphBuilder& rr_graph_builder,

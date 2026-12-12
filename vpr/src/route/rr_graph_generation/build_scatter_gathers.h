@@ -19,10 +19,15 @@ struct t_chan_loc {
     e_side side;                  ///< Side of the reference switch block the channel lies on
 };
 
-/// Represents a wire candidate for scatter/gather connections.
+/// Represents a candidate for scatter/gather connections: a wire, or for local patterns also a tile pin or a local mux.
 struct t_sg_candidate {
-    t_chan_loc chan_loc;                 ///< Channel location (coordinates, type, side) where the wire lies.
-    t_wire_switchpoint wire_switchpoint; ///< Wire index and its valid switchpoint
+    t_chan_loc chan_loc;                        ///< WIRE: Channel location (coordinates, type, side) where the wire lies.
+    t_wire_switchpoint wire_switchpoint;        ///< WIRE: Wire index and its valid switchpoint
+    e_sg_conn_kind kind = e_sg_conn_kind::WIRE; ///< Kind of routing resource this candidate is.
+    t_physical_tile_loc pin_loc{};              ///< PIN: A grid location of the tile where the pin is (the mux's own location if the pin is there).
+    int pin = -1;                               ///< PIN: Physical pin index of the pin in its tile.
+    int mux_ptc = -1;                           ///< SG: ptc (mux number) of a local mux at the same location.
+    int switch_override_indx = DEFAULT_SWITCH;  ///< Switch of the edge to or from this candidate, or DEFAULT_SWITCH for the usual switch.
 };
 
 /// Represents a scatter/gather bottleneck connection between two locations.
@@ -39,6 +44,7 @@ struct t_bottleneck_link {
     bool bidir;
     std::vector<t_sg_candidate> gather_fanin_connections;   ///< Wires driving the bottleneck link at  `gather_loc`
     std::vector<t_sg_candidate> scatter_fanout_connections; ///< Wires driven by the bottleneck link at `scatter_loc`
+    int mux_ptc = -1;                                       ///< Local links only (chan_type == MUX): ptc (mux number) of the MUX node at `gather_loc`.
 };
 
 /**
@@ -48,6 +54,12 @@ struct t_bottleneck_link {
  * wires, evaluates connection limits from user-specified formulas, and creates
  * bottleneck links between the corresponding locations. Both intra-die and inter-die
  * (3D) connections are handled.
+ *
+ * Local patterns (all link offsets zero) create local links (chan_type == MUX) instead:
+ * each one becomes a mux node inside a tile, connected to wires, tile pins and other
+ * local muxes at the same location. Local links are placed after all other non-3D links
+ * in the returned vector, so the other links (and their RR nodes) do not change when
+ * local patterns are added to an architecture.
  *
  * @param scatter_gather_patterns List of scatter/gather connection patterns.
  * @param inter_cluster_rr Flags indicating whether each layer has inter-cluster routing resources.
@@ -61,7 +73,7 @@ struct t_bottleneck_link {
  * If route_verbosity > 1, we warn when a sg instantiation does not have any fan-in
  * or fan-out candidates. Since this is expected on device edges, we don't warn
  * by default.
- * @return Vector of non-3d bottleneck links.
+ * @return Vector of non-3d bottleneck links, with the local links last.
  */
 std::vector<t_bottleneck_link> alloc_and_load_scatter_gather_connections(const std::vector<t_scatter_gather_pattern>& scatter_gather_patterns,
                                                                          const std::vector<bool>& inter_cluster_rr,
