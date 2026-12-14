@@ -142,6 +142,8 @@ struct t_options {
     argparse::ArgValue<bool> memoize_cluster_packings;
     argparse::ArgValue<bool> cluster_router_hot_start;
     argparse::ArgValue<e_cluster_router_lookahead> cluster_router_lookahead;
+    argparse::ArgValue<float> cluster_router_astar_fac;
+    argparse::ArgValue<float> cluster_router_initial_pres_fac;
 
     // Placement options
     argparse::ArgValue<int> seed;

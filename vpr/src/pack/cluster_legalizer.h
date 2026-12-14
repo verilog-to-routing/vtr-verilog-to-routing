@@ -115,6 +115,8 @@ struct LegalizationCluster {
      *                                   owned by ClusterLegalizer, must outlive this cluster.
      *  @param lookahead                 Estimate of the remaining cost to the sinks of this type;
      *                                   owned by ClusterLegalizer, must outlive this cluster.
+     *  @param router_astar_fac          Forwarded to ClusterRouter.
+     *  @param router_initial_pres_fac   Forwarded to ClusterRouter.
      *  @param enable_router_hot_start   Forwarded to ClusterRouter; enables hot-start
      *                                   routing on each try_intra_lb_route call.
      */
@@ -123,6 +125,8 @@ struct LegalizationCluster {
                         const std::vector<LbTypeRRGraph>& lb_type_rr_graphs,
                         const std::unordered_set<int>& valid_feedback_pins,
                         ClusterRouterLookahead& lookahead,
+                        float router_astar_fac,
+                        float router_initial_pres_fac,
                         bool enable_router_hot_start = false);
 
     /// @brief A list of the molecules in the cluster. By design, a cluster will
@@ -322,6 +326,10 @@ class ClusterLegalizer {
      *  @param cluster_router_lookahead
      *          The estimate of the remaining cost to the sink that orders
      *          the cluster router search.
+     *  @param cluster_router_astar_fac
+     *          The factor that estimate is multiplied by.
+     *  @param cluster_router_initial_pres_fac
+     *          The cluster router congestion factor of the first iteration.
      *  @param models
      *  @param logical_block_types
      *          The logical block types of the architecture.
@@ -338,6 +346,8 @@ class ClusterLegalizer {
                      bool memoize_cluster_packings,
                      bool enable_cluster_router_hot_start,
                      e_cluster_router_lookahead cluster_router_lookahead,
+                     float cluster_router_astar_fac,
+                     float cluster_router_initial_pres_fac,
                      const LogicalModels& models,
                      const std::vector<t_logical_block_type>& logical_block_types,
                      int log_verbosity);
@@ -704,6 +714,12 @@ class ClusterLegalizer {
     ///        successful route before running pathfinder (hot-start). Matches
     ///        the --cluster_router_hot_start packer option.
     bool enable_cluster_router_hot_start_;
+
+    /// @brief Factor each ClusterRouter multiplies the lookahead's estimate by.
+    float cluster_router_astar_fac_;
+
+    /// @brief Congestion factor of the first iteration of each ClusterRouter.
+    float cluster_router_initial_pres_fac_;
 
     /// @brief Used to set the verbosity of log messages in the legalizer. Used
     ///        for debugging. When log_verbosity > 3, the legalizer will print
