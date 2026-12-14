@@ -7,7 +7,7 @@ scipy
 # Python linter and formatter
 click==8.5.1
 black==26.10.1
-pylint==4.1.5
+pylint==4.2.0
 
 # Surelog
 orderedmultidict
