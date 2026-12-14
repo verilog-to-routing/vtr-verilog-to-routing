@@ -286,37 +286,26 @@ static void remap_overridden_edge_metadata(std::string_view filename,
                                            const std::unordered_map<RREdgeId, RRSwitchId>& original_edge_switch,
                                            RRGraphBuilder& rr_graph_builder,
                                            const RRGraphView& rr_graph) {
-    // (source node, sink node, switch) of an edge
-    using t_edge_key = std::tuple<RRNodeId, RRNodeId, RRSwitchId>;
-    // The same key in the form the edge metadata storage uses
-    using t_metadata_key = std::tuple<int, int, short>;
-
-    auto to_metadata_key = [](const t_edge_key& key) -> t_metadata_key {
-        return {int(size_t(std::get<0>(key))), int(size_t(std::get<1>(key))), short(size_t(std::get<2>(key)))};
-    };
-    auto to_edge_key = [](const t_metadata_key& key) -> t_edge_key {
-        return {RRNodeId(std::get<0>(key)), RRNodeId(std::get<1>(key)), RRSwitchId(std::get<2>(key))};
-    };
-    auto has_metadata = [&](const t_edge_key& key) -> bool {
-        return rr_graph_builder.find_rr_edge_metadata(to_metadata_key(key)) != rr_graph_builder.end_rr_edge_metadata();
-    };
+    // (source node, sink node, switch): the key of the edge metadata storage
+    using t_edge_key = std::tuple<int, int, short>;
 
     if (original_edge_switch.empty() || rr_graph_builder.rr_edge_metadata_size() == 0) {
         return;
     }
 
-    // Old key -> new key, for edges with metadata whose switch changed
+    // Old metadata key -> new metadata key, for edges with metadata whose switch changed
     std::map<t_edge_key, t_edge_key> key_map;
-    for (const auto& [edge_id, orig_switch] : original_edge_switch) {
-        const RRSwitchId new_switch = RRSwitchId(rr_graph.edge_switch(edge_id));
+    for (const auto& [edge_id, orig_switch_id] : original_edge_switch) {
+        const short orig_switch = short(size_t(orig_switch_id));
+        const short new_switch = rr_graph.edge_switch(edge_id);
         if (new_switch == orig_switch) {
             continue;
         }
 
-        const RRNodeId src_node = rr_graph.edge_src_node(edge_id);
-        const RRNodeId sink_node = rr_graph.edge_sink_node(edge_id);
+        const int src_node = int(size_t(rr_graph.edge_src_node(edge_id)));
+        const int sink_node = int(size_t(rr_graph.edge_sink_node(edge_id)));
         const t_edge_key old_key = std::make_tuple(src_node, sink_node, orig_switch);
-        if (!has_metadata(old_key)) {
+        if (rr_graph_builder.find_rr_edge_metadata(old_key) == rr_graph_builder.end_rr_edge_metadata()) {
             continue;
         }
 
@@ -324,9 +313,9 @@ static void remap_overridden_edge_metadata(std::string_view filename,
         const auto [it, inserted] = key_map.emplace(old_key, new_key);
         if (!inserted && it->second != new_key) {
             vpr_throw(VPR_ERROR_ROUTE, filename.data(), 0,
-                      "Parallel edges from node %zu to node %zu with switch %zu were overridden to different switches (%zu and %zu); "
+                      "Parallel edges from node %d to node %d with switch %d were overridden to different switches (%d and %d); "
                       "their metadata can no longer be told apart\n",
-                      size_t(src_node), size_t(sink_node), size_t(orig_switch), size_t(std::get<2>(it->second)), size_t(new_switch));
+                      src_node, sink_node, orig_switch, std::get<2>(it->second), new_switch);
         }
     }
 
@@ -334,17 +323,18 @@ static void remap_overridden_edge_metadata(std::string_view filename,
     std::set<t_edge_key> new_keys;
     for (const auto& [old_key, new_key] : key_map) {
         const bool collides_with_remapped = !new_keys.insert(new_key).second;
-        const bool collides_with_unmoved = key_map.count(new_key) == 0 && has_metadata(new_key);
+        const bool collides_with_unmoved = key_map.count(new_key) == 0
+                                           && rr_graph_builder.find_rr_edge_metadata(new_key) != rr_graph_builder.end_rr_edge_metadata();
         if (collides_with_remapped || collides_with_unmoved) {
             vpr_throw(VPR_ERROR_ROUTE, filename.data(), 0,
-                      "After the delay overrides, more than one edge from node %zu to node %zu with metadata uses switch %zu; "
+                      "After the delay overrides, more than one edge from node %d to node %d with metadata uses switch %d; "
                       "their metadata can no longer be told apart\n",
-                      size_t(std::get<0>(new_key)), size_t(std::get<1>(new_key)), size_t(std::get<2>(new_key)));
+                      std::get<0>(new_key), std::get<1>(new_key), std::get<2>(new_key));
         }
     }
 
-    rr_graph_builder.rr_edge_metadata().remap_keys([&](t_metadata_key key) -> t_metadata_key {
-        auto it = key_map.find(to_edge_key(key));
-        return it == key_map.end() ? key : to_metadata_key(it->second);
+    rr_graph_builder.rr_edge_metadata().remap_keys([&key_map](t_edge_key key) {
+        auto it = key_map.find(key);
+        return it == key_map.end() ? key : it->second;
     });
 }
