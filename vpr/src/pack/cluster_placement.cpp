@@ -594,7 +594,7 @@ static bool expand_forced_pack_molecule_placement(t_intra_cluster_placement_stat
                 to_pin = cur.to_pin->pin_number;
                 to_port = cur.to_pin->port->port_index_by_type;
 
-                if (cur.from_pin->port->is_clock) {
+                if (cur.to_pin->port->is_clock) {
                     cur_pin = &pb_graph_node->pins_by_clock_port[to_port][to_pin];
                 } else {
                     cur_pin = &pb_graph_node->pins_by_input_port[to_port][to_pin];
