@@ -136,10 +136,7 @@ class LogicalModels {
      */
     LogicalModels();
 
-    ~LogicalModels() {
-        // Free the data of all models.
-        clear_models();
-    }
+    ~LogicalModels();
 
     /**
      * @brief Returns a range of logical model IDs representing all models in
@@ -198,23 +195,7 @@ class LogicalModels {
      *
      *  @return The ID of the newly created model.
      */
-    inline LogicalModelId create_logical_model(const std::string& model_name) {
-        VTR_ASSERT_MSG(model_name_to_logical_model_id_.count(model_name) == 0,
-                       "A model with the given name already exists");
-        // Create the new model.
-        t_model new_model;
-        new_model.name = model_name;
-
-        // Create the new model's ID
-        LogicalModelId new_model_id = LogicalModelId(logical_model_ids_.size());
-
-        // Update the internal state.
-        logical_models_.push_back(std::move(new_model));
-        logical_model_ids_.push_back(new_model_id);
-        model_name_to_logical_model_id_[model_name] = new_model_id;
-
-        return new_model_id;
-    }
+    LogicalModelId create_logical_model(const std::string& model_name);
 
     /**
      * @brief Immutable accessor to the underlying model data structure for the
@@ -239,11 +220,7 @@ class LogicalModels {
     /**
      * @brief Returns the name of the given model.
      */
-    inline std::string model_name(LogicalModelId model_id) const {
-        VTR_ASSERT_SAFE_MSG(model_id.is_valid(),
-                            "Cannot get name of invalid model ID");
-        return logical_models_[model_id].name;
-    }
+    std::string model_name(LogicalModelId model_id) const;
 
     /**
      * @brief Returns the ID of the model with the given name. If no model has
@@ -251,26 +228,12 @@ class LogicalModels {
      *
      * This method has O(1) time complexity.
      */
-    inline LogicalModelId get_model_by_name(std::string model_name) const {
-        auto itr = model_name_to_logical_model_id_.find(model_name);
-        if (itr == model_name_to_logical_model_id_.end())
-            return LogicalModelId::INVALID();
-        return itr->second;
-    }
+    LogicalModelId get_model_by_name(std::string model_name) const;
 
     /**
      * @brief Destroys all of the models. This frees all internal model data.
      */
-    void clear_models() {
-        // Free the model data of all models.
-        for (LogicalModelId model_id : all_models()) {
-            free_model_data(logical_models_[model_id]);
-        }
-        // Clear all data structures.
-        logical_model_ids_.clear();
-        logical_models_.clear();
-        model_name_to_logical_model_id_.clear();
-    }
+    void clear_models();
 
   private:
     /**

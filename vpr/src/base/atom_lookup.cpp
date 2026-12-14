@@ -140,3 +140,5 @@ void AtomLookup::set_atom_pin_tnode(const AtomPinId pin, const tatum::NodeId nod
     //Each tnode maps to precisely one pin at any point in time
     tnode_atom_pin_[node] = pin;
 }
+
+void AtomLookup::set_atom_to_pb_bimap(const AtomPBBimap& atom_to_pb) { atom_to_pb_bimap_ = atom_to_pb; }

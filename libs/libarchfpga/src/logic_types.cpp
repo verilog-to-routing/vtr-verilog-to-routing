@@ -167,3 +167,50 @@ static t_model_ports* free_arch_model_port(t_model_ports* model_port) {
 
     return next_port;
 }
+
+LogicalModels::~LogicalModels() {
+    // Free the data of all models.
+    clear_models();
+}
+
+LogicalModelId LogicalModels::create_logical_model(const std::string& model_name) {
+    VTR_ASSERT_MSG(model_name_to_logical_model_id_.count(model_name) == 0,
+                   "A model with the given name already exists");
+    // Create the new model.
+    t_model new_model;
+    new_model.name = model_name;
+
+    // Create the new model's ID
+    LogicalModelId new_model_id = LogicalModelId(logical_model_ids_.size());
+
+    // Update the internal state.
+    logical_models_.push_back(std::move(new_model));
+    logical_model_ids_.push_back(new_model_id);
+    model_name_to_logical_model_id_[model_name] = new_model_id;
+
+    return new_model_id;
+}
+
+std::string LogicalModels::model_name(LogicalModelId model_id) const {
+    VTR_ASSERT_SAFE_MSG(model_id.is_valid(),
+                        "Cannot get name of invalid model ID");
+    return logical_models_[model_id].name;
+}
+
+LogicalModelId LogicalModels::get_model_by_name(std::string model_name) const {
+    auto itr = model_name_to_logical_model_id_.find(model_name);
+    if (itr == model_name_to_logical_model_id_.end())
+        return LogicalModelId::INVALID();
+    return itr->second;
+}
+
+void LogicalModels::clear_models() {
+    // Free the model data of all models.
+    for (LogicalModelId model_id : all_models()) {
+        free_model_data(logical_models_[model_id]);
+    }
+    // Clear all data structures.
+    logical_model_ids_.clear();
+    logical_models_.clear();
+    model_name_to_logical_model_id_.clear();
+}

@@ -1,8 +1,11 @@
 #pragma once
 
 #include <cstdint>
-#include "device_grid.h"
+#include <memory>
+
 #include "rr_graph_fwd.h"
+
+class DeviceGrid;
 
 using HeapNodePriority = float;
 using HeapNodeId = RRNodeId;

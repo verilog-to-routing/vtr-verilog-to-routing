@@ -894,3 +894,153 @@ void t_rr_graph_storage::reorder(const vtr::vector<RRNodeId, RRNodeId>& order,
         }
     }
 }
+
+t_rr_graph_storage::t_rr_graph_storage() {
+    clear();
+}
+
+t_rr_graph_storage::~t_rr_graph_storage() = default;
+
+std::optional<const std::string*> t_rr_graph_storage::node_name(RRNodeId id) const {
+    auto it = node_name_.find(id);
+    if (it != node_name_.end()) {
+        return &it->second; // Return the value if key is found
+    }
+    return std::nullopt; // Return an empty optional if key is not found
+}
+
+RRNodeId t_rr_graph_storage::virtual_clock_network_root_idx(const char* clock_network_name) const {
+    // Check if the clock network name exists in the list of virtual sink entries
+    auto it = virtual_clock_network_root_idx_.find(clock_network_name);
+
+    if (it != virtual_clock_network_root_idx_.end()) {
+        // Return the node ID for the virtual sink of the given clock network name
+        return it->second;
+    }
+
+    // Return INVALID RRNodeID if the clock network name is not found
+    return RRNodeId::INVALID();
+}
+
+bool t_rr_graph_storage::is_virtual_clock_network_root(RRNodeId id) const {
+    for (const auto& pair : virtual_clock_network_root_idx_) {
+        if (pair.second == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void t_rr_graph_storage::for_each_edge(std::function<void(RREdgeId, RRNodeId, RRNodeId)> apply) const {
+    for (size_t i = 0; i < edge_dest_node_.size(); i++) {
+        RREdgeId edge(i);
+        apply(edge, edge_src_node_[edge], edge_dest_node_[edge]);
+    }
+}
+
+void t_rr_graph_storage::make_room_for_node(RRNodeId elem_position) {
+    make_room_in_vector(&node_storage_, size_t(elem_position));
+
+    // Reserve the capacity based on node_storage_. The capacity is determined in
+    // make_room_in_vector(), which uses a power-of-two growth pattern to avoid
+    // growing the vector one element at a time.
+    node_ptc_.reserve(node_storage_.capacity());
+    node_ptc_.resize(node_storage_.size());
+
+    node_layer_.reserve(node_storage_.capacity());
+    node_layer_.resize(node_storage_.size());
+
+    if (is_tileable_) {
+        node_bend_start_.reserve(node_storage_.capacity());
+        node_bend_start_.resize(node_storage_.size());
+
+        node_bend_end_.reserve(node_storage_.capacity());
+        node_bend_end_.resize(node_storage_.size());
+
+        node_tilable_track_nums_.reserve(node_storage_.capacity());
+        node_tilable_track_nums_.resize(node_storage_.size());
+    }
+}
+
+void t_rr_graph_storage::reserve(size_t size) {
+    // No edges can be assigned if mutating the rr node array.
+    VTR_ASSERT(!edges_read_);
+    node_storage_.reserve(size);
+    node_ptc_.reserve(size);
+    node_layer_.reserve(size);
+    if (is_tileable_) {
+        node_bend_start_.reserve(size);
+        node_bend_end_.reserve(size);
+        node_tilable_track_nums_.reserve(size);
+    }
+}
+
+void t_rr_graph_storage::resize(size_t size) {
+    // No edges can be assigned if mutating the rr node array.
+    VTR_ASSERT(!edges_read_);
+    node_storage_.resize(size);
+    node_ptc_.resize(size);
+    node_layer_.resize(size);
+    if (is_tileable_) {
+        node_bend_start_.resize(size);
+        node_bend_end_.resize(size);
+        node_tilable_track_nums_.resize(size);
+    }
+}
+
+void t_rr_graph_storage::clear() {
+    node_storage_.clear();
+    node_ptc_.clear();
+    node_first_edge_.clear();
+    node_fan_in_.clear();
+    node_layer_.clear();
+    node_bend_start_.clear();
+    node_bend_end_.clear();
+    node_tilable_track_nums_.clear();
+    node_name_.clear();
+    virtual_clock_network_root_idx_.clear();
+    edge_src_node_.clear();
+    edge_dest_node_.clear();
+    edge_switch_.clear();
+    edge_remapped_.clear();
+    edges_read_ = false;
+    partitioned_ = false;
+    remapped_edges_ = false;
+}
+
+void t_rr_graph_storage::clear_temp_storage() {
+    edge_remapped_.clear();
+}
+
+void t_rr_graph_storage::init_edge_remap(bool val) {
+    edge_remapped_.clear();
+    edge_remapped_.resize(edge_switch_.size(), val);
+}
+
+void t_rr_graph_storage::shrink_to_fit() {
+    node_storage_.shrink_to_fit();
+    node_ptc_.shrink_to_fit();
+    node_first_edge_.shrink_to_fit();
+    node_fan_in_.shrink_to_fit();
+    node_layer_.shrink_to_fit();
+    node_bend_start_.shrink_to_fit();
+    node_bend_end_.shrink_to_fit();
+    node_tilable_track_nums_.shrink_to_fit();
+    edge_src_node_.shrink_to_fit();
+    edge_dest_node_.shrink_to_fit();
+    edge_switch_.shrink_to_fit();
+    edge_remapped_.shrink_to_fit();
+}
+
+void t_rr_graph_storage::emplace_back() {
+    // No edges can be assigned if mutating the rr node array.
+    VTR_ASSERT(!edges_read_);
+    node_storage_.emplace_back();
+    node_ptc_.emplace_back();
+    node_layer_.emplace_back();
+    if (is_tileable_) {
+        node_bend_start_.emplace_back();
+        node_bend_end_.emplace_back();
+        node_tilable_track_nums_.emplace_back();
+    }
+}

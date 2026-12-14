@@ -32,6 +32,7 @@
 #include "vtr_log.h"
 #include "vpr_types.h"
 #include "vtr_vector.h"
+#include "concrete_timing_info.h"
 
 /**
  * @brief Empirical correction factor applied to the estimated wire usage of
@@ -363,10 +364,9 @@ t_ap_timing_estimate estimate_post_routing_timing(const PartialPlacement& p_plac
     // NOTE: A Tatum analyzer is used directly (instead of a SetupTimingInfo)
     //       since the slacks and criticalities of every pin are not needed.
     const TimingContext& timing_ctx = g_vpr_ctx.timing();
-    using SetupAnalyzerFactory = tatum::AnalyzerFactory<tatum::SetupAnalysis, tatum::ParallelWalker>;
-    std::shared_ptr<tatum::SetupTimingAnalyzer> analyzer = SetupAnalyzerFactory::make(*timing_ctx.graph,
-                                                                                      *timing_ctx.constraints,
-                                                                                      *delay_calc);
+    std::shared_ptr<tatum::SetupTimingAnalyzer> analyzer = make_full_setup_timing_analyzer(*timing_ctx.graph,
+                                                                                           *timing_ctx.constraints,
+                                                                                           *delay_calc);
     analyzer->update_timing();
 
     // Write the estimated timing graph to an echo file if requested.

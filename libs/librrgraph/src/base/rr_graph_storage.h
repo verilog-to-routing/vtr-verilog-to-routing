@@ -152,9 +152,8 @@ class t_rr_graph_view;
  */
 class t_rr_graph_storage {
   public:
-    t_rr_graph_storage() {
-        clear();
-    }
+    t_rr_graph_storage();
+    ~t_rr_graph_storage();
 
     // Prefer to use t_rr_graph_view over directly accessing
     // t_rr_graph_storage, unless mutating RR graph.
@@ -209,10 +208,7 @@ class t_rr_graph_storage {
     }
 
     Direction node_direction(RRNodeId id) const {
-        return get_node_direction(
-            vtr::array_view_id<RRNodeId, const t_rr_node_data>(
-                node_storage_.data(), node_storage_.size()),
-            id);
+        return node_storage_[id].dir_side_.direction;
     }
     const std::string& node_direction_string(RRNodeId id) const;
 
@@ -267,13 +263,7 @@ class t_rr_graph_storage {
      * @return An optional pointer to the string representing the name if found,
      *         otherwise an empty optional.
      */
-    std::optional<const std::string*> node_name(RRNodeId id) const {
-        auto it = node_name_.find(id);
-        if (it != node_name_.end()) {
-            return &it->second; // Return the value if key is found
-        }
-        return std::nullopt; // Return an empty optional if key is not found
-    }
+    std::optional<const std::string*> node_name(RRNodeId id) const;
 
     /**
      * @brief Returns the node ID of the virtual sink for the specified clock network name.
@@ -284,18 +274,7 @@ class t_rr_graph_storage {
      * @return The node ID of the virtual sink associated with the provided clock network name,
      *         or INVALID RRNodeID if the clock network name is not found.
      */
-    RRNodeId virtual_clock_network_root_idx(const char* clock_network_name) const {
-        // Check if the clock network name exists in the list of virtual sink entries
-        auto it = virtual_clock_network_root_idx_.find(clock_network_name);
-
-        if (it != virtual_clock_network_root_idx_.end()) {
-            // Return the node ID for the virtual sink of the given clock network name
-            return it->second;
-        }
-
-        // Return INVALID RRNodeID if the clock network name is not found
-        return RRNodeId::INVALID();
-    }
+    RRNodeId virtual_clock_network_root_idx(const char* clock_network_name) const;
 
     /**
      * @brief Checks if the specified RRNode ID is a virtual sink for a clock network.
@@ -308,14 +287,7 @@ class t_rr_graph_storage {
      * @param id The ID of an RRNode.
      * @return True if the node with the given ID is a virtual sink for a clock network, false otherwise.
      */
-    bool is_virtual_clock_network_root(RRNodeId id) const {
-        for (const auto& pair : virtual_clock_network_root_idx_) {
-            if (pair.second == id) {
-                return true;
-            }
-        }
-        return false;
-    }
+    bool is_virtual_clock_network_root(RRNodeId id) const;
 
     /** @brief This prefetechs hot RR node data required for optimization.
      *
@@ -456,12 +428,7 @@ class t_rr_graph_storage {
     /** 
      * @brief Call the `apply` function with the edge id, source, and sink nodes of every edge. 
      */
-    void for_each_edge(std::function<void(RREdgeId, RRNodeId, RRNodeId)> apply) const {
-        for (size_t i = 0; i < edge_dest_node_.size(); i++) {
-            RREdgeId edge(i);
-            apply(edge, edge_src_node_[edge], edge_dest_node_[edge]);
-        }
-    }
+    void for_each_edge(std::function<void(RREdgeId, RRNodeId, RRNodeId)> apply) const;
 
     /** 
      * @brief Get the destination node for the iedge'th edge from specified RRNodeId.
@@ -507,57 +474,13 @@ class t_rr_graph_storage {
      * if push_back(x) / emplace_back() were used if underlying storage
      * was not pre-allocated.
      */
-    void make_room_for_node(RRNodeId elem_position) {
-        make_room_in_vector(&node_storage_, size_t(elem_position));
-
-        // Reserve the capacity based on node_storage_. The capacity is determined in
-        // make_room_in_vector(), which uses a power-of-two growth pattern to avoid
-        // growing the vector one element at a time.
-        node_ptc_.reserve(node_storage_.capacity());
-        node_ptc_.resize(node_storage_.size());
-
-        node_layer_.reserve(node_storage_.capacity());
-        node_layer_.resize(node_storage_.size());
-
-        if (is_tileable_) {
-            node_bend_start_.reserve(node_storage_.capacity());
-            node_bend_start_.resize(node_storage_.size());
-
-            node_bend_end_.reserve(node_storage_.capacity());
-            node_bend_end_.resize(node_storage_.size());
-
-            node_tilable_track_nums_.reserve(node_storage_.capacity());
-            node_tilable_track_nums_.resize(node_storage_.size());
-        }
-    }
+    void make_room_for_node(RRNodeId elem_position);
 
     /** @brief  Reserve storage for RR nodes. */
-    void reserve(size_t size) {
-        // No edges can be assigned if mutating the rr node array.
-        VTR_ASSERT(!edges_read_);
-        node_storage_.reserve(size);
-        node_ptc_.reserve(size);
-        node_layer_.reserve(size);
-        if (is_tileable_) {
-            node_bend_start_.reserve(size);
-            node_bend_end_.reserve(size);
-            node_tilable_track_nums_.reserve(size);
-        }
-    }
+    void reserve(size_t size);
 
     /** @brief  Resize node storage to accommodate size RR nodes. */
-    void resize(size_t size) {
-        // No edges can be assigned if mutating the rr node array.
-        VTR_ASSERT(!edges_read_);
-        node_storage_.resize(size);
-        node_ptc_.resize(size);
-        node_layer_.resize(size);
-        if (is_tileable_) {
-            node_bend_start_.resize(size);
-            node_bend_end_.resize(size);
-            node_tilable_track_nums_.resize(size);
-        }
-    }
+    void resize(size_t size);
 
     /** @brief Number of RR nodes that can be accessed. */
     size_t size() const {
@@ -572,72 +495,25 @@ class t_rr_graph_storage {
     /** @brief Remove all nodes and edges from the RR graph.
      * This method re-enables graph mutation if the graph was read-only.
      */
-    void clear() {
-        node_storage_.clear();
-        node_ptc_.clear();
-        node_first_edge_.clear();
-        node_fan_in_.clear();
-        node_layer_.clear();
-        node_bend_start_.clear();
-        node_bend_end_.clear();
-        node_tilable_track_nums_.clear();
-        node_name_.clear();
-        virtual_clock_network_root_idx_.clear();
-        edge_src_node_.clear();
-        edge_dest_node_.clear();
-        edge_switch_.clear();
-        edge_remapped_.clear();
-        edges_read_ = false;
-        partitioned_ = false;
-        remapped_edges_ = false;
-    }
+    void clear();
 
     /** @brief
      * Clear the data structures that are mainly used during RR graph construction.
      * After RR Graph is build, we no longer need these data structures.
      */
-    void clear_temp_storage() {
-        edge_remapped_.clear();
-    }
+    void clear_temp_storage();
 
     /** @brief Clear edge_remap data structure, and then initialize it with the given value */
-    void init_edge_remap(bool val) {
-        edge_remapped_.clear();
-        edge_remapped_.resize(edge_switch_.size(), val);
-    }
+    void init_edge_remap(bool val);
 
     /** @brief Shrink memory usage of the RR graph storage.
      * Note that this will temporarily increase the amount of storage required
      * to allocate the small array and copy the data.
      */
-    void shrink_to_fit() {
-        node_storage_.shrink_to_fit();
-        node_ptc_.shrink_to_fit();
-        node_first_edge_.shrink_to_fit();
-        node_fan_in_.shrink_to_fit();
-        node_layer_.shrink_to_fit();
-        node_bend_start_.shrink_to_fit();
-        node_bend_end_.shrink_to_fit();
-        node_tilable_track_nums_.shrink_to_fit();
-        edge_src_node_.shrink_to_fit();
-        edge_dest_node_.shrink_to_fit();
-        edge_switch_.shrink_to_fit();
-        edge_remapped_.shrink_to_fit();
-    }
+    void shrink_to_fit();
 
     /** @brief Append 1 more RR node to the RR graph.*/
-    void emplace_back() {
-        // No edges can be assigned if mutating the rr node array.
-        VTR_ASSERT(!edges_read_);
-        node_storage_.emplace_back();
-        node_ptc_.emplace_back();
-        node_layer_.emplace_back();
-        if (is_tileable_) {
-            node_bend_start_.emplace_back();
-            node_bend_end_.emplace_back();
-            node_tilable_track_nums_.emplace_back();
-        }
-    }
+    void emplace_back();
 
     /** @brief Given `order`, a vector mapping each RRNodeId to a new one (old -> new),
      * and `inverse_order`, its inverse (new -> old), update the t_rr_graph_storage

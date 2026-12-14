@@ -10,6 +10,8 @@ RRGraphBuilder::RRGraphBuilder() {
     is_edge_dirty_ = true;
 }
 
+RRGraphBuilder::~RRGraphBuilder() = default;
+
 t_rr_graph_storage& RRGraphBuilder::rr_nodes() {
     return node_storage_;
 }
@@ -239,4 +241,64 @@ void RRGraphBuilder::add_track_node_to_lookup(RRNodeId node) {
             }
         }
     }
+}
+
+size_t RRGraphBuilder::rr_node_metadata_size() const {
+    return rr_node_metadata_.size();
+}
+
+size_t RRGraphBuilder::rr_edge_metadata_size() const {
+    return rr_edge_metadata_.size();
+}
+
+vtr::flat_map<int, t_metadata_dict>::const_iterator RRGraphBuilder::find_rr_node_metadata(const int& lookup_key) const {
+    return rr_node_metadata_.find(lookup_key);
+}
+
+vtr::flat_map<std::tuple<int, int, short int>, t_metadata_dict>::const_iterator RRGraphBuilder::find_rr_edge_metadata(const std::tuple<int, int, short int>& lookup_key) const {
+    return rr_edge_metadata_.find(lookup_key);
+}
+
+vtr::flat_map<int, t_metadata_dict>::const_iterator RRGraphBuilder::end_rr_node_metadata() const {
+    return rr_node_metadata_.end();
+}
+
+vtr::flat_map<std::tuple<int, int, short int>, t_metadata_dict>::const_iterator RRGraphBuilder::end_rr_edge_metadata() const {
+    return rr_edge_metadata_.end();
+}
+
+RRSegmentId RRGraphBuilder::add_rr_segment(const t_segment_inf& segment_info) {
+    //Allocate an ID
+    RRSegmentId segment_id = RRSegmentId(segment_ids_.size());
+    segment_ids_.push_back(segment_id);
+
+    rr_segments_.push_back(segment_info);
+
+    return segment_id;
+}
+
+RRSwitchId RRGraphBuilder::add_rr_switch(const t_rr_switch_inf& switch_info) {
+    //Allocate an ID
+    RRSwitchId switch_id = RRSwitchId(rr_switch_inf_.size());
+
+    rr_switch_inf_.push_back(switch_info);
+
+    return switch_id;
+}
+
+void RRGraphBuilder::reserve_segments(size_t num_segments) {
+    this->segment_ids_.reserve(num_segments);
+    this->rr_segments_.reserve(num_segments);
+}
+
+void RRGraphBuilder::reserve_switches(size_t num_switches) {
+    this->rr_switch_inf_.reserve(num_switches);
+}
+
+void RRGraphBuilder::resize_switches(size_t size) {
+    rr_switch_inf_.resize(size);
+}
+
+bool RRGraphBuilder::validate() const {
+    return node_storage_.validate(rr_switch_inf_) && edges_to_build_.empty();
 }

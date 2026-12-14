@@ -477,3 +477,45 @@ const t_grid_def& t_arch::grid_layout() const {
     VTR_ASSERT_SAFE_MSG(false, "Device layout not found.");
     return grid_layouts.front(); // unreachable, keeps compiler happy
 }
+
+/*
+ * t_metadata_dict
+ */
+
+bool t_metadata_dict::has(vtr::interned_string key) const {
+    return this->count(key) >= 1;
+}
+
+const std::vector<t_metadata_value>* t_metadata_dict::get(vtr::interned_string key) const {
+    auto iter = this->find(key);
+    if (iter != this->end()) {
+        return &iter->second;
+    }
+    return nullptr;
+}
+
+const t_metadata_value* t_metadata_dict::one(vtr::interned_string key) const {
+    auto values = get(key);
+    if (values == nullptr) {
+        return nullptr;
+    }
+    if (values->size() != 1) {
+        return nullptr;
+    }
+    return &((*values)[0]);
+}
+
+void t_metadata_dict::add(vtr::interned_string key, vtr::interned_string value) {
+    // Get the iterator to the key, which may already have elements if
+    // add was called with this key in the past.
+    (*this)[key].emplace_back(value);
+}
+
+/*
+ * t_pb_graph_node
+ */
+
+void t_pb_graph_node::alloc_pins(int num_pins) {
+    VTR_ASSERT(pins_.empty());
+    pins_ = std::vector<t_pb_graph_pin>(num_pins);
+}

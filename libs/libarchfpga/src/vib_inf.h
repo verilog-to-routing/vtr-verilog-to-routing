@@ -8,26 +8,11 @@
  *          https://doi.org/10.1109/ICFPT59805.2023.00014
  */
 
-#include <functional>
-#include <utility>
-#include <vector>
-#include <unordered_map>
 #include <string>
-#include <map>
-#include <unordered_map>
-#include <limits>
-#include <numeric>
-#include <set>
-#include <unordered_set>
-
-#include "vtr_ndmatrix.h"
-#include "vtr_hash.h"
-#include "vtr_bimap.h"
-#include "vtr_string_interning.h"
-#include "vtr_log.h"
+#include <vector>
 
 #include "logic_types.h"
-#include "clock_types.h"
+#include "vtr_ndmatrix.h"
 
 /**
  * @brief Segment group information.
@@ -258,17 +243,11 @@ class VibDeviceGrid {
         return vib_grid_[layer][x][y];
     }
 
-    size_t num_mux_nodes(size_t layer, size_t x, size_t y) const {
-        return vib_grid_[layer][x][y]->get_first_stages().size();
-    }
+    size_t num_mux_nodes(size_t layer, size_t x, size_t y) const;
 
-    std::string mux_node_name(size_t layer, size_t x, size_t y, size_t mux_index) const {
-        return vib_grid_[layer][x][y]->get_first_stages()[mux_index].mux_name;
-    }
+    std::string mux_node_name(size_t layer, size_t x, size_t y, size_t mux_index) const;
 
-    std::string vib_pbtype_name(size_t layer, size_t x, size_t y) const {
-        return vib_grid_[layer][x][y]->get_pbtype_name();
-    }
+    std::string vib_pbtype_name(size_t layer, size_t x, size_t y) const;
 
     bool is_empty() const {
         return vib_grid_.empty();

@@ -52,8 +52,8 @@
  * is defined (disabled by default).
  */
 
-#include <unordered_set>
 #include <string>
+#include <tuple>
 
 // Unconditional logging macros
 #define VTR_LOG(...) VTR_LOGV(true, __VA_ARGS__)
@@ -142,9 +142,6 @@ extern PrintHandlerDirect printf_direct;
 void set_log_file(const char* filename);
 
 } // namespace vtr
-
-static std::unordered_set<std::string> warnings_to_suppress;
-static std::string noisy_warn_log_file;
 
 /**
  * @brief The following data structure and functions allow to suppress noisy warnings and direct them into an external file, if specified.

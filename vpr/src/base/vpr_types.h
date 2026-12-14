@@ -522,11 +522,13 @@ struct t_pl_offset {
 
     friend bool operator<(const t_pl_offset& lhs, const t_pl_offset& rhs) {
         VTR_ASSERT(lhs.layer == rhs.layer);
-        return std::tie(lhs.x, lhs.y, lhs.sub_tile) < std::tie(rhs.x, rhs.y, rhs.sub_tile);
+        if (lhs.x != rhs.x) return lhs.x < rhs.x;
+        if (lhs.y != rhs.y) return lhs.y < rhs.y;
+        return lhs.sub_tile < rhs.sub_tile;
     }
 
     friend bool operator==(const t_pl_offset& lhs, const t_pl_offset& rhs) {
-        return std::tie(lhs.x, lhs.y, lhs.sub_tile, lhs.layer) == std::tie(rhs.x, rhs.y, rhs.sub_tile, rhs.layer);
+        return lhs.x == rhs.x && lhs.y == rhs.y && lhs.sub_tile == rhs.sub_tile && lhs.layer == rhs.layer;
     }
 
     friend bool operator!=(const t_pl_offset& lhs, const t_pl_offset& rhs) {
@@ -619,11 +621,13 @@ struct t_pl_loc {
 
     friend bool operator<(const t_pl_loc& lhs, const t_pl_loc& rhs) {
         VTR_ASSERT(lhs.layer == rhs.layer);
-        return std::tie(lhs.x, lhs.y, lhs.sub_tile) < std::tie(rhs.x, rhs.y, rhs.sub_tile);
+        if (lhs.x != rhs.x) return lhs.x < rhs.x;
+        if (lhs.y != rhs.y) return lhs.y < rhs.y;
+        return lhs.sub_tile < rhs.sub_tile;
     }
 
     friend bool operator==(const t_pl_loc& lhs, const t_pl_loc& rhs) {
-        return std::tie(lhs.layer, lhs.x, lhs.y, lhs.sub_tile) == std::tie(rhs.layer, rhs.x, rhs.y, rhs.sub_tile);
+        return lhs.layer == rhs.layer && lhs.x == rhs.x && lhs.y == rhs.y && lhs.sub_tile == rhs.sub_tile;
     }
 
     friend bool operator!=(const t_pl_loc& lhs, const t_pl_loc& rhs) {
@@ -1634,7 +1638,8 @@ struct t_node_edge {
 
     //For std::set
     friend bool operator<(const t_node_edge& lhs, const t_node_edge& rhs) {
-        return std::tie(lhs.from_node, lhs.to_node) < std::tie(rhs.from_node, rhs.to_node);
+        if (lhs.from_node != rhs.from_node) return lhs.from_node < rhs.from_node;
+        return lhs.to_node < rhs.to_node;
     }
 };
 

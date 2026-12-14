@@ -383,10 +383,7 @@ class RouteTree {
      * Use this constructor where possible (needed for prune() to work) */
     RouteTree(RoutingNetId inet);
 
-    ~RouteTree() {
-        std::unique_lock<std::mutex> write_lock(_write_mutex);
-        free_list(_root);
-    }
+    ~RouteTree();
 
     /** Add the most recently finished wire segment to the routing tree, and
      * update the Tdel, etc. numbers for the rest of the routing tree. hptr
@@ -559,42 +556,10 @@ class RouteTree {
     void freeze_x(RouteTreeNode& rt_node);
 
     /** Add node to parent, set up prev/next links, set up parent-child links and update lookup. */
-    inline void add_node(RouteTreeNode* parent, RouteTreeNode* node) {
-        node->_prev = parent;
-        node->_next = parent->_next;
-        if (parent->_next)
-            parent->_next->_prev = node;
-
-        node->_parent = parent;
-        /* If parent is a leaf, its _next ptr isn't a child node. Update _subtree_end
-         * Otherwise, update the sibling ptr, since a sibling exists, it's the end of our subtree.
-         * These two pointers are a union, see RouteTreeNode definition for details */
-        if (parent->is_leaf()) {
-            node->_subtree_end = parent->_subtree_end;
-        } else {
-            node->_next_sibling = parent->_next;
-        }
-        parent->_next = node;
-
-        /** Add node to RR to RT lookup */
-        _rr_node_to_rt_node[node->inode] = node;
-        /** If node is a SINK (net_pin_index > 0), also add it to sink RT lookup */
-        if (node->net_pin_index > 0 && _net_id.is_valid())
-            _isink_to_rt_node[node->net_pin_index - 1] = node;
-
-        /* Now it's a branch */
-        parent->_is_leaf = false;
-    }
+    void add_node(RouteTreeNode* parent, RouteTreeNode* node);
 
     /** Free all nodes after node */
-    inline void free_list(RouteTreeNode* node) {
-        RouteTreeNode* p = node;
-        while (p) {
-            RouteTreeNode* x = p;
-            p = p->_next;
-            free_node(x);
-        }
-    }
+    void free_list(RouteTreeNode* node);
 
     /** Make a copy of rhs and return it. Updates _rr_node_to_rt_node */
     RouteTreeNode* copy_tree(const RouteTreeNode* rhs);
@@ -603,48 +568,11 @@ class RouteTree {
     void copy_tree_x(RouteTreeNode* lhs, const RouteTreeNode& rhs);
 
     /** Free a node. Only keeps the linked list valid (not the tree ptrs) */
-    inline void free_node(RouteTreeNode* node) {
-        if (node->_prev)
-            node->_prev->_next = node->_next;
-        if (node->_next)
-            node->_next->_prev = node->_prev;
-        delete node;
-    }
+    void free_node(RouteTreeNode* node);
 
     /** Iterate through parent's child nodes and remove if p returns true.
      * Updates tree ptrs and _rr_node_to_rt_node. */
-    inline void remove_child_if(RouteTreeNode& parent, const std::function<bool(RouteTreeNode&)>& p) {
-        RouteTreeNode* curr = parent._next;
-        RouteTreeNode* prev = nullptr;
-        RouteTreeNode* end = parent._subtree_end;
-        while (curr != end) {
-            if (p(*curr)) {
-                _rr_node_to_rt_node.erase(curr->inode);
-                /* Here is a tricky part: when updating prev's _next_sibling, we need to also
-                 * update the _subtree_end/_next_sibling ptrs of prev's subtree. We know that
-                 * _next_sibling points to _subtree_end in the last ("rightmost") node of every
-                 * level. _subtree_end's _prev will take us to the rightmost leaf in the subtree,
-                 * and from there we can walk up via _parent ptrs and update along the way */
-                if (prev) {
-                    RouteTreeNode* q = prev->_subtree_end->_prev;
-                    while (q != prev) {
-                        q->_subtree_end = curr->_subtree_end;
-                        q = q->_parent;
-                    }
-                    prev->_next_sibling = curr->_next_sibling;
-                }
-                RouteTreeNode* x = curr;
-                curr = curr->_next_sibling;
-                free_node(x);
-            } else {
-                prev = curr;
-                curr = curr->_next_sibling;
-            }
-        }
-        /* did this node become a leaf? */
-        if (parent._next == nullptr || parent._next->_parent != &parent)
-            parent._is_leaf = true;
-    }
+    void remove_child_if(RouteTreeNode& parent, const std::function<bool(RouteTreeNode&)>& p);
 
     /** Root node.
      * This is also the internal node list via the ptrs in RouteTreeNode. */

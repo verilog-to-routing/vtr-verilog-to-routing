@@ -695,11 +695,11 @@ class RRGraphView {
     /** @brief Return the metadata of rr nodes
      * @warning The Metadata should stay as an independent data structure than rest of the internal data,
      *  e.g., node_lookup! */
-    MetadataStorage<int> rr_node_metadata_data() const {
+    const MetadataStorage<int>& rr_node_metadata_data() const {
         return rr_node_metadata_;
     }
     /// @brief Return the metadata of rr edges
-    MetadataStorage<std::tuple<int, int, short>> rr_edge_metadata_data() const {
+    const MetadataStorage<std::tuple<int, int, short>>& rr_edge_metadata_data() const {
         return rr_edge_metadata_;
     }
 
