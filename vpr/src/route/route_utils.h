@@ -67,8 +67,7 @@ bool early_reconvergence_exit_heuristic(const t_router_opts& router_opts,
 void generate_route_timing_reports(const t_router_opts& router_opts,
                                    const t_analysis_opts& analysis_opts,
                                    const SetupTimingInfo& timing_info,
-                                   const RoutingDelayCalculator& delay_calc,
-                                   bool is_flat);
+                                   const RoutingDelayCalculator& delay_calc);
 
 /** Get the maximum number of pins used in the netlist (used to allocate things) */
 int get_max_pins_per_net(const RoutingNetlist& net_list);

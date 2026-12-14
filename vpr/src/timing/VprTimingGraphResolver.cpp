@@ -14,17 +14,13 @@ VprTimingGraphResolver::VprTimingGraphResolver(const AtomNetlist& netlist,
                                                const LogicalModels& models,
                                                const tatum::TimingGraph& timing_graph,
                                                const AnalysisDelayCalculator& delay_calc,
-                                               bool is_flat,
                                                const BlkLocRegistry& blk_loc_registry)
     : netlist_(netlist)
     , netlist_lookup_(netlist_lookup)
     , models_(models)
     , timing_graph_(timing_graph)
     , delay_calc_(delay_calc)
-    , is_flat_(is_flat)
-    , blk_loc_registry_(blk_loc_registry) {
-    VTR_ASSERT_MSG(is_flat_ == delay_calc_.is_flat_, "The timing graph resolver and its delay calculator must agree on whether the routing is flat");
-}
+    , blk_loc_registry_(blk_loc_registry) {}
 
 std::string VprTimingGraphResolver::node_name(tatum::NodeId node) const {
     AtomPinId pin = netlist_lookup_.tnode_atom_pin(node);
@@ -152,14 +148,14 @@ std::vector<tatum::DelayComponent> VprTimingGraphResolver::interconnect_delay_br
     // is disabled, since the delay calculator does not cache them with flat routing.
     ClusterPinId src_pin = ClusterPinId::INVALID();
     ClusterPinId sink_pin = ClusterPinId::INVALID();
-    if (!is_flat_) {
+    if (!delay_calc_.is_flat()) {
         //Force delay calculation to ensure results are cached (redundant if already up-to-date)
         delay_calc_.atom_net_delay(timing_graph_, edge, delay_type);
 
         std::tie(src_pin, sink_pin) = delay_calc_.get_cached_pins(edge, delay_type);
     }
 
-    if (!src_pin && !sink_pin && !is_flat_) {
+    if (!src_pin && !sink_pin && !delay_calc_.is_flat()) {
         //Cluster internal
         tatum::NodeId node = timing_graph_.edge_sink_node(edge);
 
@@ -195,7 +191,7 @@ std::vector<tatum::DelayComponent> VprTimingGraphResolver::interconnect_delay_br
         tatum::Time driver_clb_delay;
         tatum::Time sink_clb_delay;
 
-        if (is_flat_) {
+        if (delay_calc_.is_flat()) {
             // With flat routing the connections of the atom nets are routed
             AtomPinId atom_src_pin = netlist_lookup_.tnode_atom_pin(timing_graph_.edge_src_node(edge));
             AtomPinId atom_sink_pin = netlist_lookup_.tnode_atom_pin(timing_graph_.edge_sink_node(edge));

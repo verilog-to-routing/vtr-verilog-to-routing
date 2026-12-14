@@ -247,14 +247,13 @@ bool is_iteration_complete(bool routing_is_feasible, const t_router_opts& router
 void generate_route_timing_reports(const t_router_opts& router_opts,
                                    const t_analysis_opts& analysis_opts,
                                    const SetupTimingInfo& timing_info,
-                                   const RoutingDelayCalculator& delay_calc,
-                                   bool is_flat) {
+                                   const RoutingDelayCalculator& delay_calc) {
     auto& timing_ctx = g_vpr_ctx.timing();
     auto& atom_ctx = g_vpr_ctx.atom();
     const auto& blk_loc_registry = g_vpr_ctx.placement().blk_loc_registry();
     const LogicalModels& models = g_vpr_ctx.device().arch->models;
 
-    VprTimingGraphResolver resolver(atom_ctx.netlist(), atom_ctx.lookup(), models, *timing_ctx.graph, delay_calc, is_flat, blk_loc_registry);
+    VprTimingGraphResolver resolver(atom_ctx.netlist(), atom_ctx.lookup(), models, *timing_ctx.graph, delay_calc, blk_loc_registry);
     resolver.set_detail_level(analysis_opts.timing_report_detail);
 
     tatum::TimingReporter timing_reporter(resolver, *timing_ctx.graph, *timing_ctx.constraints);
