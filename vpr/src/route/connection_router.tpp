@@ -236,8 +236,7 @@ float ConnectionRouter<Heap>::compute_node_cost_using_rcv(const t_conn_cost_para
                                                           float backwards_cong,
                                                           float R_upstream) {
     const t_conn_delay_budget* delay_budget = cost_params.delay_budget;
-    const auto [expected_delay, expected_cong] = router_lookahead_.get_expected_delay_and_cong(to_node, target_node, cost_params, R_upstream);
-
+    const auto [expected_delay, expected_cong] = router_lookahead_.get_expected_pure_delay_and_scaled_cong(to_node, target_node, cost_params, R_upstream);
     float expected_total_cong = expected_cong + backwards_cong;
     float expected_total_delay = expected_delay + backwards_delay;
 
@@ -249,14 +248,9 @@ float ConnectionRouter<Heap>::compute_node_cost_using_rcv(const t_conn_cost_para
     // Normalization constant defined in RCV paper cited above
     constexpr float NORMALIZATION_CONSTANT = 100e-12;
 
-    float expected_total_delay_cost = expected_total_delay;
+    float expected_total_delay_cost = expected_total_delay * cost_params.criticality;
     expected_total_delay_cost += (delay_budget->short_path_criticality + cost_params.criticality) * std::max(0.f, delay_budget->target_delay - expected_total_delay);
-    if (delay_budget->routing_budgets_algorithm == LOW_SKEW_CLOCK) {
-        // Unlike the other budgeting algorithms, low-skew clock budgets set min == target == max for
-        // every clock connection, so this term is needed to symmetrically discourage overshooting the
-        // target delay (otherwise nothing stops the router from drifting arbitrarily far above it).
-        expected_total_delay_cost += std::pow(std::max(0.f, expected_total_delay - delay_budget->max_delay), 2) / NORMALIZATION_CONSTANT;
-    }
+    expected_total_delay_cost += std::pow(std::max(0.f, expected_total_delay - delay_budget->max_delay), 2) / NORMALIZATION_CONSTANT;
     expected_total_delay_cost += std::pow(std::max(0.f, delay_budget->min_delay - expected_total_delay), 2) / NORMALIZATION_CONSTANT;
     float expected_total_cong_cost = expected_total_cong;
 
@@ -372,7 +366,7 @@ void ConnectionRouter<Heap>::evaluate_timing_driven_total_cost(RTExploredNode* t
     float total_cost = 0.;
 
     if (rcv_path_manager.is_enabled() && to->path_data != nullptr) {
-        to->path_data->backward_delay += cost_params.criticality * Tdel;
+        to->path_data->backward_delay += Tdel;
         float cong_cost = get_rr_cong_cost(to->index, cost_params.pres_fac);
         if (has_bus_muxes_) {
             // Keep the RCV congestion term consistent with the backward cost: add the control congestion.

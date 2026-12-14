@@ -419,7 +419,15 @@ float CompressedMapLookahead::get_expected_cost(RRNodeId current_node, RRNodeId 
 std::pair<float, float> CompressedMapLookahead::get_expected_delay_and_cong(RRNodeId from_node,
                                                                             RRNodeId to_node,
                                                                             const t_conn_cost_params& params,
-                                                                            float /* R_upstream */) const {
+                                                                            float R_upstream) const {
+    auto [delay_cost, cong_cost] = get_expected_pure_delay_and_scaled_cong(from_node, to_node, params, R_upstream);
+    return std::make_pair(params.criticality * delay_cost, cong_cost);
+}
+
+std::pair<float, float> CompressedMapLookahead::get_expected_pure_delay_and_scaled_cong(RRNodeId from_node,
+                                                                                        RRNodeId to_node,
+                                                                                        const t_conn_cost_params& params,
+                                                                                        float /* R_upstream */) const {
     auto& device_ctx = g_vpr_ctx.device();
     auto& rr_graph = device_ctx.rr_graph;
 
@@ -454,9 +462,6 @@ std::pair<float, float> CompressedMapLookahead::get_expected_delay_and_cong(RRNo
                                                                                          delta_y,
                                                                                          to_layer_num,
                                                                                          get_wire_cost_entry_compressed_lookahead);
-
-        expected_delay_cost *= params.criticality;
-        expected_cong_cost *= (1 - params.criticality);
 
         VTR_ASSERT_SAFE_MSG(std::isfinite(expected_delay_cost),
                             vtr::string_fmt("Lookahead failed to estimate cost from %s: %s",
@@ -497,13 +502,13 @@ std::pair<float, float> CompressedMapLookahead::get_expected_delay_and_cong(RRNo
                                                              is_flat_)
                                                 .c_str())
                                 .c_str());
-        expected_delay_cost = cost_entry.delay * params.criticality;
-        expected_cong_cost = cost_entry.congestion * (1 - params.criticality);
     } else if (from_type == e_rr_type::IPIN) { /* Change if you're allowing route-throughs */
         return std::make_pair(0., device_ctx.rr_indexed_data[RRIndexedDataId(SINK_COST_INDEX)].base_cost);
     } else { /* Change this if you want to investigate route-throughs */
         return std::make_pair(0., 0.);
     }
+
+    expected_cong_cost *= (1 - params.criticality);
 
     return std::make_pair(expected_delay_cost, expected_cong_cost);
 }

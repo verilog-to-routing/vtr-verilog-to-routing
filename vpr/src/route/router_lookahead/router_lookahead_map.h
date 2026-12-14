@@ -27,11 +27,13 @@ class MapLookahead final : public RouterLookahead {
 
   private:
     float get_expected_cost_flat_router(RRNodeId current_node, RRNodeId target_node, const t_conn_cost_params& params, float R_upstream) const;
-    //Same as get_expected_cost_flat_router(), but returns the delay and congestion costs separately
-    //instead of their sum (RCV requires this). It is called by get_expected_delay_and_cong() when is_flat_ is true.
+    // The helpers below return (delay, congestion) costs. Congestion is scaled by (1 - criticality);
+    // delay is unscaled. get_expected_delay_and_cong() applies the criticality scaling to the delay.
+    //Flat-routing delay/congestion lookup. Called by get_expected_pure_delay_and_scaled_cong() when is_flat_ is true.
     std::pair<float, float> get_expected_delay_and_cong_flat_router(RRNodeId current_node, RRNodeId target_node, const t_conn_cost_params& params, float R_upstream) const;
     //The original non-flat routing delay/congestion lookup.
-    //Called directly by get_expected_delay_and_cong_flat_router() and by get_expected_delay_and_cong() when !is_flat_.
+    //Called by get_expected_delay_and_cong_flat_router(), and by get_expected_pure_delay_and_scaled_cong()
+    //when is_flat_ is false.
     std::pair<float, float> get_expected_delay_and_cong_global(RRNodeId from_node, RRNodeId to_node, const t_conn_cost_params& params, float R_upstream) const;
     /**
      * @brief Add the intra-cluster cost from the target tile's root-level IPINs to the target SINK to a
@@ -70,7 +72,7 @@ class MapLookahead final : public RouterLookahead {
   protected:
     float get_expected_cost(RRNodeId current_node, RRNodeId target_node, const t_conn_cost_params& params, float R_upstream) const override;
     std::pair<float, float> get_expected_delay_and_cong(RRNodeId from_node, RRNodeId to_node, const t_conn_cost_params& params, float R_upstream) const override;
-
+    std::pair<float, float> get_expected_pure_delay_and_scaled_cong(RRNodeId from_node, RRNodeId to_node, const t_conn_cost_params& params, float R_upstream) const override;
     void compute(const std::vector<t_segment_inf>& segment_inf) override;
     void compute_intra_tile() override;
     void read(const std::string& file) override;
