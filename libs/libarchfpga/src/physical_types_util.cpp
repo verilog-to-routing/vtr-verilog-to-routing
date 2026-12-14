@@ -923,20 +923,8 @@ int get_edge_sw_arch_idx(t_physical_tile_type_ptr physical_tile,
                          t_logical_block_type_ptr logical_block,
                          int from_pin_physical_num,
                          int to_pin_physical_num) {
-    const t_pb_graph_pin* from_pb_pin;
-    const t_pb_graph_pin* to_pb_pin;
-    if (is_pin_on_tile(physical_tile, from_pin_physical_num)) {
-        from_pb_pin = get_tile_pin_pb_pin(physical_tile, logical_block, from_pin_physical_num);
-    } else {
-        from_pb_pin = get_pb_pin_from_pin_physical_num(physical_tile, from_pin_physical_num);
-    }
-
-    if (is_pin_on_tile(physical_tile, to_pin_physical_num)) {
-        to_pb_pin = get_tile_pin_pb_pin(physical_tile, logical_block, to_pin_physical_num);
-    } else {
-        to_pb_pin = get_pb_pin_from_pin_physical_num(physical_tile, to_pin_physical_num);
-    }
-
+    const t_pb_graph_pin* from_pb_pin = get_pb_pin_from_pin_physical_num(physical_tile, logical_block, from_pin_physical_num);
+    const t_pb_graph_pin* to_pb_pin = get_pb_pin_from_pin_physical_num(physical_tile, logical_block, to_pin_physical_num);
     return from_pb_pin->edge_to(to_pb_pin)->switch_type_idx;
 }
 
