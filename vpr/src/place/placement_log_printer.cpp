@@ -481,7 +481,7 @@ void PlacementLogPrinter::print_post_placement_stats() const {
         }
 
         generate_post_place_timing_reports(placer_.placer_opts_, placer_.analysis_opts_, *placer_.timing_info_,
-                                           *placer_.placement_delay_calc_, /*is_flat=*/false, placer_.placer_state_.blk_loc_registry());
+                                           *placer_.placement_delay_calc_, placer_.placer_state_.blk_loc_registry());
 
         // Print critical path delay metrics
         VTR_LOG("\n");
@@ -541,14 +541,13 @@ void generate_post_place_timing_reports(const t_placer_opts& placer_opts,
                                         const t_analysis_opts& analysis_opts,
                                         const SetupTimingInfo& timing_info,
                                         const PlacementDelayCalculator& delay_calc,
-                                        bool is_flat,
                                         const BlkLocRegistry& blk_loc_registry) {
     const auto& timing_ctx = g_vpr_ctx.timing();
     const auto& atom_ctx = g_vpr_ctx.atom();
     const LogicalModels& models = g_vpr_ctx.device().arch->models;
 
     VprTimingGraphResolver resolver(atom_ctx.netlist(), atom_ctx.lookup(), models, *timing_ctx.graph,
-                                    delay_calc, is_flat, blk_loc_registry);
+                                    delay_calc, blk_loc_registry);
     resolver.set_detail_level(analysis_opts.timing_report_detail);
 
     tatum::TimingReporter timing_reporter(resolver, *timing_ctx.graph,

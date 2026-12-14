@@ -314,7 +314,7 @@ bool route(const RoutingNetlist& net_list,
         VTR_ASSERT_SAFE(!router_opts.with_timing_analysis || check_net_delays(net_list, net_delay));
 
         if (itry == 1 && router_opts.with_timing_analysis) {
-            generate_route_timing_reports(router_opts, analysis_opts, *timing_info, *delay_calc, net_list.is_flat());
+            generate_route_timing_reports(router_opts, analysis_opts, *timing_info, *delay_calc);
         }
 
         float iter_cumm_time = iteration_timer.elapsed_sec();
