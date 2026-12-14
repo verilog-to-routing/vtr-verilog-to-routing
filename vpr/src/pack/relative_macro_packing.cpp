@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "atom_netlist.h"
-#include "atom_pb_bimap.h"
 #include "cluster_legalizer.h"
 #include "vpr_error.h"
 #include "vpr_utils.h"
@@ -291,7 +290,6 @@ const t_pb_graph_node* RelativeMacroPacker::molecule_locked_site(PackMoleculeId 
 
 void RelativeMacroPacker::log_locked_site_failure(PackMoleculeId molecule_id,
                                                   const LegalizationCluster& cluster,
-                                                  const AtomPBBimap& atom_pb_lookup,
                                                   const t_pb_graph_node* site) const {
     VTR_ASSERT(site != nullptr);
     AtomBlockId root_blk_id = prepacker_.get_molecule_root_atom(molecule_id);
@@ -304,7 +302,7 @@ void RelativeMacroPacker::log_locked_site_failure(PackMoleculeId molecule_id,
         for (AtomBlockId blk_id : prepacker_.get_molecule(cluster_mol_id).atom_block_ids) {
             if (!blk_id.is_valid())
                 continue;
-            const t_pb* atom_pb = atom_pb_lookup.atom_pb(blk_id);
+            const t_pb* atom_pb = cluster.atom_pb_lookup.atom_pb(blk_id);
             if (atom_pb != nullptr && atom_pb->pb_graph_node == site) {
                 VTR_LOG("\t\tRelative macro '%s' group %zu: atom '%s' is locked to primitive site '%s', which is already "
                         "occupied by atom '%s'. These atoms cannot share this site in the current cluster.\n",
@@ -403,7 +401,7 @@ void RelativeMacroPacker::prioritize_seeds(std::vector<PackMoleculeId>& seeds) c
 }
 
 std::vector<PackMoleculeId> RelativeMacroPacker::group_molecules_to_pack(UserRelativeGroupId group,
-                                                                         LegalizationClusterId cluster_id,
+                                                                         const LegalizationCluster& cluster,
                                                                          const ClusterLegalizer& cluster_legalizer,
                                                                          int log_verbosity) const {
     VTR_ASSERT(group.is_valid());
@@ -419,9 +417,9 @@ std::vector<PackMoleculeId> RelativeMacroPacker::group_molecules_to_pack(UserRel
         if (!seen.insert(mol_id).second)
             continue;
 
-        if (!cluster_legalizer.is_mol_clustered(mol_id)) {
+        if (!cluster_legalizer.is_mol_clustered(mol_id, cluster)) {
             order.push_back(mol_id);
-        } else if (cluster_legalizer.get_atom_cluster(blk_id) != cluster_id) {
+        } else if (!cluster.contains_molecule(mol_id)) {
             num_elsewhere++;
             if (!first_elsewhere.is_valid())
                 first_elsewhere = blk_id;
@@ -432,12 +430,12 @@ std::vector<PackMoleculeId> RelativeMacroPacker::group_molecules_to_pack(UserRel
     // report an error if it persists.
     VTR_LOGV(log_verbosity > 1 && num_elsewhere > 0,
              "\tRelative macro '%s' group %zu is split: %zu of its molecules are already in other clusters "
-             "(first: atom '%s' in cluster %zu) while cluster %zu is being seeded with the same group.\n",
+             "(first: atom '%s' in cluster %zu) while cluster '%s' is being seeded with the same group.\n",
              relative_macros_.get_group_macro_name(group).c_str(), size_t(group),
              num_elsewhere,
              atom_netlist_.block_name(first_elsewhere).c_str(),
              size_t(cluster_legalizer.get_atom_cluster(first_elsewhere)),
-             size_t(cluster_id));
+             cluster.pb->name.c_str());
 
     // Place locked roots before other molecules can occupy their sites.
     // Stable partition preserves their order from the constraints file.

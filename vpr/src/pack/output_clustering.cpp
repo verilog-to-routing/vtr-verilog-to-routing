@@ -65,9 +65,9 @@ static void count_stats_from_legalizer(const ClusterLegalizer& cluster_legalizer
                                        std::vector<int>& num_clb_inputs_used,
                                        std::vector<int>& num_clb_outputs_used) {
     for (LegalizationClusterId cluster_id : cluster_legalizer.clusters()) {
-        t_logical_block_type_ptr logical_block = cluster_legalizer.get_cluster_type(cluster_id);
+        t_logical_block_type_ptr logical_block = cluster_legalizer.get_cluster(cluster_id).type;
         t_physical_tile_type_ptr physical_tile = pick_physical_type(logical_block);
-        const t_pb* pb = cluster_legalizer.get_cluster_pb(cluster_id);
+        const t_pb* pb = cluster_legalizer.get_cluster(cluster_id).pb.get();
         for (int ipin = 0; ipin < logical_block->pb_type->num_pins; ipin++) {
             int physical_pin = get_physical_pin(physical_tile, logical_block, ipin);
             e_pin_type pin_type = get_pin_type_from_pin_physical_num(physical_tile, physical_pin);
@@ -603,9 +603,9 @@ static void clustering_xml_blocks_from_legalizer(pugi::xml_node& block_node,
     // its pb_route calculated.
     cluster_legalizer.finalize();
     for (LegalizationClusterId cluster_id : cluster_legalizer.clusters()) {
-        t_pb* pb = cluster_legalizer.get_cluster_pb(cluster_id);
+        t_pb* pb = cluster_legalizer.get_cluster(cluster_id).pb.get();
         clustering_xml_block(block_node,
-                             cluster_legalizer.get_cluster_type(cluster_id),
+                             cluster_legalizer.get_cluster(cluster_id).type,
                              pb,
                              size_t(cluster_id),
                              pb->pb_route);

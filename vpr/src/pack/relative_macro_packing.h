@@ -24,7 +24,6 @@
 #include "vtr_vector.h"
 
 class AtomNetlist;
-class AtomPBBimap;
 class ClusterLegalizer;
 struct LegalizationCluster;
 
@@ -142,12 +141,10 @@ class RelativeMacroPacker {
      *
      *  @param molecule_id     The locked molecule that was rejected.
      *  @param cluster         The cluster that rejected it.
-     *  @param atom_pb_lookup  Maps the cluster's atoms to their primitives.
      *  @param site            The primitive the molecule is locked to.
      */
     void log_locked_site_failure(PackMoleculeId molecule_id,
                                  const LegalizationCluster& cluster,
-                                 const AtomPBBimap& atom_pb_lookup,
                                  const t_pb_graph_node* site) const;
 
     /**
@@ -182,12 +179,12 @@ class RelativeMacroPacker {
      * reported in the verbose log because they cannot be moved into this one.
      *
      *  @param group              The relative placement group being packed.
-     *  @param cluster_id         The cluster being grown.
+     *  @param cluster            The uncommitted cluster being grown.
      *  @param cluster_legalizer  Used to skip molecules already clustered.
      *  @param log_verbosity      Packer log verbosity; > 1 reports members in other clusters.
      */
     std::vector<PackMoleculeId> group_molecules_to_pack(UserRelativeGroupId group,
-                                                        LegalizationClusterId cluster_id,
+                                                        const LegalizationCluster& cluster,
                                                         const ClusterLegalizer& cluster_legalizer,
                                                         int log_verbosity) const;
 
