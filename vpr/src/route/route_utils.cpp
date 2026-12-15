@@ -32,12 +32,19 @@
 #include "vtr_expr_eval.h"
 #endif // NO_GRAPHICS
 
-bool check_net_delays(const RoutingNetlist& net_list, NetPinsMatrix<float>& net_delay) {
+/**
+ * @brief Errors out if a net delay computed during routing does not match the one computed from scratch.
+ *
+ * @param net_list        The netlist being routed.
+ * @param net_delay       The net delays computed during routing.
+ * @param net_delay_check The net delays computed from scratch.
+ * @param delay_name      The kind of delays checked (e.g. "max"), for the error message.
+ */
+static void check_net_delays_match(const RoutingNetlist& net_list,
+                                   const NetPinsMatrix<float>& net_delay,
+                                   const NetPinsMatrix<float>& net_delay_check,
+                                   const char* delay_name) {
     constexpr float ERROR_TOL = 0.0001;
-
-    auto net_delay_check = make_net_pins_matrix<float>(net_list);
-
-    load_net_delay_from_routing(net_list, net_delay_check);
 
     for (RoutingNetId net_id : net_list.nets()) {
         for (size_t ipin = 1; ipin < net_list.net_pins(net_id).size(); ipin++) {
@@ -45,21 +52,34 @@ bool check_net_delays(const RoutingNetlist& net_list, NetPinsMatrix<float>& net_
                 if (fabs(net_delay[net_id][ipin]) > ERROR_TOL) {
                     VPR_ERROR(VPR_ERROR_ROUTE,
                               "in timing_driven_check_net_delays: net %lu pin %d.\n"
-                              "\tIncremental calc. net_delay is %g, but from scratch net delay is %g.\n",
-                              size_t(net_id), ipin, net_delay[net_id][ipin], net_delay_check[net_id][ipin]);
+                              "\tIncremental calc. %s net_delay is %g, but from scratch net delay is %g.\n",
+                              size_t(net_id), ipin, delay_name, net_delay[net_id][ipin], net_delay_check[net_id][ipin]);
                 }
             } else {
                 float error = fabs(1.0 - net_delay[net_id][ipin] / net_delay_check[net_id][ipin]);
                 if (error > ERROR_TOL) {
                     VPR_ERROR(VPR_ERROR_ROUTE,
                               "in timing_driven_check_net_delays: net %d pin %lu.\n"
-                              "\tIncremental calc. net_delay is %g, but from scratch net delay is %g.\n",
-                              size_t(net_id), ipin, net_delay[net_id][ipin], net_delay_check[net_id][ipin]);
+                              "\tIncremental calc. %s net_delay is %g, but from scratch net delay is %g.\n",
+                              size_t(net_id), ipin, delay_name, net_delay[net_id][ipin], net_delay_check[net_id][ipin]);
                 }
             }
         }
     }
+}
 
+bool check_net_delays(const RoutingNetlist& net_list, NetPinsMatrix<float>& net_delay) {
+    NetPinsMatrix<float> net_delay_check = make_net_pins_matrix<float>(net_list);
+    load_net_delay_from_routing(net_list, net_delay_check);
+    check_net_delays_match(net_list, net_delay, net_delay_check, "max");
+    return true;
+}
+
+bool check_net_delays(const RoutingNetlist& net_list, const t_net_delays& net_delays) {
+    t_net_delays net_delays_check(net_list);
+    load_net_delay_from_routing(net_list, net_delays_check);
+    check_net_delays_match(net_list, net_delays.max, net_delays_check.max, "max");
+    check_net_delays_match(net_list, net_delays.min, net_delays_check.min, "min");
     return true;
 }
 

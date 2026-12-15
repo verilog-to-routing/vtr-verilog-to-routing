@@ -2,6 +2,7 @@
 
 /** @file Net and sink routing functions, and other utils used by them. */
 
+#include <span>
 #include <vector>
 
 #include "routing_netlist.h"
@@ -99,6 +100,23 @@ void update_net_delays_from_route_tree(float* net_delay,
                                        RoutingNetId inet,
                                        TimingInfo* timing_info,
                                        RoutingPinTimingInvalidator* pin_timing_invalidator);
+
+/**
+ * @brief Loads the min delay of each reached sink of a net from its route tree.
+ *
+ * The router only tracks the max delays while it routes a net, so this is called once the
+ * routing of the net is finished.
+ *
+ * @param net_delay_min          The net's row of min net delays, indexed by net pin index.
+ * @param net_list               The netlist being routed.
+ * @param inet                   The routed net.
+ * @param pin_timing_invalidator Invalidates the timing of the connections whose min delay
+ *                               changed. May be nullptr.
+ */
+void update_net_min_delays_from_route_tree(std::span<float> net_delay_min,
+                                           const RoutingNetlist& net_list,
+                                           RoutingNetId inet,
+                                           RoutingPinTimingInvalidator* pin_timing_invalidator);
 
 /** Change the base costs of rr_nodes globally according to # of fanouts
  * TODO: is this even thread safe? */

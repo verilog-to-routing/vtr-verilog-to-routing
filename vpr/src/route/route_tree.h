@@ -82,6 +82,7 @@
 #include <functional>
 #include <iterator>
 #include <mutex>
+#include <span>
 #include <unordered_map>
 
 #include "routing_netlist_fwd.h"
@@ -402,10 +403,22 @@ class RouteTree {
      * Can take a RouteTreeNode& to do an incremental update.
      * Note that update_from_heap already does this (for the max delay), but prune() doesn't.
      * delay_type selects whether the min or max delays of the routing resources are used.
-     * The router always uses the max delay; to get the min delays of a routed net, reload
-     * the timing of a copy of its route tree with DelayType::MIN.
+     * The router always uses the max delay; to get the min delays of a routed net, use
+     * load_sink_delays().
      * Locking operation: only one thread can reload_timing() for a RouteTree at a time. */
     void reload_timing(vtr::optional<RouteTreeNode&> from_node = vtr::nullopt, DelayType delay_type = DelayType::MAX);
+
+    /**
+     * @brief Computes the delay of each sink of the tree, without changing the tree.
+     *
+     * The delays are the Tdel values reload_timing() would compute for delay_type. The tree's
+     * timing must be loaded (see reload_timing()), since this uses its C_downstream values.
+     *
+     * @param sink_delays The delay of the sink with net pin index i is stored in sink_delays[i].
+     *                    Must have an entry for every net pin index of the tree's sinks.
+     * @param delay_type  Whether to use the min or max delays of the routing resources.
+     */
+    void load_sink_delays(std::span<float> sink_delays, DelayType delay_type) const;
 
     /** Get the RouteTreeNode corresponding to the RRNodeId. Returns nullopt if not found.
      * SINK nodes may be added to the tree multiple times. In that case, this will return the last one added.

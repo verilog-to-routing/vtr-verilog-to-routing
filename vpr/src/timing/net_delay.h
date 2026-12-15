@@ -15,9 +15,8 @@ void load_net_delay_from_routing(const RoutingNetlist& net_list, NetPinsMatrix<f
  *
  * The max delay is the one the router computed (RouteTreeNode::Tdel). The min delay is
  * computed by reloading the timing of a copy of each route tree with DelayType::MIN (see
- * RouteTree::reload_timing()), so it uses the same delay calculation as the router.
- * Both matrices must already be allocated.
+ * RouteTree::reload_timing()), so it uses the same delay calculation as the router. Since the
+ * copy's timing is reloaded from scratch, the result does not depend on the timing values the
+ * router updated incrementally, which lets it check them (see check_net_delays()).
  */
-void load_net_delay_from_routing(const RoutingNetlist& net_list,
-                                 NetPinsMatrix<float>& net_delay_min,
-                                 NetPinsMatrix<float>& net_delay_max);
+void load_net_delay_from_routing(const RoutingNetlist& net_list, t_net_delays& net_delays);
