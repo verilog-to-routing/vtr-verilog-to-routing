@@ -1091,20 +1091,14 @@ RouteStatus vpr_route_flow(const RoutingNetlist& net_list,
 
         int chan_width = router_opts.fixed_channel_width;
 
-        NetPinsMatrix<float> net_delay;
-
-        net_delay = make_net_pins_matrix<float>(net_list);
+        t_net_delays net_delays(net_list);
 
         //Initialize the delay calculator
         std::shared_ptr<SetupHoldTimingInfo> timing_info = nullptr;
         std::shared_ptr<RoutingDelayCalculator> routing_delay_calc = nullptr;
         if (vpr_setup.Timing.timing_analysis_enabled) {
             auto& atom_ctx = g_vpr_ctx.atom();
-            // The router only computes the max net delays (the min delays are computed after
-            // routing, in the analysis stage), so they are also used as the min delays here.
-            // TODO: For hold-aware routing (RCV), the router's timing analysis should use the
-            //       min net delays. This requires the router to also compute the min delays.
-            routing_delay_calc = std::make_shared<RoutingDelayCalculator>(atom_ctx.netlist(), atom_ctx.lookup(), net_list, net_delay, net_delay);
+            routing_delay_calc = std::make_shared<RoutingDelayCalculator>(atom_ctx.netlist(), atom_ctx.lookup(), net_list, net_delays.min, net_delays.max);
             timing_info = make_setup_hold_timing_info(routing_delay_calc, router_opts.timing_update_type);
 #ifndef NO_SERVER
             if (g_vpr_ctx.server().gate_io.is_running()) {
@@ -1121,10 +1115,10 @@ RouteStatus vpr_route_flow(const RoutingNetlist& net_list,
             //Do the actual routing
             if (NO_FIXED_CHANNEL_WIDTH == chan_width) {
                 //Find minimum channel width
-                route_status = vpr_route_min_W(net_list, vpr_setup, arch, timing_info, routing_delay_calc, net_delay);
+                route_status = vpr_route_min_W(net_list, vpr_setup, arch, timing_info, routing_delay_calc, net_delays);
             } else {
                 //Route at specified channel width
-                route_status = vpr_route_fixed_W(net_list, vpr_setup, arch, chan_width, timing_info, routing_delay_calc, net_delay);
+                route_status = vpr_route_fixed_W(net_list, vpr_setup, arch, chan_width, timing_info, routing_delay_calc, net_delays);
             }
 
             //Save the routing in the .route file
@@ -1146,7 +1140,7 @@ RouteStatus vpr_route_flow(const RoutingNetlist& net_list,
                                             arch,
                                             chan_width,
                                             timing_info,
-                                            net_delay);
+                                            net_delays);
         }
 
         //Post-implementation
@@ -1213,7 +1207,7 @@ RouteStatus vpr_route_fixed_W(const RoutingNetlist& net_list,
                               int fixed_channel_width,
                               std::shared_ptr<SetupHoldTimingInfo> timing_info,
                               std::shared_ptr<RoutingDelayCalculator> delay_calc,
-                              NetPinsMatrix<float>& net_delay) {
+                              t_net_delays& net_delays) {
     get_cached_router_lookahead(
         vpr_setup.RoutingArch,
         vpr_setup.RouterOpts.lookahead_type,
@@ -1238,7 +1232,7 @@ RouteStatus vpr_route_fixed_W(const RoutingNetlist& net_list,
                    vpr_setup.AnalysisOpts,
                    vpr_setup.RoutingArch,
                    vpr_setup.Segments,
-                   net_delay,
+                   net_delays,
                    timing_info,
                    delay_calc,
                    arch.Chans,
@@ -1253,7 +1247,7 @@ RouteStatus vpr_route_min_W(const RoutingNetlist& net_list,
                             const t_arch& arch,
                             std::shared_ptr<SetupHoldTimingInfo> timing_info,
                             std::shared_ptr<RoutingDelayCalculator> delay_calc,
-                            NetPinsMatrix<float>& net_delay) {
+                            t_net_delays& net_delays) {
     // Note that lookahead cache is not primed here because
     // binary_search_place_and_route will change the channel width, and result
     // in the lookahead cache being recomputed.
@@ -1274,7 +1268,7 @@ RouteStatus vpr_route_min_W(const RoutingNetlist& net_list,
                                               router_opts.min_channel_width_hint,
                                               vpr_setup.RoutingArch,
                                               vpr_setup.Segments,
-                                              net_delay,
+                                              net_delays,
                                               timing_info,
                                               delay_calc);
 
@@ -1287,7 +1281,7 @@ RouteStatus vpr_load_routing(const RoutingNetlist& net_list,
                              const t_arch& /*arch*/,
                              int fixed_channel_width,
                              std::shared_ptr<SetupHoldTimingInfo> timing_info,
-                             NetPinsMatrix<float>& net_delay) {
+                             t_net_delays& net_delays) {
     vtr::ScopedStartFinishTimer timer("Load Routing");
     if (NO_FIXED_CHANNEL_WIDTH == fixed_channel_width) {
         VPR_FATAL_ERROR(VPR_ERROR_ROUTE, "Fixed channel width must be specified when loading routing (was %d)", fixed_channel_width);
@@ -1303,7 +1297,7 @@ RouteStatus vpr_load_routing(const RoutingNetlist& net_list,
     if (vpr_setup.Timing.timing_analysis_enabled) {
         //Update timing info
         load_net_delay_from_routing(net_list,
-                                    net_delay);
+                                    net_delays);
         timing_info->update();
     }
     init_draw_coords(fixed_channel_width, g_vpr_ctx.placement().blk_loc_registry());
@@ -1616,12 +1610,11 @@ void vpr_analysis(const RoutingNetlist& net_list,
     if (vpr_setup.TimingEnabled) {
         //Load the net delays
 
-        NetPinsMatrix<float> net_delay_min = make_net_pins_matrix<float>(net_list);
-        NetPinsMatrix<float> net_delay_max = make_net_pins_matrix<float>(net_list);
-        load_net_delay_from_routing(net_list, net_delay_min, net_delay_max);
+        t_net_delays net_delays(net_list);
+        load_net_delay_from_routing(net_list, net_delays);
 
         //Do final timing analysis
-        auto analysis_delay_calc = std::make_shared<AnalysisDelayCalculator>(atom_ctx.netlist(), atom_ctx.lookup(), net_list, net_delay_min, net_delay_max);
+        auto analysis_delay_calc = std::make_shared<AnalysisDelayCalculator>(atom_ctx.netlist(), atom_ctx.lookup(), net_list, net_delays.min, net_delays.max);
         auto timing_info = make_setup_hold_timing_info(analysis_delay_calc, vpr_setup.AnalysisOpts.timing_update_type);
         timing_info->update();
 

@@ -93,7 +93,7 @@ RouteStatus vpr_route_fixed_W(const RoutingNetlist& net_list,
                               int fixed_channel_width,
                               std::shared_ptr<SetupHoldTimingInfo> timing_info,
                               std::shared_ptr<RoutingDelayCalculator> delay_calc,
-                              NetPinsMatrix<float>& net_delay);
+                              t_net_delays& net_delays);
 
 ///@brief Perform routing to find the minimum channel width
 RouteStatus vpr_route_min_W(const RoutingNetlist& net_list,
@@ -101,7 +101,7 @@ RouteStatus vpr_route_min_W(const RoutingNetlist& net_list,
                             const t_arch& arch,
                             std::shared_ptr<SetupHoldTimingInfo> timing_info,
                             std::shared_ptr<RoutingDelayCalculator> delay_calc,
-                            NetPinsMatrix<float>& net_delay);
+                            t_net_delays& net_delays);
 
 ///@brief Loads a previous routing
 RouteStatus vpr_load_routing(const RoutingNetlist& net_list,
@@ -109,7 +109,7 @@ RouteStatus vpr_load_routing(const RoutingNetlist& net_list,
                              const t_arch& arch,
                              int fixed_channel_width,
                              std::shared_ptr<SetupHoldTimingInfo> timing_info,
-                             NetPinsMatrix<float>& net_delay);
+                             t_net_delays& net_delays);
 
 /* Analysis */
 

@@ -238,3 +238,29 @@ void update_net_delays_from_route_tree(float* net_delay,
         update_net_delay_from_isink(net_delay, tree, isink, net_list, inet, timing_info, pin_timing_invalidator);
     }
 }
+
+void update_net_min_delays_from_route_tree(std::span<float> net_delay_min,
+                                           const RoutingNetlist& net_list,
+                                           RoutingNetId inet,
+                                           RoutingPinTimingInvalidator* pin_timing_invalidator) {
+    const RoutingContext& route_ctx = g_vpr_ctx.routing();
+    const RouteTree& tree = route_ctx.route_trees[inet].value();
+    const vtr::dynamic_bitset<>& is_isink_reached = tree.get_is_isink_reached();
+
+    VTR_ASSERT(net_delay_min.size() == net_list.net_pins(inet).size());
+    std::vector<float> new_delays(net_delay_min.size(), 0.f);
+    tree.load_sink_delays(new_delays, DelayType::MIN);
+
+    for (unsigned int isink = 1; isink < net_list.net_pins(inet).size(); isink++) {
+        if (!is_isink_reached.get(isink))
+            continue;
+
+        if (pin_timing_invalidator && new_delays[isink] != net_delay_min[isink]) {
+            // Delay changed, invalidate for incremental timing update
+            RoutingPinId pin = net_list.net_pin(inet, isink);
+            pin_timing_invalidator->invalidate_connection(pin);
+        }
+
+        net_delay_min[isink] = new_delays[isink];
+    }
+}
