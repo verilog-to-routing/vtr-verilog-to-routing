@@ -26,6 +26,7 @@
  */
 
 #include <vector>
+#include "routing_netlist_fwd.h"
 #include "physical_types.h"
 #include "vpr_types.h"
 #include "read_options.h"
@@ -65,12 +66,12 @@ bool vpr_load_flat_placement(t_vpr_setup& vpr_setup, const t_arch& arch);
 /* Placement */
 
 ///@brief Perform, load or skip the placement stage
-bool vpr_place_flow(const Netlist<>& net_list,
+bool vpr_place_flow(const ClusteredNetlist& net_list,
                     t_vpr_setup& vpr_setup,
                     const t_arch& arch);
 
 ///@brief Perform placement
-void vpr_place(const Netlist<>& net_list,
+void vpr_place(const ClusteredNetlist& net_list,
                t_vpr_setup& vpr_setup,
                const t_arch& arch);
 
@@ -81,53 +82,48 @@ void vpr_load_placement(t_vpr_setup& vpr_setup,
 /* Routing */
 
 ///@brief Perform, load or skip the routing stage
-RouteStatus vpr_route_flow(const Netlist<>& net_list,
+RouteStatus vpr_route_flow(const RoutingNetlist& net_list,
                            t_vpr_setup& vpr_setup,
-                           const t_arch& arch,
-                           bool is_flat);
+                           const t_arch& arch);
 
 ///@brief Perform routing at a fixed channel width)
-RouteStatus vpr_route_fixed_W(const Netlist<>& net_list,
+RouteStatus vpr_route_fixed_W(const RoutingNetlist& net_list,
                               t_vpr_setup& vpr_setup,
                               const t_arch& arch,
                               int fixed_channel_width,
                               std::shared_ptr<SetupHoldTimingInfo> timing_info,
                               std::shared_ptr<RoutingDelayCalculator> delay_calc,
-                              NetPinsMatrix<float>& net_delay,
-                              bool is_flat);
+                              NetPinsMatrix<float>& net_delay);
 
 ///@brief Perform routing to find the minimum channel width
-RouteStatus vpr_route_min_W(const Netlist<>& net_list,
+RouteStatus vpr_route_min_W(const RoutingNetlist& net_list,
                             t_vpr_setup& vpr_setup,
                             const t_arch& arch,
                             std::shared_ptr<SetupHoldTimingInfo> timing_info,
                             std::shared_ptr<RoutingDelayCalculator> delay_calc,
-                            NetPinsMatrix<float>& net_delay,
-                            bool is_flat);
+                            NetPinsMatrix<float>& net_delay);
 
 ///@brief Loads a previous routing
-RouteStatus vpr_load_routing(t_vpr_setup& vpr_setup,
+RouteStatus vpr_load_routing(const RoutingNetlist& net_list,
+                             t_vpr_setup& vpr_setup,
                              const t_arch& arch,
                              int fixed_channel_width,
                              std::shared_ptr<SetupHoldTimingInfo> timing_info,
-                             NetPinsMatrix<float>& net_delay,
-                             bool is_flat);
+                             NetPinsMatrix<float>& net_delay);
 
 /* Analysis */
 
 ///@brief Perform or skips the analysis stage
-bool vpr_analysis_flow(const Netlist<>& net_list,
+bool vpr_analysis_flow(const RoutingNetlist& net_list,
                        t_vpr_setup& vpr_setup,
                        const t_arch& Arch,
-                       const RouteStatus& route_status,
-                       bool is_flat);
+                       const RouteStatus& route_status);
 
 ///@brief Perform post-implementation analysis
-void vpr_analysis(const Netlist<>& net_list,
+void vpr_analysis(const RoutingNetlist& net_list,
                   t_vpr_setup& vpr_setup,
                   const t_arch& Arch,
-                  const RouteStatus& route_status,
-                  bool is_flat);
+                  const RouteStatus& route_status);
 
 /* Device creating */
 
@@ -143,7 +139,6 @@ void vpr_create_device_grid(const t_vpr_setup& vpr_setup, const t_arch& Arch);
 ///@brief Create routing graph at specified channel width
 void vpr_create_rr_graph(t_vpr_setup& vpr_setup, const t_arch& arch, int chan_width, bool is_flat);
 
-void vpr_init_graphics(const t_vpr_setup& vpr_setup, const t_arch& arch, bool is_flat);
 void vpr_init_server(const t_vpr_setup& vpr_setup);
 
 void vpr_close_graphics(const t_vpr_setup& vpr_setup);
@@ -160,6 +155,18 @@ void vpr_free_all(t_arch& Arch,
 /* Display general info to user */
 void vpr_print_title();
 void vpr_print_args(int argc, const char** argv);
+
+/**
+ * @brief Prints the command-line arguments after expanding --options_file.
+ *
+ * The --options_file option is replaced by the arguments read from the file, and arguments are
+ * quoted where needed, so the printed command-line can be re-run without the file. Prints
+ * nothing if --options_file was not used.
+ *
+ * @param prog    The program name (argv[0]).
+ * @param options The parsed options.
+ */
+void vpr_print_expanded_args(const char* prog, const t_options& options);
 
 /****************************************************************************************************
  * Advanced functions
@@ -185,29 +192,18 @@ void vpr_setup_vpr(t_options* Options,
                    t_noc_opts* NocOpts,
                    t_server_opts* ServerOpts,
                    t_det_routing_arch& RoutingArch,
-                   std::vector<t_lb_type_rr_node>** PackerRRGraph,
                    std::vector<t_segment_inf>& Segments,
                    t_timing_inf* Timing,
                    bool* ShowGraphics,
-                   int* GraphPause,
+                   e_graphics_pause* GraphPause,
                    bool* SaveGraphics,
                    std::string* GraphicsCommands,
+                   std::string* RendererType,
                    t_power_opts* PowerOpts,
                    t_vpr_setup* vpr_setup);
 
 ///@brief Check inputs are reasonable
 void vpr_check_arch(const t_arch& Arch);
-
-///@brief Verify settings don't conflict or otherwise not make sense
-void vpr_check_setup(const t_packer_opts& PackerOpts,
-                     const t_placer_opts& PlacerOpts,
-                     const t_ap_opts& APOpts,
-                     const t_router_opts& RouterOpts,
-                     const t_server_opts& ServerOpts,
-                     const t_det_routing_arch& RoutingArch,
-                     const std::vector<t_segment_inf>& Segments,
-                     const t_timing_inf& Timing,
-                     const t_chan_width_dist& Chans);
 
 ///@brief Show current setup
 void vpr_show_setup(const t_vpr_setup& vpr_setup);

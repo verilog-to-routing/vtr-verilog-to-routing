@@ -11,6 +11,7 @@
  * that doing so can break the correctness of VPR
  */
 
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <cmath>
@@ -51,7 +52,7 @@
 #include "setup_vpr.h"
 #include "show_setup.h"
 #include "CheckArch.h"
-#include "CheckSetup.h"
+#include "check_setup.h"
 #include "rr_graph.h"
 #include "pb_type_graph.h"
 #include "route.h"
@@ -61,7 +62,6 @@
 #include "read_sdc.h"
 #include "power.h"
 #include "pack_types.h"
-#include "lb_type_rr_graph.h"
 #include "read_activity.h"
 #include "net_delay.h"
 #include "concrete_timing_info.h"
@@ -156,6 +156,49 @@ void vpr_print_args(int argc, const char** argv) {
     VTR_LOG("\n\n");
 }
 
+/**
+ * @brief Returns the argument quoted for a POSIX shell, if it needs to be.
+ */
+static std::string shell_quote(const std::string& arg) {
+    constexpr const char* safe_chars = "_-+=./:,@%";
+    bool is_safe = !arg.empty();
+    for (char c : arg) {
+        if (!std::isalnum(static_cast<unsigned char>(c)) && (c == '\0' || std::strchr(safe_chars, c) == nullptr)) {
+            is_safe = false;
+            break;
+        }
+    }
+    if (is_safe) {
+        return arg;
+    }
+
+    // Within single quotes nothing is special except the single quote itself, which is written as '\''.
+    std::string quoted = "'";
+    for (char c : arg) {
+        if (c == '\'') {
+            quoted += "'\\''";
+        } else {
+            quoted += c;
+        }
+    }
+    quoted += "'";
+    return quoted;
+}
+
+void vpr_print_expanded_args(const char* prog, const t_options& options) {
+    if (options.options_file.provenance() != argparse::Provenance::SPECIFIED) {
+        return;
+    }
+
+    VTR_LOG("Options were read from %s (--options_file). The equivalent command-line, which can be re-run without the file, is:\n",
+            options.options_file.value().c_str());
+    VTR_LOG("%s", shell_quote(prog).c_str());
+    for (const std::string& arg : options.expanded_args) {
+        VTR_LOG(" %s", shell_quote(arg).c_str());
+    }
+    VTR_LOG("\n\n");
+}
+
 void vpr_initialize_logging() {
     {
         //Allow the default vpr log file to be overwritten
@@ -195,6 +238,7 @@ void vpr_init(const int argc, const char** argv, t_options* options, t_vpr_setup
     //This provides a reference in the log file to exactly
     //how VPR was run, aiding in re-producibility
     vpr_print_args(argc, argv);
+    vpr_print_expanded_args(argv[0], *options);
 
     vpr_init_with_options(options, vpr_setup, arch);
 }
@@ -246,6 +290,7 @@ void vpr_init_with_options(const t_options* options, t_vpr_setup* vpr_setup, t_a
 
     vpr_setup->TimingEnabled = options->timing_analysis;
     vpr_setup->device_layout = options->device_layout;
+    vpr_setup->device_width = options->device_width;
     vpr_setup->constant_net_method = options->constant_net_method;
     vpr_setup->clock_modeling = options->clock_modeling;
     vpr_setup->two_stage_clock_routing = options->two_stage_clock_routing;
@@ -258,7 +303,7 @@ void vpr_init_with_options(const t_options* options, t_vpr_setup* vpr_setup, t_a
     VTR_LOG("\n");
 
     /* Determine whether echo is on or off */
-    setEchoEnabled(options->CreateEchoFile);
+    init_echo_files_from_options(options->echo_file.value());
 
     /*
      * Initialize the functions names for which VPR_ERRORs
@@ -305,26 +350,21 @@ void vpr_init_with_options(const t_options* options, t_vpr_setup* vpr_setup, t_a
              &vpr_setup->NocOpts,
              &vpr_setup->ServerOpts,
              vpr_setup->RoutingArch,
-             &vpr_setup->PackerRRGraph,
              vpr_setup->Segments,
              &vpr_setup->Timing,
              &vpr_setup->ShowGraphics,
              &vpr_setup->GraphPause,
              &vpr_setup->SaveGraphics,
              &vpr_setup->GraphicsCommands,
+             &vpr_setup->RendererType,
              &vpr_setup->PowerOpts,
              vpr_setup);
 
     /* Check inputs are reasonable */
     CheckArch(*arch);
 
-    /* Verify settings don't conflict or otherwise not make sense */
-    CheckSetup(vpr_setup->PackerOpts,
-               vpr_setup->PlacerOpts,
-               vpr_setup->APOpts,
-               vpr_setup->RouterOpts,
-               vpr_setup->ServerOpts,
-               vpr_setup->RoutingArch, vpr_setup->Segments, vpr_setup->Timing, arch->Chans);
+    // Verify settings don't conflict or otherwise not make sense
+    check_setup(*vpr_setup, arch->Chans);
 
     /* flush any messages to user still in stdout that hasn't gotten displayed */
     fflush(stdout);
@@ -418,11 +458,7 @@ void vpr_print_arch_resources(const t_vpr_setup& vpr_setup, const t_arch& Arch) 
         float target_device_utilization = vpr_setup.PackerOpts.target_device_utilization;
         device_ctx.grid = create_device_grid(l.name, Arch.grid_layouts, num_type_instances, target_device_utilization);
 
-        /*
-         *Report on the device
-         */
-        size_t num_grid_tiles = count_grid_tiles(device_ctx.grid);
-        VTR_LOG("FPGA sized to %zu x %zu: %zu grid tiles (%s)\n", device_ctx.grid.width(), device_ctx.grid.height(), num_grid_tiles, device_ctx.grid.name().c_str());
+        report_device_grid_stats(device_ctx.grid);
 
         std::string title("\nResource usage for device layout " + l.name + "...\n");
         VTR_LOG(title.c_str());
@@ -472,13 +508,21 @@ bool vpr_flow(t_vpr_setup& vpr_setup, t_arch& arch) {
             // TODO: Make this return a bool if the placement was successful or not.
             run_analytical_placement_flow(vpr_setup);
 
+            // If only global placement was requested, there is no clustering
+            // or placement for the rest of the flow to use; stop here.
+            if (vpr_setup.APOpts.stop_after_global_placement) {
+                vpr_close_graphics(vpr_setup);
+                return true;
+            }
+
             // Write out a flat placement file at the end of Analytical Placement
             // flow if the option is specified.
             if (!vpr_setup.FileNameOpts.write_flat_place_file.empty()) {
                 write_flat_placement(vpr_setup.FileNameOpts.write_flat_place_file.c_str(),
                                      g_vpr_ctx.clustering().clb_nlist,
                                      g_vpr_ctx.placement().block_locs(),
-                                     g_vpr_ctx.clustering().atoms_lookup);
+                                     g_vpr_ctx.clustering().atoms_lookup,
+                                     vpr_setup.FileNameOpts.flat_place_verbosity);
             }
 
             // Print the placement generated by AP to a .place file.
@@ -492,13 +536,16 @@ bool vpr_flow(t_vpr_setup& vpr_setup, t_arch& arch) {
                                        block_locs);
 
             // Due to flow divergence, vpr_create_device is never called.
-            // We handle creating the device grid and the nocs within the AP
-            // flow, we leave creating the clock networks to here since they are
-            // not used in AP right now and they modify the global state, so its
-            // best to keep this as high in the flow as possible.
+            // We handle creating the device grid within run_analytical_placement_flow()
+            // (once the device size is known) and the RR graph within the AP
+            // flow itself (in FullLegalizer::recreate_device_if_needed) or,
+            // if timing analysis is enabled, even earlier while computing the
+            // placement delay model. The clock networks are set up inside
+            // run_analytical_placement_flow(), right after the device grid is
+            // created, since the RR graph (built later in that same function)
+            // depends on the clock networks already being set up.
             // TODO: This flow-divergence needs to be cleaned up such that AP
             //       and No-AP hit the same setup code to prevent issues.
-            vpr_setup_clock_networks(vpr_setup, arch);
         }
     }
 
@@ -521,30 +568,34 @@ bool vpr_flow(t_vpr_setup& vpr_setup, t_arch& arch) {
 
     // TODO: Placer still assumes that cluster net list is used - graphics can not work with flat routing yet
     bool is_flat = vpr_setup.RouterOpts.flat_routing;
-    vpr_init_graphics(vpr_setup, arch, is_flat);
+    // Initialize graphics now that the device context is valid (for both AP and non-AP paths).
+    // This call also reinitializes graphics state and re-sizes draw arrays in case the AP flow
+    // changed the device dimensions during full legalization. It also re-runs init_draw_coords():
+    // the call inside vpr_create_device() fired before the graphics flags were set, so it hit the
+    // early-return and left initial_world at zero.
+    init_graphics(vpr_setup, arch);
 
     vpr_init_server(vpr_setup);
 
     { //Place
-        const auto& placement_net_list = (const Netlist<>&)g_vpr_ctx.clustering().clb_nlist;
-        bool place_success = vpr_place_flow(placement_net_list, vpr_setup, arch);
+        bool place_success = vpr_place_flow(g_vpr_ctx.clustering().clb_nlist, vpr_setup, arch);
 
         if (!place_success) {
             return false; //Unimplementable
         }
     }
 
-    const Netlist<>& router_net_list = is_flat ? (const Netlist<>&)g_vpr_ctx.atom().netlist() : (const Netlist<>&)g_vpr_ctx.clustering().clb_nlist;
+    const RoutingNetlist router_net_list = make_routing_netlist(is_flat);
     if (is_flat) {
         VTR_LOG_WARN("Disabling port equivalence in the architecture since flat routing is enabled.\n");
         unset_port_equivalences(g_vpr_ctx.mutable_device());
     }
     RouteStatus route_status;
     { //Route
-        route_status = vpr_route_flow(router_net_list, vpr_setup, arch, is_flat);
+        route_status = vpr_route_flow(router_net_list, vpr_setup, arch);
     }
     { //Analysis
-        vpr_analysis_flow(router_net_list, vpr_setup, arch, route_status, is_flat);
+        vpr_analysis_flow(router_net_list, vpr_setup, arch, route_status);
     }
 
     //close the graphics
@@ -569,7 +620,7 @@ void vpr_create_device(t_vpr_setup& vpr_setup, const t_arch& arch, const bool pa
     //       This would allow us to determine when to (re)build the RR graph in a
     //       more generic and flow-independent way.
     bool is_ap_and_fixed_device = (vpr_setup.APOpts.doAP == e_stage_action::DO)
-                                  && (vpr_setup.PackerOpts.device_layout != "auto");
+                                  && has_fixed_device_size(vpr_setup);
 
     if (!is_ap_and_fixed_device
         && vpr_setup.PlacerOpts.place_chan_width != NO_FIXED_CHANNEL_WIDTH
@@ -603,20 +654,15 @@ void vpr_create_device_grid(const t_vpr_setup& vpr_setup, const t_arch& Arch) {
 
     //Build the device
     float target_device_utilization = vpr_setup.PackerOpts.target_device_utilization;
-    device_ctx.grid = create_device_grid(vpr_setup.device_layout, Arch.grid_layouts, num_type_instances, target_device_utilization);
+    device_ctx.grid = create_device_grid(vpr_setup.device_layout, Arch.grid_layouts, num_type_instances, target_device_utilization, vpr_setup.device_width);
     if (!Arch.vib_infs.empty()) {
         device_ctx.vib_grid = create_vib_device_grid(vpr_setup.device_layout, Arch.vib_grid_layouts);
     }
 
-    VTR_ASSERT_MSG(device_ctx.grid.get_num_layers() <= MAX_NUM_LAYERS,
-                   "Number of layers should be less than MAX_NUM_LAYERS. "
-                   "If you need more layers, please increase the value of MAX_NUM_LAYERS in vpr_types.h");
-
-    /*
-     *Report on the device
-     */
-    size_t num_grid_tiles = count_grid_tiles(device_ctx.grid);
-    VTR_LOG("FPGA sized to %zu x %zu: %zu grid tiles (%s)\n", device_ctx.grid.width(), device_ctx.grid.height(), num_grid_tiles, device_ctx.grid.name().c_str());
+    report_device_grid_stats(device_ctx.grid);
+    if (isEchoFileEnabled(E_ECHO_DEVICE_GRID)) {
+        write_device_grid(getEchoFileName(E_ECHO_DEVICE_GRID), device_ctx.grid);
+    }
 }
 
 void vpr_setup_clock_networks(t_vpr_setup& vpr_setup, const t_arch& Arch) {
@@ -724,12 +770,11 @@ bool vpr_pack(t_vpr_setup& vpr_setup, const t_arch& arch) {
                                                                                      g_vpr_ctx.atom().netlist());
     }
 
-    // Run the prepacker, packing the atoms into molecules.
-    // The Prepacker object performs prepacking and stores the pack molecules.
-    // As long as the molecules are used, this object must persist.
+    // Group atoms into molecules. Keep the prepacker alive while its molecules are used.
     const Prepacker prepacker(g_vpr_ctx.atom().netlist(),
                               arch.models,
-                              g_vpr_ctx.device().logical_block_types);
+                              g_vpr_ctx.device().logical_block_types,
+                              g_vpr_ctx.floorplanning().relative_macros);
 
     // Setup pre-clustering timing analysis
     PreClusterTimingManager pre_cluster_timing_manager(vpr_setup.PackerOpts.timing_driven,
@@ -741,13 +786,18 @@ bool vpr_pack(t_vpr_setup& vpr_setup, const t_arch& arch) {
                                                        vpr_setup.RoutingArch,
                                                        vpr_setup.PackerOpts.device_layout,
                                                        vpr_setup.AnalysisOpts);
+    pre_cluster_timing_manager.generate_setup_timing_report(g_vpr_ctx.atom().netlist(),
+                                                            g_vpr_ctx.atom().lookup(),
+                                                            arch,
+                                                            vpr_setup.AnalysisOpts);
 
     // Estimate the device size before packing and build the RR graph if necessary.
     // When auto-sizing is used, this sets the device grid to the estimated size so
     // that downstream stages (e.g. RAM mapper) can query realistic device
     // dimensions before packing. The packer may later grow or shrink the device
     // size to match the actual resource requirements after packing completes.
-    DeviceSizeEstimator device_size_estimator(vpr_setup, arch, prepacker);
+    DeviceSizeEstimator device_size_estimator(vpr_setup, arch, prepacker,
+                                              /*always_estimate_resource_requirement=*/g_vpr_ctx.atom().flat_placement_info().valid);
 
     // Infer logical RAMs and assign to physical types to prioritize during packing.
     // For the auto-device flow, reuse the groups already computed by the estimator.
@@ -758,16 +808,18 @@ bool vpr_pack(t_vpr_setup& vpr_setup, const t_arch& arch) {
                                pre_cluster_timing_manager,
                                device_size_estimator.ram_groups(),
                                vpr_setup.PackerOpts.pack_verbosity,
-                               vpr_setup.PackerOpts.device_layout != "auto" /*is_fixed_device*/);
+                               has_fixed_device_size(vpr_setup) /*is_fixed_device*/);
     }
 
-    return try_pack(vpr_setup.PackerOpts, vpr_setup.AnalysisOpts, vpr_setup.APOpts,
+    return try_pack(vpr_setup.PackerOpts,
+                    vpr_setup.APOpts,
                     arch,
-                    vpr_setup.PackerRRGraph,
                     prepacker,
                     pre_cluster_timing_manager,
                     g_vpr_ctx.atom().flat_placement_info(),
-                    ram_mapper);
+                    vpr_setup,
+                    ram_mapper,
+                    device_size_estimator.estimated_type_instance_counts());
 }
 
 void vpr_load_packing(const t_vpr_setup& vpr_setup, const t_arch& arch) {
@@ -807,7 +859,7 @@ void vpr_load_packing(const t_vpr_setup& vpr_setup, const t_arch& arch) {
     g_vpr_ctx.mutable_floorplanning().update_floorplanning_context_post_pack();
 
     // Sanity check the resulting netlist
-    check_netlist(vpr_setup.PackerOpts.pack_verbosity);
+    check_netlist(vpr_setup.PackerOpts.pack_verbosity, arch);
 
     // Independently verify the clustering to ensure the clustering can be
     // used for the rest of the VPR flow.
@@ -833,7 +885,12 @@ bool vpr_load_flat_placement(t_vpr_setup& vpr_setup, const t_arch& arch) {
 
     // set up the device grid for the legalizer
     auto& device_ctx = g_vpr_ctx.mutable_device();
-    device_ctx.grid = create_device_grid(vpr_setup.device_layout, arch.grid_layouts);
+    if (vpr_setup.device_width > 0) {
+        size_t height = compute_auto_layout_height(arch.grid_layouts, vpr_setup.device_width);
+        device_ctx.grid = create_device_grid(vpr_setup.device_layout, arch.grid_layouts, vpr_setup.device_width, height);
+    } else {
+        device_ctx.grid = create_device_grid(vpr_setup.device_layout, arch.grid_layouts);
+    }
     if (device_ctx.grid.get_num_layers() > 1) {
         VPR_FATAL_ERROR(VPR_ERROR_PACK, "Legalizer currently only supports single layer devices.\n");
     }
@@ -849,7 +906,8 @@ bool vpr_load_flat_placement(t_vpr_setup& vpr_setup, const t_arch& arch) {
         write_flat_placement(getEchoFileName(E_ECHO_FLAT_PLACE),
                              g_vpr_ctx.clustering().clb_nlist,
                              g_vpr_ctx.placement().block_locs(),
-                             g_vpr_ctx.clustering().atoms_lookup);
+                             g_vpr_ctx.clustering().atoms_lookup,
+                             vpr_setup.FileNameOpts.flat_place_verbosity);
     }
 
     // reset the device grid
@@ -862,7 +920,7 @@ bool vpr_load_flat_placement(t_vpr_setup& vpr_setup, const t_arch& arch) {
     return true;
 }
 
-bool vpr_place_flow(const Netlist<>& net_list,
+bool vpr_place_flow(const ClusteredNetlist& net_list,
                     t_vpr_setup& vpr_setup,
                     const t_arch& arch) {
     VTR_LOG("\n");
@@ -909,13 +967,14 @@ bool vpr_place_flow(const Netlist<>& net_list,
         write_flat_placement(filename_opts.write_flat_place_file.c_str(),
                              g_vpr_ctx.clustering().clb_nlist,
                              g_vpr_ctx.placement().block_locs(),
-                             g_vpr_ctx.clustering().atoms_lookup);
+                             g_vpr_ctx.clustering().atoms_lookup,
+                             filename_opts.flat_place_verbosity);
     }
 
     return true;
 }
 
-void vpr_place(const Netlist<>& net_list,
+void vpr_place(const ClusteredNetlist& net_list,
                t_vpr_setup& vpr_setup,
                const t_arch& arch) {
     bool is_flat = false;
@@ -983,7 +1042,8 @@ void vpr_load_placement(t_vpr_setup& vpr_setup,
                                                            device_ctx.physical_tile_types,
                                                            g_vpr_ctx.clustering().clb_nlist,
                                                            g_vpr_ctx.atom().netlist(),
-                                                           g_vpr_ctx.atom().lookup());
+                                                           g_vpr_ctx.atom().lookup(),
+                                                           g_vpr_ctx.floorplanning().relative_macros);
 
     // Load an existing placement from a file
     place_ctx.placement_id = read_place(filename_opts.NetFile.c_str(), filename_opts.PlaceFile.c_str(),
@@ -1000,12 +1060,18 @@ void vpr_load_placement(t_vpr_setup& vpr_setup,
                   "Aborting program.\n",
                   num_errors);
     }
+
+    // Mirror the post-place barrier emitted by placement_log_printer when the
+    // placer ran (DO mode): scripted `wait_for_stage placement_done` callers
+    // need the same checkpoint under --analysis / --route LOAD paths.
+    notify_stage_complete(e_pic_type::PLACEMENT);
+    update_screen(ScreenUpdatePriority::MAJOR, "Placement loaded",
+                  e_pic_type::PLACEMENT, nullptr);
 }
 
-RouteStatus vpr_route_flow(const Netlist<>& net_list,
+RouteStatus vpr_route_flow(const RoutingNetlist& net_list,
                            t_vpr_setup& vpr_setup,
-                           const t_arch& arch,
-                           bool is_flat) {
+                           const t_arch& arch) {
     VTR_LOG("\n");
 
     RouteStatus route_status;
@@ -1034,7 +1100,11 @@ RouteStatus vpr_route_flow(const Netlist<>& net_list,
         std::shared_ptr<RoutingDelayCalculator> routing_delay_calc = nullptr;
         if (vpr_setup.Timing.timing_analysis_enabled) {
             auto& atom_ctx = g_vpr_ctx.atom();
-            routing_delay_calc = std::make_shared<RoutingDelayCalculator>(atom_ctx.netlist(), atom_ctx.lookup(), net_delay, is_flat);
+            // The router only computes the max net delays (the min delays are computed after
+            // routing, in the analysis stage), so they are also used as the min delays here.
+            // TODO: For hold-aware routing (RCV), the router's timing analysis should use the
+            //       min net delays. This requires the router to also compute the min delays.
+            routing_delay_calc = std::make_shared<RoutingDelayCalculator>(atom_ctx.netlist(), atom_ctx.lookup(), net_list, net_delay, net_delay);
             timing_info = make_setup_hold_timing_info(routing_delay_calc, router_opts.timing_update_type);
 #ifndef NO_SERVER
             if (g_vpr_ctx.server().gate_io.is_running()) {
@@ -1051,33 +1121,32 @@ RouteStatus vpr_route_flow(const Netlist<>& net_list,
             //Do the actual routing
             if (NO_FIXED_CHANNEL_WIDTH == chan_width) {
                 //Find minimum channel width
-                route_status = vpr_route_min_W(net_list, vpr_setup, arch, timing_info, routing_delay_calc, net_delay, is_flat);
+                route_status = vpr_route_min_W(net_list, vpr_setup, arch, timing_info, routing_delay_calc, net_delay);
             } else {
                 //Route at specified channel width
-                route_status = vpr_route_fixed_W(net_list, vpr_setup, arch, chan_width, timing_info, routing_delay_calc, net_delay, is_flat);
+                route_status = vpr_route_fixed_W(net_list, vpr_setup, arch, chan_width, timing_info, routing_delay_calc, net_delay);
             }
 
             //Save the routing in the .route file
             print_route(net_list,
                         filename_opts.PlaceFile.c_str(),
-                        filename_opts.RouteFile.c_str(),
-                        is_flat);
+                        filename_opts.RouteFile.c_str());
         } else {
             VTR_ASSERT(router_opts.doRouting == e_stage_action::LOAD);
             //Load a previous routing
             //if the previous load file is generated using flat routing,
             //we need to create rr_graph with is_flat flag to add additional
             //internal nodes/edges.
-            if (is_flat) {
-                vpr_create_rr_graph(vpr_setup, arch, chan_width, is_flat);
+            if (net_list.is_flat()) {
+                vpr_create_rr_graph(vpr_setup, arch, chan_width, net_list.is_flat());
             }
 
-            route_status = vpr_load_routing(vpr_setup,
+            route_status = vpr_load_routing(net_list,
+                                            vpr_setup,
                                             arch,
                                             chan_width,
                                             timing_info,
-                                            net_delay,
-                                            is_flat);
+                                            net_delay);
         }
 
         //Post-implementation
@@ -1087,8 +1156,7 @@ RouteStatus vpr_route_flow(const Netlist<>& net_list,
             //Sanity check the routing
             check_route(net_list,
                         router_opts.route_type,
-                        router_opts.check_route,
-                        is_flat);
+                        router_opts.check_route);
             get_serial_num(net_list);
 
             //Update status
@@ -1104,8 +1172,7 @@ RouteStatus vpr_route_flow(const Netlist<>& net_list,
             if (router_opts.generate_rr_node_overuse_report) {
                 VTR_LOG("See report_overused_nodes.rpt for a detailed report on the RR node overuse information.\n");
                 report_overused_nodes(net_list,
-                                      rr_graph,
-                                      is_flat);
+                                      rr_graph);
 
             } else {
                 VTR_LOG("For a detailed report on the RR node overuse information (report_overused_nodes.rpt), specify --generate_rr_node_overuse_report on.\n");
@@ -1129,28 +1196,31 @@ RouteStatus vpr_route_flow(const Netlist<>& net_list,
             print_switch_usage();
         }
 
-        // Update interactive graphics
+        // Update interactive graphics. Mark routing as complete first so that
+        // scripted graphics_commands using `wait_for_stage routing_done` will
+        // resume at this fully-settled checkpoint rather than per-iteration
+        // routing-stage updates where route_ctx is mid-flight.
+        notify_stage_complete(e_pic_type::ROUTING);
         update_screen(ScreenUpdatePriority::MAJOR, graphics_msg.c_str(), e_pic_type::ROUTING, timing_info);
     }
 
     return route_status;
 }
 
-RouteStatus vpr_route_fixed_W(const Netlist<>& net_list,
+RouteStatus vpr_route_fixed_W(const RoutingNetlist& net_list,
                               t_vpr_setup& vpr_setup,
                               const t_arch& arch,
                               int fixed_channel_width,
                               std::shared_ptr<SetupHoldTimingInfo> timing_info,
                               std::shared_ptr<RoutingDelayCalculator> delay_calc,
-                              NetPinsMatrix<float>& net_delay,
-                              bool is_flat) {
+                              NetPinsMatrix<float>& net_delay) {
     get_cached_router_lookahead(
         vpr_setup.RoutingArch,
         vpr_setup.RouterOpts.lookahead_type,
         vpr_setup.RouterOpts.write_router_lookahead,
         vpr_setup.RouterOpts.read_router_lookahead,
         vpr_setup.Segments,
-        is_flat,
+        net_list.is_flat(),
         vpr_setup.RouterOpts.route_verbosity,
         vpr_setup.RouterOpts.device_model_warnings,
         vpr_setup.RouterOpts.router_lookahead_interposer_base_cut_multiplier);
@@ -1173,19 +1243,17 @@ RouteStatus vpr_route_fixed_W(const Netlist<>& net_list,
                    delay_calc,
                    arch.Chans,
                    arch.directs,
-                   ScreenUpdatePriority::MAJOR,
-                   is_flat);
+                   ScreenUpdatePriority::MAJOR);
 
     return RouteStatus(status, fixed_channel_width);
 }
 
-RouteStatus vpr_route_min_W(const Netlist<>& net_list,
+RouteStatus vpr_route_min_W(const RoutingNetlist& net_list,
                             t_vpr_setup& vpr_setup,
                             const t_arch& arch,
                             std::shared_ptr<SetupHoldTimingInfo> timing_info,
                             std::shared_ptr<RoutingDelayCalculator> delay_calc,
-                            NetPinsMatrix<float>& net_delay,
-                            bool is_flat) {
+                            NetPinsMatrix<float>& net_delay) {
     // Note that lookahead cache is not primed here because
     // binary_search_place_and_route will change the channel width, and result
     // in the lookahead cache being recomputed.
@@ -1193,7 +1261,7 @@ RouteStatus vpr_route_min_W(const Netlist<>& net_list,
 
     auto& router_opts = vpr_setup.RouterOpts;
     // Placement does not use atom_net list regardless of the status of flat_routing.
-    int min_W = binary_search_place_and_route((const Netlist<>&)g_vpr_ctx.clustering().clb_nlist,
+    int min_W = binary_search_place_and_route(g_vpr_ctx.clustering().clb_nlist,
                                               net_list,
                                               vpr_setup.PlacerOpts,
                                               router_opts,
@@ -1208,19 +1276,18 @@ RouteStatus vpr_route_min_W(const Netlist<>& net_list,
                                               vpr_setup.Segments,
                                               net_delay,
                                               timing_info,
-                                              delay_calc,
-                                              is_flat);
+                                              delay_calc);
 
     bool status = (min_W > 0);
     return RouteStatus(status, min_W);
 }
 
-RouteStatus vpr_load_routing(t_vpr_setup& vpr_setup,
+RouteStatus vpr_load_routing(const RoutingNetlist& net_list,
+                             t_vpr_setup& vpr_setup,
                              const t_arch& /*arch*/,
                              int fixed_channel_width,
                              std::shared_ptr<SetupHoldTimingInfo> timing_info,
-                             NetPinsMatrix<float>& net_delay,
-                             bool is_flat) {
+                             NetPinsMatrix<float>& net_delay) {
     vtr::ScopedStartFinishTimer timer("Load Routing");
     if (NO_FIXED_CHANNEL_WIDTH == fixed_channel_width) {
         VPR_FATAL_ERROR(VPR_ERROR_ROUTE, "Fixed channel width must be specified when loading routing (was %d)", fixed_channel_width);
@@ -1229,14 +1296,13 @@ RouteStatus vpr_load_routing(t_vpr_setup& vpr_setup,
     auto& filename_opts = vpr_setup.FileNameOpts;
 
     //Load the routing from a file
-    bool is_legal = read_route(filename_opts.RouteFile.c_str(),
+    bool is_legal = read_route(net_list,
+                               filename_opts.RouteFile.c_str(),
                                vpr_setup.RouterOpts,
-                               filename_opts.verify_file_digests,
-                               is_flat);
-    const Netlist<>& router_net_list = is_flat ? (const Netlist<>&)g_vpr_ctx.atom().netlist() : (const Netlist<>&)g_vpr_ctx.clustering().clb_nlist;
+                               filename_opts.verify_file_digests);
     if (vpr_setup.Timing.timing_analysis_enabled) {
         //Update timing info
-        load_net_delay_from_routing(router_net_list,
+        load_net_delay_from_routing(net_list,
                                     net_delay);
         timing_info->update();
     }
@@ -1286,15 +1352,6 @@ void vpr_create_rr_graph(t_vpr_setup& vpr_setup, const t_arch& arch, int chan_wi
     init_draw_coords(chan_width_fac, g_vpr_ctx.placement().blk_loc_registry());
 }
 
-void vpr_init_graphics(const t_vpr_setup& vpr_setup, const t_arch& arch, bool is_flat) {
-    /* Startup X graphics */
-    init_graphics_state(vpr_setup.ShowGraphics, vpr_setup.GraphPause,
-                        vpr_setup.RouterOpts.route_type, vpr_setup.SaveGraphics,
-                        vpr_setup.GraphicsCommands, is_flat);
-    if (vpr_setup.ShowGraphics || vpr_setup.SaveGraphics || !vpr_setup.GraphicsCommands.empty())
-        alloc_draw_structs(&arch);
-}
-
 void vpr_init_server(const t_vpr_setup& vpr_setup) {
 #ifndef NO_SERVER
     if (vpr_setup.ServerOpts.is_server_mode_enabled) {
@@ -1302,7 +1359,6 @@ void vpr_init_server(const t_vpr_setup& vpr_setup) {
         server::GateIO& gate_io = g_vpr_ctx.mutable_server().gate_io;
         if (!gate_io.is_running()) {
             gate_io.start(vpr_setup.ServerOpts.port_num);
-            g_timeout_add(/*interval_ms*/ 100, server::update, &application);
         }
     }
 #else
@@ -1322,6 +1378,7 @@ void free_device(const t_det_routing_arch& /*routing_arch*/) {
     device_ctx.chan_width.x_list.clear();
     device_ctx.chan_width.y_list.clear();
     device_ctx.chan_width.max = device_ctx.chan_width.x_max = device_ctx.chan_width.y_max = device_ctx.chan_width.x_min = device_ctx.chan_width.y_min = 0;
+    device_ctx.requested_chan_width = t_chan_width();
 
     device_ctx.arch_switch_inf.clear();
 
@@ -1335,7 +1392,6 @@ static void free_complex_block_types() {
 
     free_type_descriptors(device_ctx.logical_block_types);
     free_type_descriptors(device_ctx.physical_tile_types);
-    free_pb_graph_edges();
 }
 
 void free_circuit() {
@@ -1387,7 +1443,6 @@ static bool is_pack_only(const t_vpr_setup& vpr_setup) {
 
 void vpr_free_vpr_data_structures(t_arch& Arch,
                                   t_vpr_setup& vpr_setup) {
-    free_all_lb_type_rr_graph(vpr_setup.PackerRRGraph);
     free_circuit();
     free_arch(&Arch);
     free_device(vpr_setup.RoutingArch);
@@ -1433,13 +1488,13 @@ void vpr_setup_vpr(t_options* Options,
                    t_noc_opts* NocOpts,
                    t_server_opts* ServerOpts,
                    t_det_routing_arch& RoutingArch,
-                   std::vector<t_lb_type_rr_node>** PackerRRGraph,
                    std::vector<t_segment_inf>& Segments,
                    t_timing_inf* Timing,
                    bool* ShowGraphics,
-                   int* GraphPause,
+                   e_graphics_pause* GraphPause,
                    bool* SaveGraphics,
                    std::string* GraphicsCommands,
+                   std::string* RendererType,
                    t_power_opts* PowerOpts,
                    t_vpr_setup* vpr_setup) {
     SetupVPR(Options,
@@ -1457,13 +1512,13 @@ void vpr_setup_vpr(t_options* Options,
              NocOpts,
              ServerOpts,
              RoutingArch,
-             PackerRRGraph,
              Segments,
              Timing,
              ShowGraphics,
              GraphPause,
              SaveGraphics,
              GraphicsCommands,
+             RendererType,
              PowerOpts,
              vpr_setup);
 }
@@ -1472,37 +1527,15 @@ void vpr_check_arch(const t_arch& Arch) {
     CheckArch(Arch);
 }
 
-///@brief Verify settings don't conflict or otherwise not make sense
-void vpr_check_setup(const t_packer_opts& PackerOpts,
-                     const t_placer_opts& PlacerOpts,
-                     const t_ap_opts& APOpts,
-                     const t_router_opts& RouterOpts,
-                     const t_server_opts& ServerOpts,
-                     const t_det_routing_arch& RoutingArch,
-                     const std::vector<t_segment_inf>& Segments,
-                     const t_timing_inf& Timing,
-                     const t_chan_width_dist& Chans) {
-    CheckSetup(PackerOpts,
-               PlacerOpts,
-               APOpts,
-               RouterOpts,
-               ServerOpts,
-               RoutingArch,
-               Segments,
-               Timing,
-               Chans);
-}
-
 ///@brief Show current setup
 void vpr_show_setup(const t_vpr_setup& vpr_setup) {
     show_setup(vpr_setup);
 }
 
-bool vpr_analysis_flow(const Netlist<>& net_list,
+bool vpr_analysis_flow(const RoutingNetlist& net_list,
                        t_vpr_setup& vpr_setup,
                        const t_arch& Arch,
-                       const RouteStatus& route_status,
-                       bool is_flat) {
+                       const RouteStatus& route_status) {
     auto& analysis_opts = vpr_setup.AnalysisOpts;
 
     if (analysis_opts.doAnalysis == e_stage_action::SKIP) return true; //Skipped
@@ -1530,11 +1563,10 @@ bool vpr_analysis_flow(const Netlist<>& net_list,
      */
     if (route_status.success()) {
         if (!analysis_opts.skip_sync_clustering_and_routing_results) {
-            if (is_flat) {
+            if (net_list.is_flat()) {
                 sync_netlists_to_routing_flat();
             } else {
-                sync_netlists_to_routing(net_list,
-                                         g_vpr_ctx.device(),
+                sync_netlists_to_routing(g_vpr_ctx.device(),
                                          g_vpr_ctx.mutable_atom(),
                                          g_vpr_ctx.mutable_clustering(),
                                          g_vpr_ctx.placement(),
@@ -1555,17 +1587,15 @@ bool vpr_analysis_flow(const Netlist<>& net_list,
     vpr_analysis(net_list,
                  vpr_setup,
                  Arch,
-                 route_status,
-                 is_flat);
+                 route_status);
 
     return true;
 }
 
-void vpr_analysis(const Netlist<>& net_list,
+void vpr_analysis(const RoutingNetlist& net_list,
                   t_vpr_setup& vpr_setup,
                   const t_arch& Arch,
-                  const RouteStatus& route_status,
-                  bool is_flat) {
+                  const RouteStatus& route_status) {
     auto& route_ctx = g_vpr_ctx.routing();
     auto& atom_ctx = g_vpr_ctx.atom();
     const auto& blk_loc_registry = g_vpr_ctx.placement().blk_loc_registry();
@@ -1581,23 +1611,17 @@ void vpr_analysis(const Netlist<>& net_list,
                   vpr_setup.RoutingArch.R_minW_nmos,
                   vpr_setup.RoutingArch.R_minW_pmos,
                   Arch.grid_logic_tile_area,
-                  vpr_setup.RoutingArch.directionality,
-                  is_flat);
-
-    if (!vpr_setup.CRROpts.sb_count_dir.empty()) {
-        write_sb_count_stats(net_list,
-                             vpr_setup.CRROpts.sb_templates,
-                             vpr_setup.CRROpts.sb_count_dir);
-    }
+                  vpr_setup.RoutingArch.directionality);
 
     if (vpr_setup.TimingEnabled) {
         //Load the net delays
 
-        NetPinsMatrix<float> net_delay = make_net_pins_matrix<float>(net_list);
-        load_net_delay_from_routing(net_list, net_delay);
+        NetPinsMatrix<float> net_delay_min = make_net_pins_matrix<float>(net_list);
+        NetPinsMatrix<float> net_delay_max = make_net_pins_matrix<float>(net_list);
+        load_net_delay_from_routing(net_list, net_delay_min, net_delay_max);
 
         //Do final timing analysis
-        auto analysis_delay_calc = std::make_shared<AnalysisDelayCalculator>(atom_ctx.netlist(), atom_ctx.lookup(), net_delay, vpr_setup.RouterOpts.flat_routing);
+        auto analysis_delay_calc = std::make_shared<AnalysisDelayCalculator>(atom_ctx.netlist(), atom_ctx.lookup(), net_list, net_delay_min, net_delay_max);
         auto timing_info = make_setup_hold_timing_info(analysis_delay_calc, vpr_setup.AnalysisOpts.timing_update_type);
         timing_info->update();
 
@@ -1610,9 +1634,9 @@ void vpr_analysis(const Netlist<>& net_list,
         //Timing stats
         VTR_LOG("\n");
         generate_hold_timing_stats(/*prefix=*/"", *timing_info, *analysis_delay_calc,
-                                   vpr_setup.AnalysisOpts, vpr_setup.RouterOpts.flat_routing, blk_loc_registry);
+                                   vpr_setup.AnalysisOpts, blk_loc_registry);
         generate_setup_timing_stats(/*prefix=*/"", *timing_info, *analysis_delay_calc,
-                                    vpr_setup.AnalysisOpts, vpr_setup.RouterOpts.flat_routing, blk_loc_registry);
+                                    vpr_setup.AnalysisOpts, blk_loc_registry);
 
         //Write the post-synthesis netlist
         if (vpr_setup.AnalysisOpts.gen_post_synthesis_netlist) {

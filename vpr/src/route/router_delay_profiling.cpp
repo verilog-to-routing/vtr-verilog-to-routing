@@ -6,11 +6,9 @@
 #include "route_tree.h"
 #include "rr_graph.h"
 
-RouterDelayProfiler::RouterDelayProfiler(const Netlist<>& net_list,
-                                         const RouterLookahead* lookahead,
+RouterDelayProfiler::RouterDelayProfiler(const RouterLookahead* lookahead,
                                          bool is_flat)
-    : net_list_(net_list)
-    , router_(
+    : router_(
           g_vpr_ctx.device().grid,
           *lookahead,
           g_vpr_ctx.device().rr_graph.rr_nodes(),
@@ -20,32 +18,7 @@ RouterDelayProfiler::RouterDelayProfiler(const Netlist<>& net_list,
           g_vpr_ctx.mutable_routing().rr_node_route_inf,
           is_flat,
           /*route_verbosity=*/1)
-    , is_flat_(is_flat) {
-    const auto& grid = g_vpr_ctx.device().grid;
-    int num_layers = grid.get_num_layers();
-
-    min_delays_.resize({g_vpr_ctx.device().physical_tile_types.size(),
-                        static_cast<unsigned long>(num_layers),
-                        static_cast<unsigned long>(num_layers),
-                        grid.width(),
-                        grid.height()});
-
-    for (int physical_tile_type_idx = 0; physical_tile_type_idx < static_cast<int>(g_vpr_ctx.device().physical_tile_types.size()); ++physical_tile_type_idx) {
-        for (int from_layer = 0; from_layer < num_layers; ++from_layer) {
-            for (int to_layer = 0; to_layer < num_layers; ++to_layer) {
-                for (int dx = 0; dx < static_cast<int>(grid.width()); ++dx) {
-                    for (int dy = 0; dy < static_cast<int>(grid.height()); ++dy) {
-                        // For the current distance that is under consideration, get the minimum cost from router lookahead. Also,
-                        // since the cost is used for placement, the source would be on OPINs; thus, we need to get the minimum distance on OPINs
-                        // not on channels.
-                        float min_delay = lookahead->get_opin_distance_min_delay(physical_tile_type_idx, from_layer, to_layer, dx, dy);
-                        min_delays_[physical_tile_type_idx][from_layer][to_layer][dx][dy] = min_delay;
-                    }
-                }
-            }
-        }
-    }
-}
+    , is_flat_(is_flat) {}
 
 bool RouterDelayProfiler::calculate_delay(RRNodeId source_node,
                                           RRNodeId sink_node,
@@ -60,7 +33,7 @@ bool RouterDelayProfiler::calculate_delay(RRNodeId source_node,
     auto& route_ctx = g_vpr_ctx.mutable_routing();
 
     RouteTree tree((RRNodeId(source_node)));
-    enable_router_debug(router_opts, ParentNetId(), sink_node, 0, &router_);
+    enable_router_debug(router_opts, RoutingNetId(), sink_node, 0, &router_);
 
     /* Update base costs according to fanout and criticality rules */
     update_rr_base_costs(1);
@@ -82,14 +55,12 @@ bool RouterDelayProfiler::calculate_delay(RRNodeId source_node,
     cost_params.post_target_prune_offset = router_opts.post_target_prune_offset;
     cost_params.bend_cost = router_opts.bend_cost;
 
-    route_budgets budgeting_inf(net_list_, is_flat_);
-
     router_.clear_modified_rr_node_info();
     RouterStats router_stats;
 
     bool found_path;
     RTExploredNode cheapest;
-    ConnectionParameters conn_params(ParentNetId::INVALID(),
+    ConnectionParameters conn_params(RoutingNetId::INVALID(),
                                      -1,
                                      false,
                                      std::unordered_map<RRNodeId, int>());
@@ -124,10 +95,6 @@ bool RouterDelayProfiler::calculate_delay(RRNodeId source_node,
     router_.reset_path_costs();
 
     return found_path;
-}
-
-float RouterDelayProfiler::get_min_delay(int physical_tile_type_idx, int from_layer, int to_layer, int dx, int dy) const {
-    return min_delays_[physical_tile_type_idx][from_layer][to_layer][dx][dy];
 }
 
 //Returns the shortest path delay from src_node to all RR nodes in the RR graph, or NaN if no path exists
@@ -180,7 +147,7 @@ vtr::vector<RRNodeId, float> calculate_all_path_delays_from_rr_node(RRNodeId src
         is_flat,
         /*route_verbosity=*/1);
     RouterStats router_stats;
-    ConnectionParameters conn_params(ParentNetId::INVALID(), UNDEFINED, false, std::unordered_map<RRNodeId, int>());
+    ConnectionParameters conn_params(RoutingNetId::INVALID(), UNDEFINED, false, std::unordered_map<RRNodeId, int>());
     vtr::vector<RRNodeId, RTExploredNode> shortest_paths = router.timing_driven_find_all_shortest_paths_from_route_tree(tree.root(),
                                                                                                                         cost_params,
                                                                                                                         bounding_box,

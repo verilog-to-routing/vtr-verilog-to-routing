@@ -286,8 +286,6 @@ def vtr_command_main(arg_list, prog=None) -> int:
             print("\tfile: ", exception.filename)
     except VtrError as exception:
         print("Error:", exception.msg)
-    if __name__ == "main":
-        sys.exit(num_failed)
     return num_failed
 
 
@@ -300,12 +298,14 @@ def run_tasks(args, configs) -> int:
 
     jobs = create_jobs(args, configs)
 
-    # Determine the run dir for each config
+    # Determine the run dir for each config. The run dirs are keyed by the
+    # config dir since, unlike the task name (the name of the task's
+    # directory), it is unique to each task.
     run_dirs = {}
     for config in configs:
         task_dir = find_task_dir(config, args.alt_tasks_dir)
         task_run_dir = get_next_run_dir(task_dir)
-        run_dirs[config.task_name] = task_run_dir
+        run_dirs[config.config_dir] = task_run_dir
 
     # We could potentially support other 'run' systems (e.g. a cluster),
     # rather than just the local machine
@@ -360,7 +360,9 @@ def run_parallel(args, queued_jobs, run_dirs: dict) -> int:
     queued_procs = []
     queue = Manager().Queue()
     for job in queued_jobs:
-        queued_procs.append((queue, run_dirs, job, args.script))
+        # A config-level flow_script overrides the command-line -script default.
+        script = job.flow_script() or args.script
+        queued_procs.append((queue, run_dirs, job, script))
 
     # Queue of currently running subprocesses
     num_failed = 0
@@ -379,7 +381,7 @@ def create_run_scripts(jobs, run_dirs):
     """Create the bash script files for each job run"""
     run_script_files = []
     for job in jobs:
-        run_script_files += [create_run_script(job, job.work_dir(run_dirs[job.task_name()]))]
+        run_script_files += [create_run_script(job, job.work_dir(run_dirs[job.config_dir()]))]
     return run_script_files
 
 
@@ -477,7 +479,7 @@ def run_vtr_flow_process(queue, run_dirs, job, script) -> None:
     This is the function called by multiprocessing.Pool.
     It runs the VTR flow and alerts the caller through the queue if the flow failed.
     """
-    work_dir = job.work_dir(run_dirs[job.task_name()])
+    work_dir = job.work_dir(run_dirs[job.config_dir()])
     Path(work_dir).mkdir(parents=True, exist_ok=True)
     out = None
     vtr_flow_out = str(PurePath(work_dir) / "vtr_flow.out")
@@ -505,4 +507,4 @@ def run_vtr_flow_process(queue, run_dirs, job, script) -> None:
 
 
 if __name__ == "__main__":
-    vtr_command_main(sys.argv[1:])
+    sys.exit(vtr_command_main(sys.argv[1:], prog=sys.argv[0]))

@@ -15,8 +15,9 @@
  * treated as a unit and regular routing would not be used to connect the carry_in's and
  * carry_out's. Floorplanning constraints may also be an example of placement macros.
  *
- * The only placement macros supported at the moment are the carry chains with limited
- * functionality.
+ * The only placement macros derived from the architecture are the carry chains, with limited
+ * functionality. A user can also define placement macros through the relative placement
+ * constraints.
  *
  * Current support for placement macros are:
  * (1) The arch parser for direct connections is working. The specifications of the direct
@@ -121,10 +122,12 @@
 
 #include "clustered_netlist_fwd.h"
 #include "physical_types.h"
+#include "user_relative_macros.h"
 #include "vpr_types.h"
 
 class AtomLookup;
 class AtomNetlist;
+class DeviceGrid;
 
 /**
  * @struct t_pl_macro_member
@@ -137,9 +140,39 @@ struct t_pl_macro_member {
     t_pl_offset offset;
 };
 
+/**
+ * @struct t_pl_macro_direct_link
+ * @brief A dedicated <direct> link between two members of a placement macro.
+ *
+ * The link only exists where no <direct_cut> of the direct separates the two members,
+ * so every position where a macro may be placed must keep all its links uncut.
+ * The members are referred to by their index in t_pl_macro::members, so their offsets
+ * are only stored once, in the members themselves.
+ */
+struct t_pl_macro_direct_link {
+    ///@brief Index (in t_pl_macro::members) of the member that drives the link.
+    size_t from_member_idx = 0;
+    ///@brief Index (in t_pl_macro::members) of the member that receives the link.
+    size_t to_member_idx = 0;
+    ///@brief Index of the <direct> (in t_arch::directs) that implements the link.
+    int direct_idx = UNDEFINED;
+};
+
 struct t_pl_macro {
     ///@brief A vector of blocks in this macro [0:num_macro-1].
     std::vector<t_pl_macro_member> members;
+
+    ///@brief The direct links between members that must not be split by a <direct_cut>.
+    ///       For a macro built from a direct, these link each member to the next one. A
+    ///       relative placement macro holds the links of the chains it absorbed.
+    std::vector<t_pl_macro_direct_link> direct_links;
+
+    ///@brief The relative placement macro this macro was built from; invalid
+    ///       if the macro was derived from the architecture's direct connections.
+    UserRelativeMacroId relative_placement_macro_id;
+
+    ///@brief Whether the macro was built from a relative placement macro.
+    bool is_relative_placement_macro() const { return relative_placement_macro_id.is_valid(); }
 };
 
 class PlaceMacros {
@@ -159,13 +192,17 @@ class PlaceMacros {
      * with criteria depending on the type of placement macros. For carry chains, the
      * tails are blocks with carry_out's not connected to any nets (OPEN) while the
      * carry_in's is connected to the netlist which has only 1 SINK.
+     * (4) Append the macros defined by the relative placement constraints,
+     * merging each with any architecture-derived macro it shares a cluster with.
      * @param directs
+     * @param relative_macros The relative placement macros; may be empty.
      */
     PlaceMacros(const std::vector<t_direct_inf>& directs,
                 const std::vector<t_physical_tile_type>& physical_tile_types,
                 const ClusteredNetlist& clb_nlist,
                 const AtomNetlist& atom_nlist,
-                const AtomLookup& atom_lookup);
+                const AtomLookup& atom_lookup,
+                const UserRelativeMacros& relative_macros);
 
     /**
      * @brief Returns the placement macro index to which the given block belongs.
@@ -231,6 +268,24 @@ class PlaceMacros {
                             std::vector<int>& pl_macro_num_members,
                             std::vector<std::vector<ClusterBlockId>>& pl_macro_member_blk_num);
 
+    /**
+     * @brief Adds the relative placement macros to pl_macros_.
+     *
+     * Each relative placement macro contains the clusters of its groups, positioned
+     * relative to the reference group's cluster (the macro head).
+     *
+     * If a relative placement macro overlaps an architecture-derived macro (e.g.,
+     * a carry chain), the two are merged into the relative placement macro.
+     *
+     * An error is reported if an architecture-derived macro overlaps multiple
+     * relative placement macros or if their placement offsets conflict.
+     *
+     * Assumes pl_macros_ initially contains only architecture-derived macros.
+     */
+    void append_relative_placement_macros_(const UserRelativeMacros& relative_macros,
+                                           const ClusteredNetlist& clb_nlist,
+                                           const AtomLookup& atom_lookup);
+
     void alloc_and_load_imacro_from_iblk_(const std::vector<t_pl_macro>& macros,
                                           const ClusteredNetlist& clb_nlist);
 
@@ -270,3 +325,13 @@ class PlaceMacros {
     void alloc_and_load_idirect_from_blk_pin_(const std::vector<t_direct_inf>& directs,
                                               const std::vector<t_physical_tile_type>& physical_tile_types);
 };
+
+/**
+ * @brief Returns true if placing the macro with its head at head_pos would split one of
+ *        its direct links with a <direct_cut>.
+ *
+ * Every direct link of the macro (t_pl_macro::direct_links) is checked between the
+ * locations head_pos + offset of its two members. Returns false quickly if the device has no direct cuts.
+ * Member locations need not be on the grid: only their coordinates are compared to the cut lines.
+ */
+bool macro_spans_direct_cut(const t_pl_macro& pl_macro, const t_pl_loc& head_pos, const DeviceGrid& grid);

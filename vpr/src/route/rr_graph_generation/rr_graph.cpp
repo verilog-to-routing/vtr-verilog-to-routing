@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <cmath>
 #include <algorithm>
+#include <limits>
 #include <utility>
 #include <vector>
 #include <ranges>
@@ -12,6 +13,7 @@
 #include "physical_types_util.h"
 #include "rr_graph_fwd.h"
 #include "rr_graph_view.h"
+#include "rr_node_types.h"
 #include "rr_rc_data.h"
 #include "switchblock_types.h"
 #include "vpr_context.h"
@@ -39,6 +41,7 @@
 #include "rr_graph_sg.h"
 #include "rr_graph_interposer.h"
 #include "rr_graph_timing_params.h"
+#include "rr_graph_chan_seg_details.h"
 #include "check_rr_graph.h"
 #include "echo_files.h"
 #include "build_switchblocks.h"
@@ -51,6 +54,7 @@
 
 #include "rr_types.h"
 #include "rr_node_indices.h"
+#include "router_lookahead.h"
 
 //#define VERBOSE
 //used for getting the exact count of each edge type and printing it to std out.
@@ -166,7 +170,7 @@ static std::function<void(t_chan_width*)> alloc_and_load_rr_graph(RRGraphBuilder
  * nets are routed to the pins with less delay.
  */
 static void connect_tile_src_sink_to_pins(RRGraphBuilder& rr_graph_builder,
-                                          std::map<int, t_arch_switch_inf>& arch_sw_inf_map,
+                                          const std::map<int, t_arch_switch_inf>& arch_sw_inf_map,
                                           const std::vector<int>& class_num_vec,
                                           const t_physical_tile_loc& root_loc,
                                           t_rr_edge_info_set& rr_edges_to_create,
@@ -174,7 +178,7 @@ static void connect_tile_src_sink_to_pins(RRGraphBuilder& rr_graph_builder,
                                           t_physical_tile_type_ptr physical_type_ptr);
 
 static void alloc_and_load_tile_rr_graph(RRGraphBuilder& rr_graph_builder,
-                                         std::map<int, t_arch_switch_inf>& arch_sw_inf_map,
+                                         const std::map<int, t_arch_switch_inf>& arch_sw_inf_map,
                                          t_physical_tile_type_ptr physical_tile,
                                          const t_physical_tile_loc& root_loc,
                                          const int delayless_switch);
@@ -294,6 +298,36 @@ static int get_delayless_switch_id(const t_det_routing_arch& det_routing_arch,
                                    bool load_rr_graph);
 
 /**
+ * @brief Build per-cut interposer-related tables from the RR graph.
+ *
+ * Architectures with interposer cut lines need a fast way to know how much routing capacity
+ * crosses each cut at every coordinate along the cut. Placement and interposer congestion
+ * estimation consume these tables; computing them here (once, next to channel-width init)
+ * keeps that logic out of the hot path.
+ *
+ * In addition, the router needs to know the bounds of interposer wires that cross each
+ * cut in order to correctly set up the router's bounding box. That information is also
+ * computed in this function.
+ *
+ * @param device_ctx Writable device context; fills horz_interposer_capacity_,
+ *                   vert_interposer_capacity_, horz_interposer_cut_bounds_, and
+ *                   vert_interposer_cut_bounds_ when the grid defines interposer cuts.
+ * @param rr_graph   Input RR graph to be analyzed.
+ */
+static void init_interposer_per_cut_tables_from_rr_graph(DeviceContext& device_ctx,
+                                                         const RRGraphView& rr_graph);
+
+/**
+ * @brief Finds which layers have 3D switch blocks, i.e. CHANX/CHANY wires that fan out to a CHANZ wire.
+ *
+ * @param grid     Device grid, used to get the number of layers.
+ * @param rr_graph Input RR graph to be analyzed.
+ * @return Whether each layer has 3D switch blocks [0..number_of_layers-1].
+ */
+static std::vector<bool> init_has_3d_switchblocks(const DeviceGrid& grid,
+                                                  const RRGraphView& rr_graph);
+
+/**
  * @brief Calculates the routing channel width at each grid location.
  *
  * Iterates through all RR nodes and counts how many wires pass through each (layer, x, y) location
@@ -319,9 +353,12 @@ void create_rr_graph(e_graph_type graph_type,
     bool echo_enabled = getEchoEnabled() && isEchoFileEnabled(E_ECHO_RR_GRAPH_INDEXED_DATA);
     const char* echo_file_name = getEchoFileName(E_ECHO_RR_GRAPH_INDEXED_DATA);
     bool load_rr_graph = !det_routing_arch.read_rr_graph_filename.empty();
+    // Set when this call loads, builds or extends the RR graph.
+    bool rr_graph_modified = false;
 
-    if (device_ctx.chan_width == nodes_per_chan && !device_ctx.rr_graph.empty()) {
-        // No change in channel width, so skip re-building RR graph
+    if (device_ctx.requested_chan_width == nodes_per_chan && !device_ctx.rr_graph.empty()) {
+        // The requested channel width is unchanged from the last build, so the existing RR
+        // graph is still valid and can be reused as-is.
         if (is_flat && !device_ctx.rr_graph_is_flat) {
             VTR_LOG("RR graph channel widths unchanged, intra-cluster resources should be added...\n");
         } else {
@@ -329,6 +366,8 @@ void create_rr_graph(e_graph_type graph_type,
             return;
         }
     } else {
+        mutable_device_ctx.requested_chan_width = nodes_per_chan;
+
         if (load_rr_graph) {
             if (device_ctx.loaded_rr_graph_filename != det_routing_arch.read_rr_graph_filename) {
                 free_rr_graph();
@@ -338,7 +377,7 @@ void create_rr_graph(e_graph_type graph_type,
                              device_ctx.physical_tile_types,
                              segment_inf,
                              &mutable_device_ctx.rr_indexed_data,
-                             &mutable_device_ctx.rr_rc_data,
+                             mutable_device_ctx.rr_rc_data,
                              grid,
                              device_ctx.arch_switch_inf,
                              graph_type,
@@ -354,14 +393,11 @@ void create_rr_graph(e_graph_type graph_type,
                              router_opts.route_verbosity,
                              is_flat,
                              router_opts.device_model_warnings);
-                if (router_opts.reorder_rr_graph_nodes_algorithm != DONT_REORDER) {
-                    mutable_device_ctx.rr_graph_builder.reorder_nodes(router_opts.reorder_rr_graph_nodes_algorithm,
-                                                                      router_opts.reorder_rr_graph_nodes_threshold,
-                                                                      router_opts.reorder_rr_graph_nodes_seed);
-                }
+                rr_graph_modified = true;
             }
         } else {
             free_rr_graph();
+            rr_graph_modified = true;
             if (e_graph_type::UNIDIR_TILEABLE != graph_type) {
                 build_rr_graph(graph_type,
                                block_types,
@@ -443,17 +479,23 @@ void create_rr_graph(e_graph_type graph_type,
                                      load_rr_graph,
                                      router_opts.device_model_warnings);
 
-        // Reorder nodes upon needs in algorithms and router options
-        if (router_opts.reorder_rr_graph_nodes_algorithm != DONT_REORDER) {
-            mutable_device_ctx.rr_graph_builder.reorder_nodes(router_opts.reorder_rr_graph_nodes_algorithm,
-                                                              router_opts.reorder_rr_graph_nodes_threshold,
-                                                              router_opts.reorder_rr_graph_nodes_seed);
-        }
-
         mutable_device_ctx.rr_graph_is_flat = true;
+        rr_graph_modified = true;
+    }
+
+    // Reorder nodes if requested.
+    // This comes after the edge override file is applied, because that file names edges by the
+    // node ids the graph had before reordering.
+    // It comes before process_non_config_sets() and load_rr_bus_muxes(), which save node ids in
+    // the device context.
+    if (rr_graph_modified && router_opts.reorder_rr_graph_nodes_algorithm != e_rr_node_reorder_algorithm::DONT_REORDER) {
+        mutable_device_ctx.rr_graph_builder.reorder_nodes(router_opts.reorder_rr_graph_nodes_algorithm,
+                                                          router_opts.reorder_rr_graph_nodes_threshold,
+                                                          router_opts.reorder_rr_graph_nodes_seed);
     }
 
     process_non_config_sets();
+    load_rr_bus_muxes(device_ctx.rr_graph.node_lookup());
 
     rr_set_sink_locs(device_ctx.rr_graph, mutable_device_ctx.rr_graph_builder, grid);
 
@@ -464,6 +506,8 @@ void create_rr_graph(e_graph_type graph_type,
                            is_flat);
 
     alloc_and_init_channel_width();
+
+    mutable_device_ctx.has_3d_switchblocks = init_has_3d_switchblocks(grid, device_ctx.rr_graph);
 
     print_rr_graph_stats();
 
@@ -476,7 +520,7 @@ void create_rr_graph(e_graph_type graph_type,
                        &mutable_device_ctx.rr_graph,
                        device_ctx.physical_tile_types,
                        &mutable_device_ctx.rr_indexed_data,
-                       &mutable_device_ctx.rr_rc_data,
+                       mutable_device_ctx.rr_rc_data,
                        grid,
                        device_ctx.arch_switch_inf,
                        device_ctx.arch,
@@ -528,8 +572,8 @@ void print_rr_graph_stats() {
     const RRGraphView& rr_graph = g_vpr_ctx.device().rr_graph;
 
     size_t num_rr_edges = 0;
-    for (const t_rr_node& rr_node : rr_graph.rr_nodes()) {
-        num_rr_edges += rr_graph.edges(rr_node.id()).size();
+    for (RRNodeId rr_node : rr_graph.nodes()) {
+        num_rr_edges += rr_graph.edges(rr_node).size();
     }
 
     VTR_LOG("  RR Graph Nodes: %zu\n", rr_graph.num_nodes());
@@ -651,7 +695,7 @@ static void build_rr_graph(e_graph_type graph_type,
     t_chan_details chan_details_x;
     t_chan_details chan_details_y;
 
-    alloc_and_load_chan_details(grid, nodes_per_chan,
+    alloc_and_load_chan_details(nodes_per_chan,
                                 seg_details_x, seg_details_y,
                                 chan_details_x, chan_details_y);
 
@@ -826,6 +870,7 @@ static void build_rr_graph(e_graph_type graph_type,
                                                                                                       nodes_per_chan,
                                                                                                       switchpoint_rng,
                                                                                                       interdie_3d_links,
+                                                                                                      route_verbosity,
                                                                                                       device_model_warnings);
 
     // Check whether RR graph need to allocate new nodes for 3D connections.
@@ -983,7 +1028,7 @@ static void build_rr_graph(e_graph_type graph_type,
     // Save the channel widths for the newly constructed graph
     device_ctx.chan_width = nodes_per_chan;
 
-    rr_graph_externals(segment_inf, segment_inf_x, segment_inf_y, segment_inf_z, base_cost_type, device_model_warnings, mp_params);
+    rr_graph_externals(segment_inf, segment_inf_x, segment_inf_y, segment_inf_z, base_cost_type, route_verbosity, device_model_warnings, mp_params);
 
     const VibDeviceGrid vib_grid;
     check_rr_graph(device_ctx.rr_graph,
@@ -1024,6 +1069,125 @@ static int get_delayless_switch_id(const t_det_routing_arch& det_routing_arch,
     }
 
     return delayless_switch;
+}
+
+static void init_interposer_per_cut_tables_from_rr_graph(DeviceContext& device_ctx,
+                                                         const RRGraphView& rr_graph) {
+    const DeviceGrid& grid = device_ctx.grid;
+    // No interposer cuts on this device; nothing to populate.
+    if (!grid.has_interposer_cuts()) {
+        return;
+    }
+
+    const std::vector<std::vector<int>>& horizontal_cuts = grid.get_horizontal_interposer_cuts();
+    const std::vector<std::vector<int>>& vertical_cuts = grid.get_vertical_interposer_cuts();
+    const size_t num_layers = grid.get_num_layers();
+
+    // Per-layer cut lists can differ in length; max over layers sets the shared [cut_idx] size.
+    size_t max_h_cuts = 0, max_v_cuts = 0;
+    for (size_t layer = 0; layer < num_layers; layer++) {
+        max_h_cuts = std::max(max_h_cuts, horizontal_cuts[layer].size());
+        max_v_cuts = std::max(max_v_cuts, vertical_cuts[layer].size());
+    }
+
+    vtr::NdMatrix<int, 3>& horz_interposer_capacity = device_ctx.horz_interposer_capacity_;
+    vtr::NdMatrix<int, 3>& vert_interposer_capacity = device_ctx.vert_interposer_capacity_;
+    vtr::NdMatrix<std::pair<int, int>, 2>& horz_interposer_cut_bounds = device_ctx.horz_interposer_cut_bounds_;
+    vtr::NdMatrix<std::pair<int, int>, 2>& vert_interposer_cut_bounds = device_ctx.vert_interposer_cut_bounds_;
+
+    vtr::NdMatrix<uint16_t, 2>& horz_interposer_cut_min_seg_length = device_ctx.horz_interposer_cut_min_seg_length;
+    vtr::NdMatrix<uint16_t, 2>& vert_interposer_cut_min_seg_length = device_ctx.vert_interposer_cut_min_seg_length;
+
+    // Matrices are sized to the maximum cut count across layers.
+    // Layers with fewer cuts will leave the extra [cut_idx] planes at zero.
+    horz_interposer_capacity.resize({num_layers, max_h_cuts, grid.width()});
+    vert_interposer_capacity.resize({num_layers, max_v_cuts, grid.height()});
+    horz_interposer_capacity.fill(0);
+    vert_interposer_capacity.fill(0);
+
+    const std::pair<int, int> default_bounds = {std::numeric_limits<int>::max(), std::numeric_limits<int>::min()};
+    horz_interposer_cut_bounds.resize({num_layers, max_h_cuts}, default_bounds);
+    vert_interposer_cut_bounds.resize({num_layers, max_v_cuts}, default_bounds);
+
+    horz_interposer_cut_min_seg_length.resize({num_layers, max_h_cuts});
+    vert_interposer_cut_min_seg_length.resize({num_layers, max_v_cuts});
+    horz_interposer_cut_min_seg_length.fill(std::numeric_limits<uint16_t>::max());
+    vert_interposer_cut_min_seg_length.fill(std::numeric_limits<uint16_t>::max());
+
+    for (RRNodeId node_id : rr_graph.nodes()) {
+        e_rr_type rr_type = rr_graph.node_type(node_id);
+        int layer = rr_graph.node_layer_low(node_id);
+        int cap = rr_graph.node_capacity(node_id);
+
+        if (rr_type == e_rr_type::CHANY) {
+            int x = rr_graph.node_xlow(node_id);
+            int ylow = rr_graph.node_ylow(node_id);
+            int yhigh = rr_graph.node_yhigh(node_id);
+            const std::vector<int>& layer_h_cuts = horizontal_cuts[layer];
+            for (size_t cut_idx = 0; cut_idx < layer_h_cuts.size(); cut_idx++) {
+                int cut_y = layer_h_cuts[cut_idx];
+                // This CHANY node crosses the horizontal cut at y = cut_y.
+                if (ylow <= cut_y && cut_y < yhigh) {
+                    horz_interposer_capacity[layer][cut_idx][x] += cap;
+
+                    std::pair<int, int>& cut_bounds = horz_interposer_cut_bounds[layer][cut_idx];
+                    cut_bounds.first = std::min(cut_bounds.first, ylow);
+                    cut_bounds.second = std::max(cut_bounds.second, yhigh);
+                    horz_interposer_cut_min_seg_length[layer][cut_idx] = std::min(horz_interposer_cut_min_seg_length[layer][cut_idx], static_cast<uint16_t>(yhigh - ylow + 1));
+                }
+            }
+        } else if (rr_type == e_rr_type::CHANX) {
+            int y = rr_graph.node_ylow(node_id);
+            int xlow = rr_graph.node_xlow(node_id);
+            int xhigh = rr_graph.node_xhigh(node_id);
+            const std::vector<int>& layer_v_cuts = vertical_cuts[layer];
+            for (size_t cut_idx = 0; cut_idx < layer_v_cuts.size(); cut_idx++) {
+                int cut_x = layer_v_cuts[cut_idx];
+                // This CHANX node crosses the vertical cut at x = cut_x.
+                if (xlow <= cut_x && cut_x < xhigh) {
+                    vert_interposer_capacity[layer][cut_idx][y] += cap;
+
+                    std::pair<int, int>& cut_bounds = vert_interposer_cut_bounds[layer][cut_idx];
+                    cut_bounds.first = std::min(cut_bounds.first, xlow);
+                    cut_bounds.second = std::max(cut_bounds.second, xhigh);
+
+                    vert_interposer_cut_min_seg_length[layer][cut_idx] = std::min(vert_interposer_cut_min_seg_length[layer][cut_idx], static_cast<uint16_t>(xhigh - xlow + 1));
+                }
+            }
+        }
+    }
+}
+
+static std::vector<bool> init_has_3d_switchblocks(const DeviceGrid& grid,
+                                                  const RRGraphView& rr_graph) {
+    const size_t num_layers = grid.get_num_layers();
+    std::vector<bool> has_3d_switchblocks(num_layers, false);
+
+    // A single layer device has no CHANZ wires; nothing to search for.
+    if (num_layers == 1) {
+        return has_3d_switchblocks;
+    }
+
+    for (RRNodeId node : rr_graph.nodes()) {
+        e_rr_type node_type = rr_graph.node_type(node);
+        if (!is_chanxy(node_type)) {
+            continue;
+        }
+
+        int layer = rr_graph.node_layer_low(node);
+        if (has_3d_switchblocks[layer]) {
+            continue;
+        }
+
+        for (t_edge_size iedge : rr_graph.edges(node)) {
+            if (rr_graph.node_type(rr_graph.edge_sink_node(node, iedge)) == e_rr_type::CHANZ) {
+                has_3d_switchblocks[layer] = true;
+                break;
+            }
+        }
+    }
+
+    return has_3d_switchblocks;
 }
 
 static void alloc_and_init_channel_width() {
@@ -1080,6 +1244,8 @@ static void alloc_and_init_channel_width() {
         chan_width_list.x[loc.y] = std::max(chan_width.x[loc.layer_num][loc.x][loc.y], chan_width_list.x[loc.y]);
         chan_width_list.y[loc.x] = std::max(chan_width.y[loc.layer_num][loc.x][loc.y], chan_width_list.y[loc.x]);
     }
+
+    init_interposer_per_cut_tables_from_rr_graph(mutable_device_ctx, rr_graph);
 }
 
 void build_tile_rr_graph(RRGraphBuilder& rr_graph_builder,
@@ -1087,7 +1253,15 @@ void build_tile_rr_graph(RRGraphBuilder& rr_graph_builder,
                          t_physical_tile_type_ptr physical_tile,
                          const t_physical_tile_loc& tile_loc,
                          const int delayless_switch) {
-    std::map<int, t_arch_switch_inf> sw_map = g_vpr_ctx.device().all_sw_inf;
+    const std::map<int, t_arch_switch_inf>& sw_map = g_vpr_ctx.device().all_sw_inf;
+
+    // The lookup only needs to cover the tile at tile_loc
+    for (e_rr_type rr_type : RR_TYPES) {
+        rr_graph_builder.node_lookup().resize_nodes(tile_loc.layer_num + 1,
+                                                    tile_loc.x + physical_tile->width,
+                                                    tile_loc.y + physical_tile->height,
+                                                    rr_type);
+    }
 
     int num_rr_nodes = 0;
     alloc_and_load_tile_rr_node_indices(rr_graph_builder,
@@ -1116,6 +1290,7 @@ void rr_graph_externals(const std::vector<t_segment_inf>& segment_inf,
                         const std::vector<t_segment_inf>& segment_inf_y,
                         const std::vector<t_segment_inf>& segment_inf_z,
                         e_base_cost_type base_cost_type,
+                        int route_verbosity,
                         bool device_model_warnings,
                         const t_mp_rr_params& mp_params) {
     const DeviceContext& device_ctx = g_vpr_ctx.device();
@@ -1127,7 +1302,7 @@ void rr_graph_externals(const std::vector<t_segment_inf>& segment_inf,
     const char* echo_file_name = getEchoFileName(E_ECHO_RR_GRAPH_INDEXED_DATA);
     add_rr_graph_C_from_switches();
     alloc_and_load_rr_indexed_data(rr_graph, grid, segment_inf, segment_inf_x, segment_inf_y, segment_inf_z,
-                                   rr_indexed_data, base_cost_type, echo_enabled, echo_file_name, device_model_warnings, mp_params);
+                                   rr_indexed_data, base_cost_type, echo_enabled, echo_file_name, route_verbosity, device_model_warnings, mp_params);
     //load_rr_index_segments(segment_inf.size());
 }
 
@@ -1530,7 +1705,7 @@ static std::function<void(t_chan_width*)> alloc_and_load_rr_graph(RRGraphBuilder
 }
 
 static void connect_tile_src_sink_to_pins(RRGraphBuilder& rr_graph_builder,
-                                          std::map<int, t_arch_switch_inf>& /*arch_sw_inf_map*/,
+                                          const std::map<int, t_arch_switch_inf>& /*arch_sw_inf_map*/,
                                           const std::vector<int>& class_num_vec,
                                           const t_physical_tile_loc& root_loc,
                                           t_rr_edge_info_set& rr_edges_to_create,
@@ -1566,7 +1741,7 @@ static void connect_tile_src_sink_to_pins(RRGraphBuilder& rr_graph_builder,
 }
 
 static void alloc_and_load_tile_rr_graph(RRGraphBuilder& rr_graph_builder,
-                                         std::map<int, t_arch_switch_inf>& arch_sw_inf_map,
+                                         const std::map<int, t_arch_switch_inf>& arch_sw_inf_map,
                                          t_physical_tile_type_ptr physical_tile,
                                          const t_physical_tile_loc& root_loc,
                                          const int delayless_switch) {
@@ -1633,6 +1808,11 @@ void free_rr_graph() {
     device_ctx.switch_fanin_remap.clear();
 
     device_ctx.rr_graph_is_flat = false;
+
+    device_ctx.has_3d_switchblocks.clear();
+
+    device_ctx.rr_bus_muxes.clear();
+    device_ctx.rr_bus_mux_out_nodes.clear();
 
     device_ctx.rr_chan_segment_width.x.clear();
     device_ctx.rr_chan_segment_width.y.clear();

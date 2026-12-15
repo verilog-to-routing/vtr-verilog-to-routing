@@ -22,6 +22,7 @@
 
 #include <filesystem>
 #include <limits>
+#include <numeric>
 #include <regex>
 #include <unordered_map>
 
@@ -156,9 +157,9 @@ class SdcParseCallback : public sdcparse::Callback {
     void create_clock(const sdcparse::CreateClock& cmd) override {
         num_commands_++;
 
-        if (cmd.add) {
+        if (cmd.add && cmd.name.empty()) {
             vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
-                      "-add option not supported for create_clock");
+                      "-add requires -name for create_clock");
         }
 
         if (cmd.is_virtual) {
@@ -232,29 +233,48 @@ class SdcParseCallback : public sdcparse::Callback {
         num_commands_++;
 
         // Check that the arguments to the command are valid.
-        if (cmd.add) {
+        if (cmd.add && cmd.name.empty()) {
             vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
-                      "-add option not supported for create_generated_clock");
+                      "-add requires -name for create_generated_clock");
+        }
+
+        if (!std::isnan(cmd.phase) && !std::isnan(cmd.offset)) {
+            vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
+                      "-phase and -offset are mutually exclusive for create_generated_clock");
+        }
+
+        if (!cmd.edge_shift.empty() && cmd.edges.empty()) {
+            vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
+                      "-edge_shift requires -edges for create_generated_clock");
         }
 
         if (!cmd.edges.empty()) {
-            vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
-                      "-edges option not supported for create_generated_clock");
-        }
-
-        if (!cmd.edge_shift.empty()) {
-            vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
-                      "-edge_shift option not supported for create_generated_clock");
-        }
-
-        if (cmd.invert) {
-            vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
-                      "-invert not supported for create_generated_clock");
-        }
-
-        if (!std::isnan(cmd.duty_cycle)) {
-            vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
-                      "-duty_cycle option not supported for create_generated_clock");
+            if (cmd.edges.size() != 3) {
+                vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
+                          "-edges must contain exactly 3 edge indices for create_generated_clock");
+            }
+            if (!cmd.edge_shift.empty() && cmd.edge_shift.size() != cmd.edges.size()) {
+                vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
+                          "-edge_shift must contain the same number of values as -edges for create_generated_clock");
+            }
+            for (double edge : cmd.edges) {
+                if (edge != std::floor(edge)) {
+                    vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
+                              "-edges values must be integers for create_generated_clock");
+                }
+                if (edge < 1.0) {
+                    vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
+                              "-edges indices are 1-based; index must be >= 1 for create_generated_clock");
+                }
+            }
+            if (!(cmd.edges[0] < cmd.edges[1] && cmd.edges[1] < cmd.edges[2])) {
+                vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
+                          "-edges must be strictly increasing for create_generated_clock");
+            }
+            if (!std::isnan(cmd.phase) || !std::isnan(cmd.offset)) {
+                vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
+                          "-phase and -offset cannot be combined with -edges for create_generated_clock");
+            }
         }
 
         if (cmd.sources.empty()) {
@@ -262,13 +282,33 @@ class SdcParseCallback : public sdcparse::Callback {
                       "-source is required for create_generated_clock");
         }
 
-        if (cmd.divide_by == sdcparse::UNINITIALIZED_INT && cmd.multiply_by == sdcparse::UNINITIALIZED_INT) {
+        if (cmd.edges.empty() && cmd.divide_by == sdcparse::UNINITIALIZED_INT && cmd.multiply_by == sdcparse::UNINITIALIZED_INT
+            && std::isnan(cmd.phase) && std::isnan(cmd.offset)) {
             vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
-                      "Either -divide_by or -multiply_by is required for create_generated_clock");
+                      "One of -divide_by, -multiply_by, -edges, -phase, or -offset is required for create_generated_clock");
         }
         if ((cmd.divide_by != sdcparse::UNINITIALIZED_INT && cmd.divide_by <= 0) || (cmd.multiply_by != sdcparse::UNINITIALIZED_INT && cmd.multiply_by <= 0)) {
             vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
                       "-divide_by and -multiply_by must be strictly positive for create_generated_clock");
+        }
+
+        if (cmd.invert) {
+            if (!cmd.edges.empty()) {
+                vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
+                          "-invert cannot be combined with -edges for create_generated_clock");
+            }
+            if (cmd.divide_by == sdcparse::UNINITIALIZED_INT && cmd.multiply_by == sdcparse::UNINITIALIZED_INT
+                && std::isnan(cmd.phase) && std::isnan(cmd.offset)) {
+                vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
+                          "-invert can only be used for clock multiplication, division, phase shift, or offset.");
+            }
+        }
+
+        if (!std::isnan(cmd.duty_cycle)) {
+            if (cmd.multiply_by == sdcparse::UNINITIALIZED_INT) {
+                vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
+                          "-duty_cycle can only be used for clock multiplication.");
+            }
         }
 
         // If no targets are provided, the generated clock is virtual.
@@ -303,48 +343,123 @@ class SdcParseCallback : public sdcparse::Callback {
         AtomPinId source_clock_pin = source_clock_pins.begin()->first;
         tatum::NodeId source_clock_tnode = get_clock_source(source_clock_pin);
         tatum::DomainId source_domain_id;
-        for (tatum::DomainId domain_id : tc_.clock_domains()) {
-            if (tc_.clock_domain_source_node(domain_id) == source_clock_tnode) {
-                if (source_domain_id.is_valid()) {
-                    vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
-                              "create_generated_clock source pin matches multiple clocks.");
+        if (cmd.master_clock.is_valid()) {
+            // -master_clock disambiguates which domain to derive from when multiple
+            // clocks share the source pin (e.g. create_clock -add was used on it).
+            auto it = object_to_clock_id_.find(cmd.master_clock);
+            if (it == object_to_clock_id_.end()) {
+                vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
+                          "Cannot find -master_clock for create_generated_clock. "
+                          "Make sure it has been created using create_clock.");
+            }
+            source_domain_id = it->second;
+            if (tc_.clock_domain_source_node(source_domain_id) != source_clock_tnode) {
+                vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
+                          "-master_clock does not originate at the specified -source pin "
+                          "for create_generated_clock.");
+            }
+        } else {
+            for (tatum::DomainId domain_id : tc_.clock_domains()) {
+                if (tc_.clock_domain_source_node(domain_id) == source_clock_tnode) {
+                    if (source_domain_id.is_valid()) {
+                        vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
+                                  "create_generated_clock source pin matches multiple clocks; "
+                                  "use -master_clock to specify which one.");
+                    }
+                    source_domain_id = domain_id;
                 }
-                source_domain_id = domain_id;
             }
         }
         if (!source_domain_id.is_valid()) {
             vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
-                      "Cannot find source clock for create_generated_clock. Make sure that the source clock has been created using create_clock.");
+                      "Cannot find source clock for create_generated_clock. "
+                      "Make sure that the source clock has been created using create_clock.");
         }
         //  Find the command that created this clock.
         VTR_ASSERT(sdc_clocks_.contains(source_domain_id));
         const sdcparse::CreateClock& source_clock_cmd = sdc_clocks_[source_domain_id];
 
-        // Get the generated clock period.
+        // Get the generated clock period and rise/fall edges.
         double source_clock_period = source_clock_cmd.period;
-        double generated_clock_period = sdcparse::UNINITIALIZED_FLOAT;
-        if (cmd.divide_by != sdcparse::UNINITIALIZED_INT) {
-            // Dividing the frequency means multiplying the period.
-            generated_clock_period = source_clock_period * static_cast<double>(cmd.divide_by);
-        } else {
-            VTR_ASSERT(cmd.multiply_by != sdcparse::UNINITIALIZED_INT);
-            // Similarly, multiplying the frequency means dividing the period.
-            generated_clock_period = source_clock_period / static_cast<double>(cmd.multiply_by);
-        }
+        double generated_clock_period;
+        double generated_rise_edge;
+        double generated_fall_edge;
 
-        // Get the rise and fall edge.
-        // Since we can only multiply and divide the clock, the generated clock
-        // can only have a 50% duty cycle.
-        // TODO: Need to add -edges support so other duty cycles can be expressed.
-        if (source_clock_cmd.rise_edge != 0.0) {
-            // Note: This is not supported because it shifts where the rise time
-            //       of the generated clock should be. It is not clear how this
-            //       shift should be performed.
-            vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
-                      "Creating a generated clock on a source with a non-zero rising edge is currently unsupported in VPR.");
+        if (!cmd.edges.empty()) {
+            // Edges mode: convert 1-based master clock edge indices to absolute times,
+            // optionally apply per-edge shifts, then derive the waveform.
+            //
+            // Edge index n maps to the master clock timeline:
+            //   odd  n → source_rise_edge + ((n-1)/2) * source_period  (rising edge)
+            //   even n → source_fall_edge + ((n-1)/2) * source_period  (falling edge)
+            auto edge_index_to_time = [&](double edge_idx) -> double {
+                int n = static_cast<int>(edge_idx);
+                int cycle = (n - 1) / 2;
+                return (n % 2 == 1 ? source_clock_cmd.rise_edge : source_clock_cmd.fall_edge)
+                       + cycle * source_clock_period;
+            };
+
+            double shift0 = cmd.edge_shift.empty() ? 0.0 : cmd.edge_shift[0];
+            double shift1 = cmd.edge_shift.empty() ? 0.0 : cmd.edge_shift[1];
+            double shift2 = cmd.edge_shift.empty() ? 0.0 : cmd.edge_shift[2];
+
+            double t0 = edge_index_to_time(cmd.edges[0]) + shift0;
+            double t1 = edge_index_to_time(cmd.edges[1]) + shift1;
+            double t2 = edge_index_to_time(cmd.edges[2]) + shift2;
+
+            generated_rise_edge = t0;
+            generated_fall_edge = t1;
+            generated_clock_period = t2 - t0;
+
+            if (generated_clock_period <= 0.0) {
+                vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
+                          "Generated clock period derived from -edges must be strictly positive");
+            }
+        } else {
+            // Determine the generated clock period.
+            // The rise edge is stored as-is, even if it falls outside the generated clock's period.
+            // Normalization is handled at the point of use in calculate_launch_to_capture_edge_times().
+            if (cmd.divide_by != sdcparse::UNINITIALIZED_INT) {
+                // Dividing the frequency means multiplying the period.
+                generated_clock_period = source_clock_period * static_cast<double>(cmd.divide_by);
+            } else if (cmd.multiply_by != sdcparse::UNINITIALIZED_INT) {
+                // Multiplying the frequency means dividing the period.
+                generated_clock_period = source_clock_period / static_cast<double>(cmd.multiply_by);
+            } else {
+                // -phase or -offset alone: the period is unchanged from the master.
+                generated_clock_period = source_clock_period;
+            }
+
+            generated_rise_edge = source_clock_cmd.rise_edge;
+            if (cmd.divide_by != sdcparse::UNINITIALIZED_INT || cmd.multiply_by != sdcparse::UNINITIALIZED_INT) {
+                // Per SDC spec, if no duty cycle is specified, the generated clock defaults to 50%.
+                double duty_cycle = 50.0;
+                // If a duty cycle was specified (only valid for multiplication, enforced above), use it.
+                if (!std::isnan(cmd.duty_cycle)) {
+                    duty_cycle = cmd.duty_cycle;
+                }
+                generated_fall_edge = generated_rise_edge + generated_clock_period * (duty_cycle / 100.0);
+            } else {
+                // -phase or -offset alone: inherit the master's duty cycle.
+                generated_fall_edge = source_clock_cmd.fall_edge;
+            }
+
+            // Apply a phase shift (in degrees) or a fixed time offset (in ns) to both edges.
+            // The period is unaffected; only the waveform position shifts.
+            if (!std::isnan(cmd.phase)) {
+                double shift = (cmd.phase / 360.0) * source_clock_period;
+                generated_rise_edge += shift;
+                generated_fall_edge += shift;
+            } else if (!std::isnan(cmd.offset)) {
+                generated_rise_edge += cmd.offset;
+                generated_fall_edge += cmd.offset;
+            }
+
+            // If the clock is inverted, we swap the rising and falling edges.
+            if (cmd.invert) {
+                std::swap(generated_rise_edge, generated_fall_edge);
+            }
         }
-        double generated_rise_edge = 0.0;
-        double generated_fall_edge = generated_clock_period / 2.0;
 
         if (is_virtual) {
             // Create a virtual clock.
@@ -522,9 +637,29 @@ class SdcParseCallback : public sdcparse::Callback {
     void set_clock_groups(const sdcparse::SetClockGroups& cmd) override {
         num_commands_++;
 
-        if (cmd.type != sdcparse::ClockGroupsType::ASYNCHRONOUS) {
+        // The three clock-group relationship types differ in how they affect SI/crosstalk
+        // analysis, but are identical from a pure timing (STA) standpoint; in all three
+        // cases, no setup/hold paths are analyzed between clocks in different groups:
+        //
+        //   -physically_exclusive: only one clock can exist in the design at a time
+        //       (e.g. a board-level mux selects among several clock sources). Neither
+        //       STA nor SI is performed between the groups.
+        //
+        //   -logically_exclusive: an internal mux selects among the clocks, so paths
+        //       between groups are false paths. Both clock trees are physically present
+        //       simultaneously, so SI/crosstalk between the groups is still possible.
+        //
+        //   -asynchronous: all clocks coexist and propagate through the design but have
+        //       no defined phase relationship. Paths between groups are not timed, but
+        //       SI/crosstalk is still possible.
+        //
+        // VPR does not model SI/crosstalk, so all three types are implemented identically:
+        // timing analysis is disabled between every pair of clocks in different groups.
+        if (cmd.type != sdcparse::ClockGroupsType::ASYNCHRONOUS
+            && cmd.type != sdcparse::ClockGroupsType::PHYSICALLY_EXCLUSIVE
+            && cmd.type != sdcparse::ClockGroupsType::LOGICALLY_EXCLUSIVE) {
             vpr_throw(VPR_ERROR_SDC, fname_.c_str(), lineno_,
-                      "set_clock_groups only supports -asynchronous groups");
+                      "set_clock_groups only supports -asynchronous, -physically_exclusive, and -logically_exclusive groups");
         }
 
         for (const auto& clock_group : cmd.clock_groups) {
@@ -956,19 +1091,17 @@ class SdcParseCallback : public sdcparse::Callback {
     //Returns the setup constraint in seconds
     tatum::Time calculate_setup_constraint(tatum::DomainId launch_domain, tatum::DomainId capture_domain, AtomPinId to_pin = AtomPinId::INVALID()) const {
         //Calculate the period-based constraint, including the effect of multi-cycle paths
-        float min_launch_to_capture_time = calculate_min_launch_to_capture_edge_time(launch_domain, capture_domain);
+        float min_launch_to_capture_time = calculate_launch_to_capture_edge_times(launch_domain, capture_domain).setup;
 
         auto iter = sdc_clocks_.find(capture_domain);
         VTR_ASSERT(iter != sdc_clocks_.end());
         float capture_period = iter->second.period;
 
-        //The period based constraint is the minimum launch to capture edge time + the capture period * (extra_cycles)
+        // The period-based setup constraint is the base setup edge time plus extra capture cycles.
         //
-        // Since min_launch_to_capture_time is the minimum time to the first capture edge after a launch edge, it already
-        // implicitly includes one capture cycle. As a result we subtract 1 from the setup capture cycle value to determine
-        // how many extra capture cycles need to be added to the constraint.
-        //
-        // By default the setup capture cycle 1, specifying a capture 1 cycle after launch
+        // .setup is already the minimum time to the first capture edge after any launch edge, so it
+        // implicitly represents one capture cycle. extra_cycles is therefore (setup_mcp - 1): the
+        // default setup_mcp of 1 adds zero extra cycles, while a 2-cycle MCP adds one full period.
         int extra_cycles = setup_capture_cycle(launch_domain, capture_domain, to_pin) - 1;
         float period_based_setup_constraint = min_launch_to_capture_time + capture_period * extra_cycles;
 
@@ -1018,23 +1151,20 @@ class SdcParseCallback : public sdcparse::Callback {
 
     //Returns the hold constraint in seconds
     tatum::Time calculate_hold_constraint(tatum::DomainId launch_domain, tatum::DomainId capture_domain, AtomPinId to_pin = AtomPinId::INVALID()) const {
-        float min_launch_to_capture_time = calculate_min_launch_to_capture_edge_time(launch_domain, capture_domain);
+        // .hold is the maximum (hold_capture_edge - launch_edge) across all launch edges, where
+        // hold_capture_edge is one capture period before the nearest setup capture edge for each
+        // launch edge. See calculate_launch_to_capture_edge_times for the full algorithm.
+        float max_hold_launch_to_capture_time = calculate_launch_to_capture_edge_times(launch_domain, capture_domain).hold;
 
         auto iter = sdc_clocks_.find(capture_domain);
         VTR_ASSERT(iter != sdc_clocks_.end());
         float capture_period = iter->second.period;
 
-        //The period based constraint is the minimum launch to capture edge time + the capture period * extra_cycles
-        //
-        // Since min_launch_to_capture_time is the minimum time to the first capture edge *after* a launch edge, it already
-        // implicitly includes one capture cycle. As a result we subtract 1 from the hold capture cycle value to determine
-        // how many extra capture cycles need to be added to the constraint.
-        //
-        // For the default hold check is one cycle before the setup check
-        // For the default setup check (1) this means extra_cycles is -1 (i.e. the hold capture check occurs against
-        // the capture edge *before* the launch edge)
-        int extra_cycles = hold_capture_cycle(launch_domain, capture_domain, to_pin) - 1;
-        float period_based_hold_constraint = min_launch_to_capture_time + capture_period * extra_cycles;
+        // The period-based hold constraint is the base hold edge time adjusted for MCP.
+        // hold_capture_cycle is 0 by default (use the default hold edge), and increases for
+        // multi-cycle paths — e.g. hold_capture_cycle=1 when setup MCP is 2.
+        int hold_cycle = hold_capture_cycle(launch_domain, capture_domain, to_pin);
+        float period_based_hold_constraint = max_hold_launch_to_capture_time + capture_period * hold_cycle;
 
         //By default the period-based constraint is the constraint
         float hold_constraint = period_based_hold_constraint;
@@ -1063,8 +1193,35 @@ class SdcParseCallback : public sdcparse::Callback {
         return tatum::Time(hold_constraint);
     }
 
-    //Determine the minimum time (in SDC units) between the edges of the launch and capture clocks
-    float calculate_min_launch_to_capture_edge_time(tatum::DomainId launch_domain, tatum::DomainId capture_domain) const {
+    //Return type for calculate_launch_to_capture_edge_times.
+    struct LaunchCaptureEdgeTimes {
+        float setup; //Min strictly-positive (capture_edge - launch_edge) across all pairs
+        float hold;  //Max (hold_capture_edge - launch_edge) across all launch edges, where
+                     //hold_capture_edge is one capture period before the nearest capture after each launch
+    };
+
+    //Determine the period-based setup and hold edge times (in SDC units) between the
+    //edges of the launch and capture clocks, returning both in a single pass.
+    //
+    // The edge arrays span one LCM window so the full repeating pattern is covered.
+    // For each launch edge, the nearest capture edge strictly after it is found by
+    // scanning the sorted capture_edges array and breaking at the first match.
+    //
+    // Setup (.setup): the minimum (capture_edge - launch_edge) across all launch edges.
+    // One global minimum suffices; the nearest capture edge per launch edge is already the
+    // smallest possible diff for that launch edge.
+    //
+    // Hold (.hold): the maximum (capture_edge - capture_period - launch_edge) across all
+    // launch edges, where (capture_edge - capture_period) is the hold capture edge — one
+    // period before the nearest setup capture. A per-launch-edge maximum is required because
+    // the tightest setup pair is not necessarily the tightest hold pair for phase-related or
+    // differently-periodic clocks.
+    //
+    // Example: launch period=6ns (rise 0ns), capture period=12ns (rise 0ns):
+    //   Launch=0ns -> nearest cap=12ns -> hold cap=0ns  -> setup=12ns, hold= 0ns
+    //   Launch=6ns -> nearest cap=12ns -> hold cap=0ns  -> setup= 6ns, hold=-6ns
+    //   Result: setup=min(12,6)=6ns,  hold=max(0,-6)=0ns.
+    LaunchCaptureEdgeTimes calculate_launch_to_capture_edge_times(tatum::DomainId launch_domain, tatum::DomainId capture_domain) const {
         constexpr int CLOCK_SCALE = 1000;
 
         auto launch_iter = sdc_clocks_.find(launch_domain);
@@ -1078,23 +1235,16 @@ class SdcParseCallback : public sdcparse::Callback {
         VTR_ASSERT_MSG(launch_clock.period >= 0., "Clock period must be positive");
         VTR_ASSERT_MSG(capture_clock.period >= 0., "Clock period must be positive");
 
-        float constraint = std::numeric_limits<float>::quiet_NaN();
         if (vtr::isclose(launch_clock.period, capture_clock.period)
             && vtr::isclose(launch_clock.rise_edge, capture_clock.rise_edge)
             && vtr::isclose(launch_clock.fall_edge, capture_clock.fall_edge)) {
-            //The source and sink domains have the same period and edges, the constraint is the common clock period.
-
-            constraint = launch_clock.period;
-
+            //The source and sink domains have the same period and edges.
+            //The setup constraint is the common clock period; the hold constraint is 0.
+            return {float(launch_clock.period), 0.f};
         } else if (vtr::isclose(launch_clock.period, 0.0) || vtr::isclose(capture_clock.period, 0.0)) {
             //If either period is 0, the constraint is 0
-            constraint = 0.;
-
+            return {0.f, 0.f};
         } else {
-            /*
-             * Use edge counting to find the minimum launch to capture edge time
-             */
-
             //Multiply periods and edges by CLOCK_SCALE and round down to the nearest
             //integer, to avoid messy decimals.
             int launch_period = static_cast<int>(launch_clock.period * CLOCK_SCALE);
@@ -1102,51 +1252,63 @@ class SdcParseCallback : public sdcparse::Callback {
             int launch_rise_edge = static_cast<int>(launch_clock.rise_edge * CLOCK_SCALE);
             int capture_rise_edge = static_cast<int>(capture_clock.rise_edge * CLOCK_SCALE);
 
+            // Normalize rise edges to [0, period) to handle values the SDC parser may
+            // produce outside that range (e.g. from generated clocks with large phases).
+            // In practice rise edges should always be non-negative, but the double-modulo
+            // pattern ((x % n) + n) % n handles negative values safely just in case.
+            launch_rise_edge = ((launch_rise_edge % launch_period) + launch_period) % launch_period;
+            capture_rise_edge = ((capture_rise_edge % capture_period) + capture_period) % capture_period;
+
             //Find the LCM of the two periods. This determines how long it takes before
-            //the pattern of the two clock's edges starts repeating.
-            int lcm_period = vtr::lcm(launch_period, capture_period);
+            //the pattern of the two clocks' edges starts repeating.
+            int lcm_period = std::lcm(launch_period, capture_period);
 
-            //Create arrays of positive edges for each clock over one LCM clock period.
+            //Create arrays of edges for each clock over one LCM period.
 
-            //Launch edges
-            int launch_rise_time = launch_rise_edge;
+            //Launch edges (+1 extra to handle boundary launch edges).
             std::vector<int> launch_edges;
+            int launch_rise_time = launch_rise_edge;
             int num_launch_edges = lcm_period / launch_period + 1;
             for (int i = 0; i < num_launch_edges; ++i) {
                 launch_edges.push_back(launch_rise_time);
                 launch_rise_time += launch_period;
             }
 
-            //Capture edges
-            int capture_rise_time = capture_rise_edge;
-            int num_capture_edges = lcm_period / capture_period + 1;
+            //Capture edges (+2 extra to guarantee every launch edge in the window has at
+            //least one capture edge strictly after it; e.g. a launch at the last edge of
+            //the LCM window needs a capture edge one full capture period beyond it).
             std::vector<int> capture_edges;
+            int capture_rise_time = capture_rise_edge;
+            int num_capture_edges = lcm_period / capture_period + 2;
             for (int i = 0; i < num_capture_edges; ++i) {
                 capture_edges.push_back(capture_rise_time);
                 capture_rise_time += capture_period;
             }
 
-            //Compare every edge in source_edges with every edge in sink_edges.
-            //The lowest STRICTLY POSITIVE difference between a sink edge and a
-            //source edge yields the setup time constraint.
-            int scaled_constraint = std::numeric_limits<int>::max(); //Initialize to +inf, so any constraint will be less
+            //For each launch edge, find the nearest capture edge strictly after it.
+            //Since capture_edges is sorted, the first capture_edge > launch_edge is the nearest,
+            //so we break after finding it. That single nearest pair contributes:
+            //  - the minimum setup diff (capture_edge - launch_edge), and
+            //  - the hold diff for this launch edge (capture_edge - capture_period - launch_edge).
+            int scaled_setup = std::numeric_limits<int>::max();
+            int scaled_hold = std::numeric_limits<int>::min();
 
             for (int launch_edge : launch_edges) {
                 for (int capture_edge : capture_edges) {
-                    if (capture_edge >= launch_edge) { //Positive only
-                        int edge_diff = capture_edge - launch_edge;
-                        VTR_ASSERT(edge_diff >= 0.);
-
-                        scaled_constraint = std::min(scaled_constraint, edge_diff);
+                    if (capture_edge > launch_edge) {
+                        scaled_setup = std::min(scaled_setup, capture_edge - launch_edge);
+                        scaled_hold = std::max(scaled_hold, capture_edge - capture_period - launch_edge);
+                        // Break from inner loop only: min/max accumulate across launch edges in the outer loop
+                        break;
                     }
                 }
             }
 
-            //Rescale the constraint back to a float
-            constraint = float(scaled_constraint) / CLOCK_SCALE;
-        }
+            VTR_ASSERT(scaled_setup != std::numeric_limits<int>::max());
+            VTR_ASSERT(scaled_hold != std::numeric_limits<int>::min());
 
-        return constraint;
+            return {float(scaled_setup) / CLOCK_SCALE, float(scaled_hold) / CLOCK_SCALE};
+        }
     }
 
     //Returns the cycle number (after launch) where the setup check occurs
@@ -1369,7 +1531,8 @@ class SdcParseCallback : public sdcparse::Callback {
         }
 
         auto it = object_to_net_id_.find(net_object_id);
-        VTR_ASSERT(it != object_to_net_id_.end());
+        if (it == object_to_net_id_.end())
+            VPR_FATAL_ERROR(VPR_ERROR_SDC, "Could not find net object in object_to_net_id_ map.");
         return it->second;
     }
 
@@ -1400,7 +1563,8 @@ class SdcParseCallback : public sdcparse::Callback {
         }
 
         auto it = object_to_clock_id_.find(clock_object_id);
-        VTR_ASSERT(it != object_to_clock_id_.end());
+        if (it == object_to_clock_id_.end())
+            VPR_FATAL_ERROR(VPR_ERROR_SDC, "Could not find clock object in object_to_clock_id_ map.");
         return it->second;
     }
 

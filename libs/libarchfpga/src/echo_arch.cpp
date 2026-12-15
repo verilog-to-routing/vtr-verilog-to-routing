@@ -103,6 +103,21 @@ void PrintArchInfo(FILE* Echo, const t_arch* arch) {
             VTR_ASSERT(grid_layout.grid_type == e_grid_def_type::FIXED);
             fprintf(Echo, "Layout: '%s' Type: fixed Width: %d Height %d\n", grid_layout.name.c_str(), grid_layout.width, grid_layout.height);
         }
+
+        // Direct cuts: <direct> links removed across a grid line (formulas, as written in the architecture)
+        for (size_t layer = 0; layer < grid_layout.layers.size(); layer++) {
+            for (const t_direct_cut_inf& direct_cut : grid_layout.layers[layer].direct_cuts) {
+                std::string direct_names;
+                for (const std::string& name : direct_cut.direct_names) {
+                    direct_names += (direct_names.empty() ? "" : " ") + name;
+                }
+                fprintf(Echo, "\tDirect cut (layer %zu): directs '%s' %s='%s' repeat='%s' along_start='%s' along_end='%s' along_repeat='%s'\n",
+                        layer, direct_names.c_str(),
+                        direct_cut.dim == e_interposer_cut_type::VERT ? "x" : "y",
+                        direct_cut.loc.c_str(), direct_cut.repeat.c_str(),
+                        direct_cut.along_start.c_str(), direct_cut.along_end.c_str(), direct_cut.along_repeat.c_str());
+            }
+        }
     }
     fprintf(Echo, "*************************************************\n\n");
     //Device
@@ -220,8 +235,12 @@ void PrintArchInfo(FILE* Echo, const t_arch* arch) {
         fprintf(Echo, "\t\t\t\tR %e Cin %e Cout %e\n", arch->switches[i].R,
                 arch->switches[i].Cin, arch->switches[i].Cout);
         fprintf(Echo, "\t\t\t\t#Tdel values %d buf_size %e mux_trans_size %e\n",
-                (int)arch->switches[i].Tdel_map_.size(), arch->switches[i].buf_size,
+                (int)arch->switches[i].Tdel_max_map_.size(), arch->switches[i].buf_size,
                 arch->switches[i].mux_trans_size);
+        for (const auto& [num_inputs, Tdel_max] : arch->switches[i].Tdel_max_map_) {
+            fprintf(Echo, "\t\t\t\tTdel num_inputs %d min %e max %e\n",
+                    num_inputs, arch->switches[i].Tdel_min_map_.at(num_inputs), Tdel_max);
+        }
         if (arch->switches[i].power_buffer_type == POWER_BUFFER_TYPE_AUTO) {
             fprintf(Echo, "\t\t\t\tpower_buffer_size auto\n");
         } else {
@@ -336,7 +355,7 @@ void PrintArchInfo(FILE* Echo, const t_arch* arch) {
 }
 
 static void print_model(FILE* echo, const t_model& model) {
-    fprintf(echo, "Model: \"%s\"\n", model.name);
+    fprintf(echo, "Model: \"%s\"\n", model.name.c_str());
     t_model_ports* input_model_port = model.inputs;
     while (input_model_port) {
         fprintf(echo, "\tInput Ports: \"%s\" \"%d\" min_size=\"%d\"\n",
@@ -351,12 +370,9 @@ static void print_model(FILE* echo, const t_model& model) {
                 output_model_port->min_size);
         output_model_port = output_model_port->next;
     }
-    vtr::t_linked_vptr* cur_vptr = model.pb_types;
     int i = 0;
-    while (cur_vptr != nullptr) {
-        fprintf(echo, "\tpb_type %d: \"%s\"\n", i,
-                ((t_pb_type*)cur_vptr->data_vptr)->name);
-        cur_vptr = cur_vptr->next;
+    for (const t_pb_type* model_pb_type : model.pb_types) {
+        fprintf(echo, "\tpb_type %d: \"%s\"\n", i, model_pb_type->name);
         i++;
     }
 }

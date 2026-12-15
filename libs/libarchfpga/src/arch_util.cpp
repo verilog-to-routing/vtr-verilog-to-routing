@@ -20,7 +20,7 @@
 /******************** Subroutine declarations ********************************/
 
 static void free_all_pb_graph_nodes(std::vector<t_logical_block_type>& type_descriptors);
-static void free_pb_graph(t_pb_graph_node* pb_graph_node);
+static void free_pb_graph_node(t_pb_graph_node* pb_graph_node);
 static void free_pb_type(t_pb_type* pb_type);
 
 /******************** End Subroutine declarations ****************************/
@@ -205,65 +205,18 @@ static void free_all_pb_graph_nodes(std::vector<t_logical_block_type>& type_desc
     for (t_logical_block_type& type : type_descriptors) {
         if (type.pb_type) {
             if (type.pb_graph_head) {
-                free_pb_graph(type.pb_graph_head);
+                for (t_pb_graph_node& pb_graph_node : type.pb_graph_head->subtree())
+                    free_pb_graph_node(&pb_graph_node);
                 delete type.pb_graph_head;
             }
         }
+
+        type.pb_graph_edges.clear();
+        type.set_pb_graph_pins({});
     }
 }
 
-static void free_pb_graph(t_pb_graph_node* pb_graph_node) {
-    const t_pb_type* pb_type = pb_graph_node->pb_type;
-
-    /*free all lists of connectable input pin pointer of pb_graph_node and it's children*/
-    /*free_list_of_connectable_input_pin_ptrs (pb_graph_node);*/
-
-    /* Free ports for pb graph node */
-    for (int i = 0; i < pb_graph_node->num_input_ports; i++) {
-        for (int j = 0; j < pb_graph_node->num_input_pins[i]; j++) {
-            if (pb_graph_node->input_pins[i][j].parent_pin_class)
-                delete[] pb_graph_node->input_pins[i][j].parent_pin_class;
-        }
-        delete[] pb_graph_node->input_pins[i];
-    }
-
-    for (int i = 0; i < pb_graph_node->num_output_ports; i++) {
-        for (int j = 0; j < pb_graph_node->num_output_pins[i]; j++) {
-            if (pb_graph_node->output_pins[i][j].parent_pin_class)
-                delete[] pb_graph_node->output_pins[i][j].parent_pin_class;
-
-            if (pb_graph_node->output_pins[i][j].list_of_connectable_input_pin_ptrs) {
-                for (int k = 0; k < pb_graph_node->pb_type->depth; k++) {
-                    delete[] pb_graph_node->output_pins[i][j].list_of_connectable_input_pin_ptrs[k];
-                }
-                delete[] pb_graph_node->output_pins[i][j].list_of_connectable_input_pin_ptrs;
-            }
-
-            if (pb_graph_node->output_pins[i][j].num_connectable_primitive_input_pins)
-                delete[] pb_graph_node->output_pins[i][j].num_connectable_primitive_input_pins;
-        }
-        delete[] pb_graph_node->output_pins[i];
-    }
-
-    for (int i = 0; i < pb_graph_node->num_clock_ports; i++) {
-        for (int j = 0; j < pb_graph_node->num_clock_pins[i]; j++) {
-            if (pb_graph_node->clock_pins[i][j].parent_pin_class)
-                delete[] pb_graph_node->clock_pins[i][j].parent_pin_class;
-        }
-        delete[] pb_graph_node->clock_pins[i];
-    }
-
-    delete[] pb_graph_node->input_pins;
-    delete[] pb_graph_node->output_pins;
-    delete[] pb_graph_node->clock_pins;
-
-    delete[] pb_graph_node->num_input_pins;
-    delete[] pb_graph_node->num_output_pins;
-    delete[] pb_graph_node->num_clock_pins;
-
-    delete[] pb_graph_node->input_pin_class_size;
-    delete[] pb_graph_node->output_pin_class_size;
-
+static void free_pb_graph_node(t_pb_graph_node* pb_graph_node) {
     if (pb_graph_node->interconnect_pins) {
         for (int i = 0; i < pb_graph_node->pb_type->num_modes; i++) {
             if (pb_graph_node->interconnect_pins[i] == nullptr) continue;
@@ -291,17 +244,6 @@ static void free_pb_graph(t_pb_graph_node* pb_graph_node) {
     }
     delete[] pb_graph_node->interconnect_pins;
     delete pb_graph_node->pb_node_power;
-
-    for (int i = 0; i < pb_type->num_modes; i++) {
-        for (int j = 0; j < pb_type->modes[i].num_pb_type_children; j++) {
-            for (int k = 0; k < pb_type->modes[i].pb_type_children[j].num_pb; k++) {
-                free_pb_graph(&pb_graph_node->child_pb_graph_nodes[i][j][k]);
-            }
-            vtr::free(pb_graph_node->child_pb_graph_nodes[i][j]);
-        }
-        vtr::free(pb_graph_node->child_pb_graph_nodes[i]);
-    }
-    vtr::free(pb_graph_node->child_pb_graph_nodes);
 }
 
 static void free_pb_type(t_pb_type* pb_type) {
@@ -315,7 +257,6 @@ static void free_pb_type(t_pb_type* pb_type) {
         delete[] pb_type->modes[i].pb_type_children;
         vtr::free(pb_type->modes[i].name);
         for (int j = 0; j < pb_type->modes[i].num_interconnect; ++j) {
-            vtr::free(pb_type->modes[i].interconnect[j].name);
 
             pb_type->modes[i].interconnect[j].annotations.clear();
             delete pb_type->modes[i].interconnect[j].interconnect_power;
@@ -530,8 +471,7 @@ void ProcessLutClass(t_pb_type* lut_pb_type) {
     }
     lut_pb_type->modes[0].num_interconnect = 1;
     lut_pb_type->modes[0].interconnect = new t_interconnect[1];
-    lut_pb_type->modes[0].interconnect[0].name = (char*)vtr::calloc(strlen(lut_pb_type->name) + 10, sizeof(char));
-    sprintf(lut_pb_type->modes[0].interconnect[0].name, "complete:%s", lut_pb_type->name);
+    lut_pb_type->modes[0].interconnect[0].name = "complete:" + std::string(lut_pb_type->name);
     lut_pb_type->modes[0].interconnect[0].type = COMPLETE_INTERC;
     lut_pb_type->modes[0].interconnect[0].input_string = vtr::string_fmt("%s.%s", lut_pb_type->name, in_port->name);
     lut_pb_type->modes[0].interconnect[0].output_string = vtr::string_fmt("%s.%s", lut_pb_type->name, out_port->name);
@@ -574,8 +514,7 @@ void ProcessLutClass(t_pb_type* lut_pb_type) {
     /* Process interconnect */
     lut_pb_type->modes[1].num_interconnect = 2;
     lut_pb_type->modes[1].interconnect = new t_interconnect[lut_pb_type->modes[1].num_interconnect];
-    lut_pb_type->modes[1].interconnect[0].name = (char*)vtr::calloc(strlen(lut_pb_type->name) + 10, sizeof(char));
-    sprintf(lut_pb_type->modes[1].interconnect[0].name, "direct:%s", lut_pb_type->name);
+    lut_pb_type->modes[1].interconnect[0].name = "direct:" + std::string(lut_pb_type->name);
     lut_pb_type->modes[1].interconnect[0].type = DIRECT_INTERC;
     lut_pb_type->modes[1].interconnect[0].input_string = vtr::string_fmt("%s.%s", lut_pb_type->name, in_port->name);
     lut_pb_type->modes[1].interconnect[0].output_string = default_name + '.' + in_port->name;
@@ -585,9 +524,7 @@ void ProcessLutClass(t_pb_type* lut_pb_type) {
     lut_pb_type->modes[1].interconnect[0].parent_mode = &lut_pb_type->modes[1];
     lut_pb_type->modes[1].interconnect[0].interconnect_power = new t_interconnect_power();
 
-    lut_pb_type->modes[1].interconnect[1].name = (char*)vtr::calloc(strlen(lut_pb_type->name) + 11, sizeof(char));
-    sprintf(lut_pb_type->modes[1].interconnect[1].name, "direct:%s", lut_pb_type->name);
-
+    lut_pb_type->modes[1].interconnect[1].name = "direct:" + std::string(lut_pb_type->name);
     lut_pb_type->modes[1].interconnect[1].type = DIRECT_INTERC;
     lut_pb_type->modes[1].interconnect[1].input_string = vtr::string_fmt("%s.%s", default_name.c_str(), out_port->name);
     lut_pb_type->modes[1].interconnect[1].output_string = vtr::string_fmt("%s.%s", lut_pb_type->name, out_port->name);
@@ -675,9 +612,7 @@ void ProcessMemoryClass(t_pb_type* mem_pb_type) {
         if (mem_pb_type->ports[i].port_class != nullptr
             && strstr(mem_pb_type->ports[i].port_class, "data")
                    == mem_pb_type->ports[i].port_class) {
-            mem_pb_type->modes[0].interconnect[i_inter].name = (char*)vtr::calloc(i_inter / 10 + 8, sizeof(char));
-            sprintf(mem_pb_type->modes[0].interconnect[i_inter].name,
-                    "direct%d", i_inter);
+            mem_pb_type->modes[0].interconnect[i_inter].name = "direct:" + std::to_string(i_inter);
             mem_pb_type->modes[0].interconnect[i_inter].infer_annotations = true;
 
             if (mem_pb_type->ports[i].type == IN_PORT) {
@@ -701,10 +636,7 @@ void ProcessMemoryClass(t_pb_type* mem_pb_type) {
         } else {
             for (int j = 0; j < num_pb; j++) {
                 /* Anything that is not data must be an input */
-                mem_pb_type->modes[0].interconnect[i_inter].name = (char*)vtr::calloc(i_inter / 10 + j / 10 + 10,
-                                                                                      sizeof(char));
-                sprintf(mem_pb_type->modes[0].interconnect[i_inter].name,
-                        "direct%d_%d", i_inter, j);
+                mem_pb_type->modes[0].interconnect[i_inter].name = vtr::string_fmt("direct%d_%d", i_inter, j);
                 mem_pb_type->modes[0].interconnect[i_inter].infer_annotations = true;
 
                 if (mem_pb_type->ports[i].type == IN_PORT) {
@@ -782,10 +714,7 @@ void SyncModelsPbTypes_rec(t_arch* arch,
         t_model& model_match_prim = arch->models.get_model(model_match_prim_id);
 
         pb_type->model_id = model_match_prim_id;
-        vtr::t_linked_vptr* old = model_match_prim.pb_types;
-        model_match_prim.pb_types = new vtr::t_linked_vptr;
-        model_match_prim.pb_types->next = old;
-        model_match_prim.pb_types->data_vptr = pb_type;
+        model_match_prim.pb_types.emplace_back(pb_type);
 
         for (int p = 0; p < pb_type->num_ports; p++) {
             bool found = false;

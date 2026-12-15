@@ -1,6 +1,10 @@
 #ifndef TATUM_COMMON_ANALYSIS_VISITOR_HPP
 #define TATUM_COMMON_ANALYSIS_VISITOR_HPP
+#include <array>
+#include <vector>
+
 #include "tatum/error.hpp"
+#include "tatum/util/tatum_range.hpp"
 #include "tatum/TimingGraph.hpp"
 #include "tatum/TimingConstraints.hpp"
 #include "tatum/tags/TimingTags.hpp"
@@ -57,7 +61,7 @@ class CommonAnalysisVisitor : public GraphVisitor {
         AnalysisOps ops_;
 
     private:
-        bool do_arrival_traverse_edge(const TimingGraph& tg, const TimingConstraints& tc, const DelayCalculator& dc, const NodeId node_id, const EdgeId edge_id);
+        bool do_arrival_traverse_edge(const TimingGraph& tg, const DelayCalculator& dc, const NodeId node_id, const EdgeId edge_id);
 
         bool do_required_traverse_edge(const TimingGraph& tg, const DelayCalculator& dc, const NodeId node_id, const EdgeId edge_id);
 
@@ -65,7 +69,7 @@ class CommonAnalysisVisitor : public GraphVisitor {
 
         bool mark_sink_required_times(const TimingGraph& tg, const TimingConstraints& tc, const DelayCalculator& dc, const NodeId node);
 
-        bool should_propagate_clocks(const TimingGraph& tg, const TimingConstraints& tc, const EdgeId edge_id) const;
+        bool should_propagate_clocks(const TimingGraph& tg, const EdgeId edge_id) const;
         bool should_propagate_clock_launch_tags(const TimingGraph& tg, const EdgeId edge_id) const;
         bool should_propagate_clock_capture_tags(const TimingGraph& tg, const EdgeId edge_id) const;
         bool should_propagate_data(const TimingGraph& tg, const EdgeId edge_id) const;
@@ -167,54 +171,58 @@ bool CommonAnalysisVisitor<AnalysisOps>::do_arrival_pre_traverse_node(const Timi
         TATUM_ASSERT(node_type == NodeType::SOURCE);
 
         if(tc.node_is_clock_source(node_id)) {
-            //Generate the appropriate clock tag
-
-            //Find the domain of this node (since it is a source)
-            DomainId domain_id = tc.node_clock_domain(node_id);
-            TATUM_ASSERT(domain_id);
-
-            //Initialize a clock launch tag from this to any capture domain
+            //Generate the appropriate clock tags.
             //
-            //Note: we assume that edge counting has set the effective period constraint assuming a
-            //launch edge at time zero + source latency.  This means we don't need to do anything 
-            //special for clocks with rising edges after time zero.
-            Time launch_source_latency = ops_.launch_source_latency(tc, domain_id);
-            TimingTag launch_tag = TimingTag(launch_source_latency, 
-                                             domain_id,
-                                             DomainId::INVALID(), //Any capture
-                                             NodeId::INVALID(), //Origin
-                                             TagType::CLOCK_LAUNCH);
-            //Add the launch tag
-            ops_.set_tag(node_id, launch_tag);
+            //A source node may host multiple clock domains when the SDC uses create_clock -add
+            //to define more than one clock on the same pin (e.g. physically-exclusive clocks
+            //driven by a board-level mux). We iterate all domains so that every clock that
+            //originates here gets its launch and capture tags seeded independently.
+            for(DomainId domain_id : tc.clock_domains()) {
+                if(tc.clock_domain_source_node(domain_id) != node_id) continue;
 
-            //Initialize the clock capture tags from any valid launch domain to this domain
-            //
-            //Note that we enumerate all pairs of valid launch domains for the current domain 
-            //(which is now treated as the capture domain), since each pair may have different constraints
-            for(DomainId launch_domain_id : tc.clock_domains()) {
-                if(tc.should_analyze(launch_domain_id, domain_id)) {
+                //Initialize a clock launch tag from this to any capture domain
+                //
+                //Note: we assume that edge counting has set the effective period constraint assuming a
+                //launch edge at time zero + source latency.  This means we don't need to do anything
+                //special for clocks with rising edges after time zero.
+                Time launch_source_latency = ops_.launch_source_latency(tc, domain_id);
+                TimingTag launch_tag = TimingTag(launch_source_latency,
+                                                 domain_id,
+                                                 DomainId::INVALID(), //Any capture
+                                                 NodeId::INVALID(), //Origin
+                                                 TagType::CLOCK_LAUNCH);
+                //Add the launch tag
+                ops_.set_tag(node_id, launch_tag);
 
-                    //Initialize the clock capture tag with the constraint, including the effect of any source latency
-                    //
-                    //Note: We assume that this period constraint has been resolved by edge counting for this
-                    //domain pair. Note that it does not include the effect of clock uncertainty, which is handled
-                    //when the caputre tag is converted into a data-arrival tag.
-                    //
-                    //Also note that this is the default clock constraint. If there is a different per capture node
-                    //constraint this is also handled when setting the required time.
-                    Time clock_constraint = ops_.clock_constraint(tc, launch_domain_id, domain_id);
+                //Initialize the clock capture tags from any valid launch domain to this domain
+                //
+                //Note that we enumerate all pairs of valid launch domains for the current domain
+                //(which is now treated as the capture domain), since each pair may have different constraints
+                for(DomainId launch_domain_id : tc.clock_domains()) {
+                    if(tc.should_analyze(launch_domain_id, domain_id)) {
 
-                    Time capture_source_latency = ops_.capture_source_latency(tc, domain_id);
+                        //Initialize the clock capture tag with the constraint, including the effect of any source latency
+                        //
+                        //Note: We assume that this period constraint has been resolved by edge counting for this
+                        //domain pair. Note that it does not include the effect of clock uncertainty, which is handled
+                        //when the capture tag is converted into a data-arrival tag.
+                        //
+                        //Also note that this is the default clock constraint. If there is a different per capture node
+                        //constraint this is also handled when setting the required time.
+                        Time clock_constraint = ops_.clock_constraint(tc, launch_domain_id, domain_id);
 
-                    TimingTag capture_tag = TimingTag(Time(capture_source_latency) + Time(clock_constraint), 
-                                                      launch_domain_id,
-                                                      domain_id,
-                                                      NodeId::INVALID(), //Origin
-                                                      TagType::CLOCK_CAPTURE);
+                        Time capture_source_latency = ops_.capture_source_latency(tc, domain_id);
 
-                    ops_.set_tag(node_id, capture_tag);
+                        TimingTag capture_tag = TimingTag(Time(capture_source_latency) + Time(clock_constraint),
+                                                          launch_domain_id,
+                                                          domain_id,
+                                                          NodeId::INVALID(), //Origin
+                                                          TagType::CLOCK_CAPTURE);
 
-                    node_constrained = true;
+                        ops_.set_tag(node_id, capture_tag);
+
+                        node_constrained = true;
+                    }
                 }
             }
         } else {
@@ -278,7 +286,7 @@ bool CommonAnalysisVisitor<AnalysisOps>::do_arrival_traverse_node(const TimingGr
 
         if(tg.edge_disabled(edge_id)) continue;
 
-        node_modified |= do_arrival_traverse_edge(tg, tc, dc, node_id, edge_id);
+        node_modified |= do_arrival_traverse_edge(tg, dc, node_id, edge_id);
     }
 
     if(tg.node_type(node_id) == NodeType::SINK) {
@@ -289,13 +297,13 @@ bool CommonAnalysisVisitor<AnalysisOps>::do_arrival_traverse_node(const TimingGr
 }
 
 template<class AnalysisOps>
-bool CommonAnalysisVisitor<AnalysisOps>::do_arrival_traverse_edge(const TimingGraph& tg, const TimingConstraints& tc, const DelayCalculator& dc, const NodeId node_id, const EdgeId edge_id) {
+bool CommonAnalysisVisitor<AnalysisOps>::do_arrival_traverse_edge(const TimingGraph& tg, const DelayCalculator& dc, const NodeId node_id, const EdgeId edge_id) {
     bool timing_modified = false;
 
     //Pulling values from upstream source node
     NodeId src_node_id = tg.edge_src_node(edge_id);
 
-    if(should_propagate_clocks(tg, tc, edge_id)) {
+    if(should_propagate_clocks(tg, edge_id)) {
         /*
          * Clock tags
          */
@@ -508,11 +516,35 @@ bool CommonAnalysisVisitor<AnalysisOps>::mark_sink_required_times(const TimingGr
     TATUM_ASSERT(tg.node_type(node_id) == NodeType::SINK);
     bool timing_modified = false;
 
-    //Note: since we add tags at the current node (and the tags are all stored together),
-    //we must *copy* the data arrival tags before adding any new tags (since adding new 
-    //tags may invalidate the old tag references)
-    auto data_arr_range = ops_.get_tags(node_id, TagType::DATA_ARRIVAL);
-    std::vector<TimingTag> node_data_arr_tags(data_arr_range.begin(), data_arr_range.end());
+    // Note: since we add tags at the current node (and the tags are all stored together),
+    // we must *copy* the data arrival tags before adding any new tags (since adding new 
+    // tags may invalidate the old tag references)
+    TimingTags::tag_range data_arr_range = ops_.get_tags(node_id, TagType::DATA_ARRIVAL);
+
+    // Copy the tags into a fixed-size local array, so the copy does not allocate memory
+    // for every sink. A sink usually has one or two data arrival tags, one per launch
+    // domain. If the sink has more tags than the array holds, the copy goes into a
+    // vector instead.
+    constexpr size_t FIXED_TAG_ARRAY_SIZE = 8;
+    std::array<TimingTag, FIXED_TAG_ARRAY_SIZE> fixed_data_arr_tags;
+    std::vector<TimingTag> overflow_data_arr_tags;
+    size_t num_data_arr_tags = 0;
+    for (const TimingTag& data_arr_tag : data_arr_range) {
+        if (num_data_arr_tags < FIXED_TAG_ARRAY_SIZE) {
+            fixed_data_arr_tags[num_data_arr_tags] = data_arr_tag;
+        } else {
+            // The array is full. Move its tags to the vector the first time this happens.
+            if (overflow_data_arr_tags.empty()) {
+                overflow_data_arr_tags.assign(fixed_data_arr_tags.begin(), fixed_data_arr_tags.end());
+            }
+            overflow_data_arr_tags.push_back(data_arr_tag);
+        }
+        ++num_data_arr_tags;
+    }
+
+    // Iterate over whichever of the array or the vector holds the copy
+    const TimingTag* data_arr_tags_begin = overflow_data_arr_tags.empty() ? fixed_data_arr_tags.data() : overflow_data_arr_tags.data();
+    tatum::util::Range<const TimingTag*> node_data_arr_tags = tatum::util::make_range(data_arr_tags_begin, data_arr_tags_begin + num_data_arr_tags);
 
     EdgeId clock_capture_edge = tg.node_clock_capture_edge(node_id);
 
@@ -641,26 +673,12 @@ bool CommonAnalysisVisitor<AnalysisOps>::mark_sink_required_times(const TimingGr
 }
 
 template<class AnalysisOps>
-bool CommonAnalysisVisitor<AnalysisOps>::should_propagate_clocks(const TimingGraph& tg, const TimingConstraints& tc, const EdgeId edge_id) const {
-    //We want to propagate clock tags through the arbitrary nodes making up the clock network until 
-    //we hit another source node (i.e. a FF's output source).
-    //
-    //To allow tags to propagte from the original source (i.e. the input clock pin) we also allow
-    //propagation from defined clock sources
-    NodeId src_node_id = tg.edge_src_node(edge_id);
+bool CommonAnalysisVisitor<AnalysisOps>::should_propagate_clocks(const TimingGraph& tg, const EdgeId edge_id) const {
+    // We want to propagate clock tags through the arbitrary nodes making up the clock network until
+    // we hit another source node (i.e. a FF's output source).
     NodeId sink_node_id = tg.edge_sink_node(edge_id);
 
-    if (tg.node_type(sink_node_id) != NodeType::SOURCE) {
-        //Not a source, allow propagation
-
-        if (tc.node_is_clock_source(src_node_id)) {
-            //The source is a clock source
-            TATUM_ASSERT_MSG(tg.node_type(src_node_id) == NodeType::SOURCE, "Only SOURCEs can be clock sources");
-            TATUM_ASSERT_MSG(tg.node_in_edges(src_node_id).empty(), "Clock sources should have no incoming edges");
-        }
-        return true;
-    }
-    return false;
+    return tg.node_type(sink_node_id) != NodeType::SOURCE;
 }
 
 template<class AnalysisOps>

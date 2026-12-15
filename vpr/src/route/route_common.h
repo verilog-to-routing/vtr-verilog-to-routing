@@ -4,8 +4,10 @@
  * router files and some used globally. */
 
 #include <vector>
+#include "routing_netlist_fwd.h"
 #include "router_stats.h"
 #include "globals.h"
+#include "route_tree_fwd.h"
 #include "rr_graph_fwd.h"
 #include "rr_graph_mp.h"
 #include "rr_graph_view.h"
@@ -61,31 +63,45 @@ bool feasible_routing();
 /** Is \p inode inside this bounding box?
  * In the context of the parallel router, an inode is inside a bounding box
  * if its reference point is inside it, which is the drive point for a CHAN and
- * (xlow, ylow, z) of anything else */
-inline bool inside_bb(RRNodeId inode, const t_bb& bb) {
-    auto& device_ctx = g_vpr_ctx.device();
-    const auto& rr_graph = device_ctx.rr_graph;
-
-    int x, y, z;
+ * (xlow, ylow, z) of anything else.
+ * \p rr_graph is either an RRGraphView or a t_rr_graph_view. */
+template<typename RRGraphType>
+inline bool inside_bb(const RRGraphType& rr_graph, RRNodeId inode, const t_bb& bb) {
+    int x, y;
     Direction dir = rr_graph.node_direction(inode);
     if (dir == Direction::DEC) {
         x = rr_graph.node_xhigh(inode);
         y = rr_graph.node_yhigh(inode);
-        z = rr_graph.node_layer_high(inode);
     } else {
         x = rr_graph.node_xlow(inode);
         y = rr_graph.node_ylow(inode);
-        z = rr_graph.node_layer_low(inode);
     }
 
-    return x >= bb.xmin && x <= bb.xmax && y >= bb.ymin && y <= bb.ymax && z >= bb.layer_min && z <= bb.layer_max;
+    if (x < bb.xmin || x > bb.xmax || y < bb.ymin || y > bb.ymax) {
+        return false;
+    }
+
+    // A box that spans every layer of the device contains the node's layer,
+    // so the layer array does not need to be read. This always holds on a single-layer device.
+    int num_layers = g_vpr_ctx.device().grid.get_num_layers();
+    if (bb.layer_min == 0 && bb.layer_max == num_layers - 1) {
+        return true;
+    }
+
+    int z = (dir == Direction::DEC) ? rr_graph.node_layer_high(inode) : rr_graph.node_layer_low(inode);
+    return z >= bb.layer_min && z <= bb.layer_max;
 }
 
-vtr::vector<ParentNetId, t_bb> load_route_bb(const Netlist<>& net_list,
-                                             int bb_factor);
+/// @brief Same as inside_bb(rr_graph, inode, bb), reading the RR graph from the device context.
+inline bool inside_bb(RRNodeId inode, const t_bb& bb) {
+    return inside_bb(g_vpr_ctx.device().rr_graph, inode, bb);
+}
 
-t_bb load_net_route_bb(const Netlist<>& net_list,
-                       ParentNetId net_id,
+vtr::vector<RoutingNetId, t_bb> load_route_bb(const RoutingNetlist& net_list,
+                                              int bb_factor);
+
+t_bb load_net_route_bb(const RoutingNetlist& net_list,
+                       RoutingNetId net_id,
                        int bb_factor);
 
 void pathfinder_update_single_node_occupancy(RRNodeId inode, int add_or_sub);
@@ -165,16 +181,17 @@ float get_rr_node_delay_cost(RRNodeId to_node, RREdgeId connecting_edge);
 
 void add_to_mod_list(RRNodeId inode, std::vector<RRNodeId>& modified_rr_node_inf);
 
-void init_route_structs(const Netlist<>& net_list,
-                        int bb_factor,
-                        bool has_choking_point,
-                        bool is_flat);
+void init_route_structs(const RoutingNetlist& net_list,
+                        int bb_factor);
 
+/**
+ * @brief Allocate and initialize per-node routing state and non-configurable flags.
+ */
 void alloc_and_load_rr_node_route_structs(const t_router_opts& router_opts);
 
 void reset_rr_node_route_structs(const t_router_opts& route_opts);
 
-void reserve_locally_used_opins(HeapInterface* heap, float pres_fac, float acc_fac, bool rip_up_local_opins, bool is_flat);
+void reserve_locally_used_opins(const RoutingNetlist& net_list, HeapInterface* heap, float pres_fac, float acc_fac, bool rip_up_local_opins);
 
 /**
  * @brief Returns true if inode is an OPIN that drives color MUX nodes, i.e. a tile-level
@@ -225,7 +242,7 @@ inline bool is_no_re_expand_rr_node(const RRGraphView& rr_graph, RRNodeId inode)
 
 void print_rr_node_route_inf();
 void print_rr_node_route_inf_dot();
-void print_invalid_routing_info(const Netlist<>& net_list, bool is_flat);
+void print_invalid_routing_info(const RoutingNetlist& net_list);
 
 std::string describe_unrouteable_connection(RRNodeId source_node, RRNodeId sink_node, bool is_flat);
 

@@ -1,6 +1,7 @@
 /** @file Impls for non-templated net routing fns & utils */
 
 #include "route_net.h"
+#include "bus_mux_routing.h"
 #include "connection_based_routing.h"
 #include "timing_util.h"
 
@@ -14,22 +15,26 @@ bool check_hold(const t_router_opts& router_opts, float worst_neg_slack) {
 }
 
 void setup_net(int itry,
-               ParentNetId net_id,
-               const Netlist<>& net_list,
+               RoutingNetId net_id,
+               const RoutingNetlist& net_list,
                CBRR& connections_inf,
                const t_router_opts& router_opts,
-               float worst_neg_slack) {
+               float worst_neg_slack,
+               const route_budgets& budgeting_inf) {
     auto& route_ctx = g_vpr_ctx.mutable_routing();
 
     /* "tree" points to this net's spot in the global context here, so re-initializing it etc. changes the global state */
     vtr::optional<RouteTree>& tree = route_ctx.route_trees[net_id];
 
     bool ripup_high_fanout_nets = check_hold(router_opts, worst_neg_slack);
+    bool ripup_for_skew = budgeting_inf.if_set() && budgeting_inf.get_should_reroute_for_skew(net_id);
     int num_sinks = net_list.net_sinks(net_id).size();
 
     // for nets below a certain size (min_incremental_reroute_fanout), rip up any old routing
-    // otherwise, we incrementally reroute by reusing legal parts of the previous iteration
-    if (num_sinks < router_opts.min_incremental_reroute_fanout || itry == 1 || ripup_high_fanout_nets) {
+    // otherwise, we incrementally reroute by reusing legal parts of the previous iteration.
+    // ripup_for_skew forces a full rip-up when the low-skew clock algorithm has just loaded
+    // new per-connection delay budgets for this net.
+    if (int(net_list.net_num_non_ignored_sinks(net_id)) < router_opts.min_incremental_reroute_fanout || itry == 1 || ripup_high_fanout_nets || ripup_for_skew) {
         profiling::net_rerouted();
 
         /* rip up the whole net */
@@ -123,8 +128,8 @@ void update_rr_route_inf_from_tree(const RouteTreeNode& rt_node) {
     }
 }
 
-bool should_route_net(const Netlist<>& net_list,
-                      ParentNetId net_id,
+bool should_route_net(const RoutingNetlist& net_list,
+                      RoutingNetId net_id,
                       CBRR& connections_inf,
                       route_budgets& budgeting_inf,
                       float worst_negative_slack,
@@ -142,8 +147,11 @@ bool should_route_net(const Netlist<>& net_list,
         return true;
     if (worst_negative_slack != 0 && budgeting_inf.if_set() && budgeting_inf.get_should_reroute(net_id)) /* Reroute for hold */
         return true;
+    if (budgeting_inf.if_set() && budgeting_inf.get_should_reroute_for_skew(net_id)) /* Reroute for low-skew clock budgets */
+        return true;
 
     const RouteTree& tree = route_ctx.route_trees[net_id].value();
+    const bool has_bus_muxes = !device_ctx.rr_bus_muxes.empty();
 
     /* Walk over all rt_nodes in the net */
     for (auto& rt_node : tree.all_nodes()) {
@@ -153,6 +161,10 @@ bool should_route_net(const Netlist<>& net_list,
 
         if (occ > capacity) {
             return true; /* overuse detected */
+        }
+
+        if (has_bus_muxes && is_bus_mux_edge_control_congested(rt_node)) {
+            return true; // Reroute bits of a mux with conflicting selects.
         }
 
         if (rt_node.is_leaf()) { //End of a branch
@@ -165,30 +177,32 @@ bool should_route_net(const Netlist<>& net_list,
         }
     }
 
-    /* If all sinks have been routed to without overuse, no need to route this */
-    if (tree.get_remaining_isinks().empty())
-        return false;
+    // If all sinks have been routed to without overuse, no need to route this.
+    for (size_t isink : tree.get_remaining_isinks()) {
+        if (!net_list.pin_is_ignored(net_list.net_pin(net_id, isink)))
+            return true;
+    }
 
-    return true;
+    return false;
 }
 
 float get_net_pin_criticality(const SetupHoldTimingInfo* timing_info,
                               const ClusteredPinAtomPinsLookup& netlist_pin_lookup,
                               float max_criticality,
                               float criticality_exp,
-                              ParentNetId net_id,
-                              ParentPinId pin_id,
-                              bool is_flat) {
+                              const RoutingNetlist& net_list,
+                              RoutingNetId net_id,
+                              RoutingPinId pin_id) {
     float pin_criticality = 0.0;
     const auto& route_ctx = g_vpr_ctx.routing();
 
     if (route_ctx.is_clock_net[net_id]) {
         pin_criticality = max_criticality;
     } else {
-        pin_criticality = calculate_clb_net_pin_criticality(*timing_info,
-                                                            netlist_pin_lookup,
-                                                            pin_id,
-                                                            is_flat);
+        pin_criticality = calculate_net_pin_criticality(*timing_info,
+                                                        netlist_pin_lookup,
+                                                        net_list,
+                                                        pin_id);
     }
 
     /* Pin criticality is between 0 and 1.
@@ -210,10 +224,10 @@ float get_net_pin_criticality(const SetupHoldTimingInfo* timing_info,
 }
 
 void update_net_delays_from_route_tree(float* net_delay,
-                                       const Netlist<>& net_list,
-                                       ParentNetId inet,
+                                       const RoutingNetlist& net_list,
+                                       RoutingNetId inet,
                                        TimingInfo* timing_info,
-                                       NetPinTimingInvalidator* pin_timing_invalidator) {
+                                       RoutingPinTimingInvalidator* pin_timing_invalidator) {
     auto& route_ctx = g_vpr_ctx.routing();
     const RouteTree& tree = route_ctx.route_trees[inet].value();
     auto& is_isink_reached = tree.get_is_isink_reached();

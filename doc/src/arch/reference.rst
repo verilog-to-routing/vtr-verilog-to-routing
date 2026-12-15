@@ -47,7 +47,7 @@ One example is the IDELAYCTRL of the Series7 devices, which takes as input a ref
 Each model tag must contain 2 tags: ``<input_ports>`` and ``<output_ports>``.
 Each of these contains ``<port>`` tags:
 
-.. arch:tag:: <port name="string" is_clock="{0 | 1} clock="string" combinational_sink_ports="string1 string2 ..."/>
+.. arch:tag:: <port name="string" is_clock="{0 | 1}" clock="string" combinational_sink_ports="string1 string2 ..."/>
 
     :req_param name: The port name.
 
@@ -221,6 +221,38 @@ Empty grid locations can be specified using the special block type ``EMPTY``.
 
 .. note:: All grid locations default to ``EMPTY`` unless otherwise specified.
 
+TSV Hole Grid Locations
+~~~~~~~~~~~~~~~~~~~~~~~
+In multi-die devices, through-silicon via (TSV) holes reserved for power delivery occupy silicon area and prevent inter-layer connectivity at those grid locations.
+These regions are modeled as ordinary tiles (with any name) placed in the device layout at the corresponding grid locations.
+
+The tile should use ``pattern="custom"`` in ``<switchblock_locations>`` with ``<sb_loc type="straight_short">`` entries at each switchblock location.
+This electrically shorts routing wires straight-through using same-track (ptc) connections.
+The tile should typically also set ``Fc = 0`` so that no block-pin routing connections are created.
+
+VPR skips inter-layer scatter-gather links when either the gather or scatter endpoint has a short switchblock type (``horizontal_short``, ``vertical_short``, or ``straight_short``).
+
+Example of a TSV hole tile:
+
+.. code-block:: xml
+
+    <tile name="tsv_hole" height="2" width="2" area="0">
+        <switchblock_locations pattern="custom">
+            <sb_loc type="straight_short" xoffset="0" yoffset="0"/>
+            <sb_loc type="straight_short" xoffset="0" yoffset="1"/>
+            <sb_loc type="straight_short" xoffset="1" yoffset="0"/>
+            <sb_loc type="straight_short" xoffset="1" yoffset="1"/>
+        </switchblock_locations>
+        <sub_tile name="tsv_hole">
+            <equivalent_sites>
+                <site pb_type="tsv_hole"/>
+            </equivalent_sites>
+            <input name="I" num_pins="1"/>
+            <output name="O" num_pins="1"/>
+            <fc in_type="abs" in_val="0" out_type="abs" out_val="0"/>
+        </sub_tile>
+    </tile>
+
 .. _grid_expressions:
 
 Grid Location Expressions
@@ -389,7 +421,7 @@ Grid Location Tags
     .. code-block:: xml
 
         <!-- Create IO's around the device perimeter -->
-        <perimeter type="io" priority=10"/>
+        <perimeter type="io" priority="10"/>
 
         <!-- Create a column of RAMs starting at column 2, and
              repeating every 3 columns. Note that a vertical offset
@@ -443,7 +475,7 @@ Grid Location Tags
 
         <row> DSP example
 
-.. arch:tag:: <region type="string" priority="int" startx="expr" endx="expr repeatx="expr" incrx="expr" starty="expr" endy="expr" repeaty="expr" incry="expr"/>
+.. arch:tag:: <region type="string" priority="int" startx="expr" endx="expr" repeatx="expr" incrx="expr" starty="expr" endy="expr" repeaty="expr" incry="expr"/>
 
     :req_param type:
         The name of the top-level complex block type (i.e. ``<pb_type>``) being specified.
@@ -554,7 +586,7 @@ Grid Layout Example
         <!-- Specifies an auto-scaling square FPGA floorplan -->
         <auto_layout aspect_ratio="1.0">
             <!-- Create I/Os around the device perimeter -->
-            <perimeter type="io" priority=10"/>
+            <perimeter type="io" priority="10"/>
 
             <!-- Nothing in the corners -->
             <corners type="EMPTY" priority="100"/>
@@ -593,7 +625,7 @@ Grid Layout Example
     To reconnect the two sides, this tag can have multiple ``<interdie_wire>`` tags as children to specify the connection between the two sides.
     This tag may appear inside ``<auto_layout>`` or ``<fixed_layout>`` as a grid location tag.
 
-.. arch:tag:: <interdie_wire sg_name="string" sg_link="string" offset_start="int" offset_end="int" offset_increment="int" num="expr"/>
+.. arch:tag:: <interdie_wire sg_name="string" sg_link="string" offset_start="int" offset_end="int" offset_increment="int" num="expr" along_start="expr" along_end="expr" along_repeat="expr" along_incr="expr"/>
 
     :req_param sg_name: Name of the scatter-gather pattern to be used for the interdie connection.
     :req_param sg_link: Name of the scatter-gather link to be used for the interdie connection.
@@ -601,13 +633,111 @@ Grid Layout Example
     :req_param offset_end: Ending point of scatter-gather instantiations. Must be larger than 'offset_start'.
     :req_param offset_increment: Increment/distance between scatter-gather instantiations. Must be a positive number.
     :req_param num: Number of scatter-gather instantiations per switchblock location. May be an integer or a formula; the variable ``W`` denotes the routing channel width when the expression is evaluated.
+    :opt_param along_start:
+        An expression specifying the starting position (inclusive) along the cut at which this interdie wire is instantiated.
+        For a vertical cut (``x``) this is a y-coordinate; for a horizontal cut (``y``) this is an x-coordinate.
+        Value is an expression (see :ref:`grid_expressions`); variables ``W`` and ``H`` are device width and height.
+
+        **Default:** ``0``
+
+    :opt_param along_end:
+        An expression specifying the ending position (inclusive) along the cut at which this interdie wire is instantiated.
+
+        **Default:** ``H-1`` for a vertical cut, ``W-1`` for a horizontal cut
+
+    :opt_param along_repeat:
+        An expression specifying the repeat distance of the [``along_start``, ``along_end``] range along the cut.
+        The range is repeated wherever :math:`p = along\_start + k*along\_repeat` is satisfied for any positive integer :math:`k`.
+
+        **Default:** ``H`` for a vertical cut, ``W`` for a horizontal cut (i.e. no repetition)
+
+    :opt_param along_incr:
+        An expression specifying the increment between interdie wire instantiations along the cut within each [``along_start``, ``along_end``] range.
+
+        **Default:** ``1`` (every switchblock location along the cut)
 
     Defines the interdie wiring between the two sides of the cut. Connectivity is defined using scatter-gather patterns. Starting at 'offset_start' from location of the cut and moving by 'offset_increment' until we reach the location of 'offset_end' away from the cut, 'num' scatter-gather patterns defined by 'sg_name' and 'sg_link' will be instantiated.
     Note that these offset points always define the starting point of the scatter-gather pattern's sg_link. offset_start, offset_end and offset_increment are integer values.
 
+    The ``offset_*`` attributes select positions *across* the cut (perpendicular to it), while the ``along_*`` attributes (``along_start``, ``along_end``, ``along_repeat`` and ``along_incr``) select positions *along* the cut (parallel to it), in the same way a single axis of a ``<region>`` tag does.
+    By default, interdie wires are instantiated at every switchblock location along the whole length of the cut.
+
+    Multiple ``<interdie_wire>`` tags under the same cut are additive: where their locations overlap, the scatter-gather patterns of all of them are instantiated.
+
+    Example:
+
+    .. code-block:: xml
+
+        <interposer_cut x="W/2">
+            <!-- Baseline connectivity along the whole cut -->
+            <interdie_wire sg_name="interposer_sg" sg_link="L3_link" offset_start="-2" offset_end="0" offset_increment="1" num="3"/>
+            <!-- Additional connectivity in every 10th row, added on top of the baseline -->
+            <interdie_wire sg_name="interposer_sg" sg_link="L3_link" offset_start="-2" offset_end="0" offset_increment="1" num="1"
+                           along_start="0" along_end="0" along_repeat="10"/>
+        </interposer_cut>
+
     .. figure:: scatter_gather_images/interposer_diagram.png
         
         An example of how specifying interposers in VTR works. Connections between the two sides of a cut are first severed after which the two sides are reconnected using scatter_gather patterns. In this example the length of the sg_link wire used is 3. Note that there are 'num' of each pattern at each switchblock location.
+
+.. _arch_direct_cut:
+
+.. arch:tag:: <direct_cut directs="string list" x="expr" y="expr" repeat="expr" along_start="expr" along_end="expr" along_repeat="expr"/>
+
+    :req_param directs: Space-separated names of ``<direct>`` entries (their ``name`` attribute in the ``<directlist>``, see :ref:`direct_interconnect`) whose links this cut removes. Every name must match a ``<direct>``.
+    :opt_param x: Position of a vertical cut line. Value is an expression (see :ref:`grid_expressions`) allowing the use of variables such as ``W`` and ``H`` for device width and height.
+    :opt_param y: Position of a horizontal cut line. Value is an expression (see :ref:`grid_expressions`) allowing the use of variables such as ``W`` and ``H`` for device width and height.
+    :opt_param repeat:
+        Repeats the cut every ``repeat`` grid units: cuts are placed at :math:`p + k*repeat` for :math:`k = 0, 1, 2, ...` while they are inside the device. Value must be positive.
+
+        **Default:** no repetition
+
+    :opt_param along_start:
+        First position (inclusive) along the cut line where the cut applies: a y-coordinate for an ``x`` cut, an x-coordinate for a ``y`` cut. This (along with ``along_end`` and ``along_repeat``) can be used to describe partial cut lines that span only a portion of the full device height or width.
+
+        **Default:** ``0``
+
+    :opt_param along_end:
+        Last position (inclusive) along the cut line where the cut applies.
+
+        **Default:** ``H-1`` for an ``x`` cut, ``W-1`` for a ``y`` cut
+
+    :opt_param along_repeat:
+        Repeats the [``along_start``, ``along_end``] range every ``along_repeat`` units along the line. Value must be positive.
+
+        **Default:** no repetition
+
+    .. note:: Exactly one of the ``x`` or ``y`` attributes must be specified.
+
+    Removes the links of the listed ``<direct>`` connections that cross a grid line.
+    This models dedicated chains (e.g., carry chains or DSP cascade chains) that stop at a boundary such as a clock-sector boundary, while the blocks on both sides keep their full functionality.
+    Tiles, pins, general routing and all other directs are unaffected; a direct cut only ever removes links.
+    This tag may appear inside ``<auto_layout>``, ``<fixed_layout>`` and ``<layer>`` as a grid location tag, like ``<interposer_cut>``.
+
+    As for ``<interposer_cut>``, a cut at ``y = c`` lies between rows ``c`` and ``c + 1`` (and a cut at ``x = c`` between columns ``c`` and ``c + 1``), so valid positions are ``0 <= c <= H-2`` (``W-2``).
+    A link of a direct from the driving tile rooted at ``(x, y)`` to the receiving tile rooted at ``(x + x_offset, y + y_offset)`` is removed if a cut listing that direct separates the two root locations, i.e. ``min(y, y + y_offset) <= c < max(y, y + y_offset)`` for a horizontal cut, and the cut applies at the driving tile's column ``x`` (``along_*``).
+    Vertical cuts are analogous. Offsets larger than one are covered by the same rule.
+
+    A cut line must not pass through a tile larger than 1x1 where it applies. Unlike interposer cuts, direct cuts are not moved automatically: such an architecture is reported as an error when the device grid is built.
+    In an auto-sized layout, cut positions beyond the device are ignored.
+
+    Placement must keep every placement macro (e.g. a carry chain) within an uncut span.
+    A chain longer than the longest uncut span cannot be placed, and must be split during synthesis.
+
+    Example: carry chains and DSP cascade chains that do not cross horizontal clock-sector boundaries every 40 rows:
+
+    .. code-block:: xml
+
+        <directlist>
+          <direct name="carry"   from_pin="clb.cout"        to_pin="clb.cin"        x_offset="0" y_offset="-1" z_offset="0"/>
+          <direct name="cascade" from_pin="dsp.cascade_out" to_pin="dsp.cascade_in" x_offset="0" y_offset="-4" z_offset="0"/>
+        </directlist>
+
+        <auto_layout aspect_ratio="1.0">
+          ...
+          <!-- boundaries between rows 40/41, 80/81, ... -->
+          <direct_cut directs="carry cascade" y="40" repeat="40"/>
+        </auto_layout>
 
 .. _arch_device_info:
 
@@ -796,7 +926,12 @@ The tags within the ``<switchlist>`` tag specifies the switches used to connect 
 
         The ‘switch’ includes both the mux and buffer ``mux`` type switches.
 
+        The ``Tdel`` attribute gives a single delay, which is used as both the minimum and maximum delay of the switch.
+        To give separate minimum and maximum delays, use a ``<Tdel>`` tag with ``min`` and ``max`` instead (see below).
+
         .. note:: Required if no ``<Tdel>`` tags are specified
+
+        .. note:: Cannot be specified together with ``<Tdel>`` tags.
 
         .. note:: A ``<switch>``'s resistance (``R``) and output capacitance (``Cout``) have no effect on delay when used for the input connection block, since VPR does not model the resistance/capacitance of block internal wires.
 
@@ -818,16 +953,46 @@ The tags within the ``<switchlist>`` tag specifies the switches used to connect 
 
     :opt_param power_buf_size: *Used for power estimation.* The size is the drive strength of the buffer, relative to a minimum-sized inverter.
 
-    .. arch:tag:: <Tdel num_inputs="int" delay="float"/>
+    .. arch:tag:: <Tdel num_inputs="int" delay="float" min="float" max="float"/>
 
-        Instead of specifying a single Tdel value, a list of Tdel values may be specified for different values of switch fan-in.
-        Delay is linearly extrapolated/interpolated for any unspecified fanins based on the two closest fanins.
+        Specifies the intrinsic delay of the switch as a child tag, instead of the ``Tdel`` attribute.
+        This allows separate minimum and maximum delays, and delays that depend on the switch fan-in.
 
+        A switch either has:
 
-        :req_param num_inputs: The number of switch inputs (fan-in)
-        :req_param delay: The intrinsic switch delay when the switch topology has the specified number of switch inputs
+        * a single ``<Tdel>`` tag without ``num_inputs``, giving a fixed delay, or
+        * one or more ``<Tdel>`` tags with ``num_inputs``, giving the delay for different values of switch fan-in.
+          Delay is linearly extrapolated/interpolated for any unspecified fanins based on the two closest fanins.
 
-        **Example:**
+        A ``<Tdel>`` tag without ``num_inputs`` cannot be mixed with other ``<Tdel>`` tags, and each ``num_inputs`` value can only be given once.
+
+        :opt_param num_inputs:
+            The number of switch inputs (fan-in) this delay applies to.
+            If omitted, the delay is fixed (does not depend on the fan-in), and this must be the only ``<Tdel>`` tag of the switch.
+
+        :opt_param delay:
+            The intrinsic switch delay, used as both the minimum and maximum delay.
+
+            .. note:: Cannot be specified together with ``min`` or ``max``.
+
+        :opt_param min:
+            The minimum intrinsic switch delay.
+            Must be at least 0 and at most ``max``.
+
+            .. note:: Must be specified together with ``max``.
+
+        :opt_param max:
+            The maximum intrinsic switch delay.
+
+            .. note:: Must be specified together with ``min``.
+
+        Either ``delay``, or both ``min`` and ``max``, must be given.
+        To give a single delay, use ``delay``.
+
+        The minimum delay only replaces the intrinsic delay: the switch resistance and capacitances (``R``, ``Cin``, ``Cout``, ``Cinternal``) are the same for the minimum and maximum delay.
+        When the minimum and maximum delays are extrapolated to an unspecified fan-in, the minimum delay is limited to be at least 0 and at most the maximum delay.
+
+        **Example:** Fan-in dependent delay
 
         .. code-block:: xml
 
@@ -835,6 +1000,24 @@ The tags within the ``<switchlist>`` tag specifies the switches used to connect 
                 <Tdel num_inputs="12" delay="8.00e-11"/>
                 <Tdel num_inputs="15" delay="8.4e-11"/>
                 <Tdel num_inputs="20" delay="9.4e-11"/>
+            </switch>
+
+        **Example:** Fixed minimum and maximum delay
+
+        .. code-block:: xml
+
+            <switch type="mux" name="my_mux" R="551" Cin=".77e-15" Cout="4e-15" mux_trans_size="2.63" buf_size="27.6">
+                <Tdel min="56e-12" max="58e-12"/>
+            </switch>
+
+        **Example:** Fan-in dependent minimum and maximum delay
+
+        .. code-block:: xml
+
+            <switch type="mux" name="my_mux" R="522" Cin="3.1e-15" Cout="3e-15" Cinternal="5e-15" mux_trans_size="1.7" buf_size="23">
+                <Tdel num_inputs="12" min="7.5e-11" max="8.0e-11"/>
+                <Tdel num_inputs="15" min="7.9e-11" max="8.4e-11"/>
+                <Tdel num_inputs="20" min="8.8e-11" max="9.4e-11"/>
             </switch>
 
 
@@ -1300,19 +1483,26 @@ The following tags are common to all ``<tile>`` tags:
 
 
 
-    .. arch:tag:: <sb_loc type="{full|straight|turns|none}" xoffset="int" yoffset="int", switch_override="string">
+    .. arch:tag:: <sb_loc type="{full|straight|turns|horizontal|vertical|horizontal_short|vertical_short|straight_short|none}" xoffset="int" yoffset="int", switch_override="string">
 
         Specifies the type of switchblock to create at a particular location relative to a complex block for the ``custom`` switchblock location pattern.
 
         :req_param type:
             Specifies the type of switchblock to be created at this location:
 
-            * ``full``: denotes that a full switchblock will be created (i.e. both ``staight`` and ``turns``)
-            * ``straight``: denotes that a switchblock with only straight-through connections will be created (i.e. no ``turns``)
+            * ``full``: denotes that a full switchblock will be created (i.e. both ``straight`` and ``turns``)
+            * ``straight``: denotes that a switchblock with only straight connections will be created (i.e. no ``turns``)
             * ``turns``: denotes that a switchblock with only turning connections will be created (i.e. no ``straight``)
+            * ``horizontal``: denotes that a switchblock with only horizontal straight connections will be created (i.e. CHANX to CHANX only)
+            * ``vertical``: denotes that a switchblock with only vertical straight connections will be created (i.e. CHANY to CHANY only)
+            * ``horizontal_short``: like ``horizontal``, but connects only wires with the same track number (ptc) using the delayless switch
+            * ``vertical_short``: like ``vertical``, but connects only wires with the same track number (ptc) using the delayless switch
+            * ``straight_short``: like ``straight``, but connects only wires with the same track number (ptc) using the delayless switch
             * ``none``: denotes that no switchblock will be created
 
             **Default:** ``full``
+
+            .. note:: The ``*_short`` types are only supported for uni-directional routing graphs. They are typically used to model electrical shorts at locations such as TSV holes in 3D architectures, where wires cross the TSV hole straight-through.
 
             .. figure:: sb_types.*
 
@@ -1355,7 +1545,7 @@ The following tags are common to all ``<tile>`` tags:
                 <sb_loc type="full" xoffset="1" yoffset="0"> <!-- Right edge -->
                 <sb_loc type="full" xoffset="1" yoffset="1"> <!-- Right edge -->
                 <sb_loc type="full" xoffset="1" yoffset="2"> <!-- Top Right -->
-            <switchblock_locations/>
+            </switchblock_locations>
 
 .. _arch_complex_blocks:
 
@@ -1629,13 +1819,16 @@ The following describes the tags that are accepted in the ``<interconnect>`` tag
 
         Direct interconnect example.
 
-.. arch:tag:: <mux name="string" input="string" output="string"/>
+.. arch:tag:: <mux name="string" input="string" output="string" bus="{true|false}"/>
 
     :req_param name: Identifier for the interconnect.
     :req_param input: Pins that are inputs to this interconnect. Different data lines are separated by a space.
     :req_param output: Pins that are outputs of this interconnect.
+    :opt_param bus: Whether this mux selects between multi-bit (bus) data lines.
 
-    This tag supports both single-bit muxes and bus-based muxes. Note that the bit width of each mux input must match the bit width of the mux output.
+        When ``true``, each data line may be a multi-bit bus and the bit width of every mux input must match the bit width of the mux output.
+
+        When ``false`` (the default), every data line and the output must be a single pin.
 
     **Example:**
 
@@ -1647,6 +1840,36 @@ The following describes the tags that are accepted in the ``<interconnect>`` tag
 
         Mux interconnect example.
 
+    **Bus-based example:**
+
+    With ``bus="true"`` each data line may be a multi-bit bus. Every input data
+    line and the output must have the same bit width. In the example below the
+    27-bit buses ``one_mult_27x27.a`` and ``one_mult_27x27.b`` are the two data
+    lines selected onto the 27-bit output ``mult_27x27.a``:
+
+    .. code-block:: xml
+
+        <mux name="a2a" input="one_mult_27x27.a one_mult_27x27.b" output="mult_27x27.a" bus="true"/>
+
+    A data line may also be a bit-slice of a wider port, or a concatenation of
+    pins using ``{...}``; in every case the width of each data line must match
+    the output width. Here each data line is a 27-bit slice of the 54-bit
+    ``mult_27.datain`` bus:
+
+    .. code-block:: xml
+
+        <mux name="datain2a" input="mult_27.datain[26:0] mult_27.datain[53:27]" output="one_mult_27x27.a" bus="true"/>
+
+    .. note::
+
+        VPR expands a ``bus="true"`` mux into one single-bit mux per output bit.
+        All bits share one hardware select and must use the same input data line.
+        Flat routing (:option:`--flat_routing` ``on``) enforces this constraint.
+
+        Packing does not yet enforce the shared select, so the packed netlist
+        (``.net``) may use multiple input data lines for a bus mux. Flat routing
+        reroutes these connections and writes the result to ``.net.post_routing``.
+
 
 
 A ``<complete>``, ``<direct>``, or ``<mux>`` tag may take one or more additional, optional, ``<pack_pattern>`` tags that are used to describe *molecules*.
@@ -1654,13 +1877,24 @@ A pack pattern is a power user feature directing that the CAD tool should group 
 This allows the architect to help the CAD tool recognize structures that have limited flexibility so that netlist atoms that fit those structures be kept together as though they are one unit.
 This tag impacts the CAD tool only, there is no architectural impact from defining molecules.
 
-.. arch:tag:: <pack_pattern name="string" in_port="string" out_port="string"/>
+.. arch:tag:: <pack_pattern name="string" in_port="string" out_port="string" allow_multi_fanout="bool"/>
 
     .. warning:: This is a power user option. Unless you know why you need it, you probably shouldn't specify it.
 
     :req_param name: The name of the pattern.
     :req_param in_port: The input pins of the edges for this pattern.
     :req_param out_port: Which output pins of the edges for this pattern.
+    :opt_param allow_multi_fanout:
+
+        Controls whether a molecule can still be formed over this pattern connection when the netlist signal carrying it also drives other logic.
+
+        By default (``false``), the packer only matches this connection if the net driving it has exactly one sink, i.e. the signal goes straight from the source primitive to the destination primitive and nowhere else.
+        If the net fans out to additional sinks, the molecule is cut at this connection.
+
+        When set to ``true``, the packer will match this connection even if the net drives multiple sinks: the sink that fits the pattern becomes part of the molecule, and the remaining sinks are routed normally outside of it.
+        Only set this on connections where the architecture actually provides a path for that extra fanout to leave the pattern (see *Multi-fanout connections* below).
+
+        **Default:** ``false``
 
     This tag gives a hint to the CAD tool that certain architectural structures should stay together during packing.
     The tag labels interconnect edges with a pack pattern name.
@@ -1673,6 +1907,31 @@ This tag impacts the CAD tool only, there is no architectural impact from defini
     There is a priority order when VPR groups molecules.
     Pack patterns with more primitives take priority over pack patterns with less primitives.
     In the event that the number of primitives is the same, the pack pattern with less inputs takes priority over pack patterns with more inputs.
+
+    **Multi-fanout connections:**
+
+    By default, the prepacker assumes each pack pattern connection is point-to-point: if the netlist net implementing a connection fans out to more than one sink, no molecule is formed over that connection.
+    This is a conservative assumption — a net with extra fanout may not be routable through the dedicated intra-block interconnect the pattern describes, since the other sinks also need to be reached.
+
+    If the architecture can absorb the extra fanout (e.g., the block provides paths from the pattern connection to general routing), the architect can mark the ``<pack_pattern>`` annotation with ``allow_multi_fanout="true"``.
+    The prepacker will then form molecules over this connection even when its net drives multiple sinks; among the sinks, the one matching the pattern's destination primitive continues the molecule, and the remaining sinks are left to be routed outside the pattern.
+
+    Note that the attribute is written on individual interconnect edges, but its effect is defined at the level of a *primitive-to-primitive connection*.
+    Such a connection may pass through several interconnect edges when the two primitives are not directly wired together (e.g., the signal traverses intermediate modes or levels of the pb_type hierarchy).
+    The architect does not need to annotate every edge along that path: if any annotated edge on the connection's path is marked ``allow_multi_fanout="true"``, the entire primitive-to-primitive connection allows multi-fanout.
+
+    .. note::
+
+        If several sinks match the pattern's destination primitive, only one joins the molecule.
+        For example, with a ``LUT -> FF`` pack pattern and a LUT driving two FFs, the prepacker picks the last matching FF added to the netlist to form the molecule; the other FF is packed as a separate atom.
+
+    For example, in a carry chain where each adder's ``cout`` may also feed look-ahead logic in addition to the next adder's ``cin``, marking the chain's ``cout`` link keeps chain molecules together despite the extra fanout:
+
+    .. code-block:: xml
+
+        <direct name="carry_out" input="adder.cout" output="arithmetic.cout">
+          <pack_pattern name="chain" in_port="adder.cout" out_port="arithmetic.cout" allow_multi_fanout="true"/>
+        </direct>
 
     **Special Case:**
 
@@ -1810,7 +2069,7 @@ Timing is specified through tags contained with in ``pb_type``, ``complete``, ``
             4.6e-10 1.9e-10 2.2e-10
             4.5e-10 6.7e-10 3.5e-10
             7.1e-10 2.9e-10 8.7e-10
-        </delay>
+        </delay_matrix>
 
     .. note:: To specify both ``max`` and ``min`` delays two ``<delay_matrix>`` should be used.
 
@@ -2089,6 +2348,8 @@ The same 2x2 topology can be described more concisely using the ``<mesh>`` tag.
         <mesh startx="0" endx="5" starty="0" endy="5" size="2"/>
     </noc>
 
+.. _wire_segments_format:
+
 Wire Segments
 -------------
 
@@ -2350,25 +2611,31 @@ The high-level start tag for a clock network is as follows:
         Many parameters used in the following clock architecture tags take an espression (``expr``) as an argument similar to :ref:`grid_expressions`.
         However, only a subset of special variables are supported: ``W`` (device width) and ``H`` (device height).
 
-    The supported clock distribution types are ``<spine>`` and ``<rib>``.
+    The supported clock distribution types are ``<spine>``, ``<rib>``, and ``<clock_switch_grid>``.
     *Spines* are used to describe vertical clock distribution wires.
-    Whereas, *Ribs* is used to describe a horizontal clock distribution wire.
+    *Ribs* are used to describe a horizontal clock distribution wire.
+    A *clock switch grid* (:ref:`clock_switch_grid_format`) describes a grid of clock switch boxes, rather than a single wire.
     See :ref:`clock_arch_example` and accompanying figures :numref:`spine_visual` and :numref:`rib_visual` for example use of ``<spine>`` and ``<rib>`` parameters.
 
-    .. arch:tag:: <spine metal_layer="string" x="expr" starty="expr" endy="expr" repeatx="expr" repeaty="expr"/>
+    .. arch:tag:: <spine metal_layer="string" x="expr" starty="expr" endy="expr" repeatx="expr" repeaty="expr" endx="expr"/>
 
         :req_param metal_layer: A referenced metal layer that sets the unit resistance and capacitance of the distribution wire over the length of the wire.
-        :req_param starty: 
+        :req_param starty:
             The start y grid location, of the wire which runs parallel to the y-axis from starty and ends at endy, inclusive.
             Value can be relative to the device size.
         :req_param endy: The end of y grid location of the wire. Value can be relative to the device size.
         :req_param x: The location of the spine with respect to the x-axis. Value can be relative to the device size.
-        :opt_param repeatx: The horizontal repeat factor of the spine along the device. Value can be relative to the device size.
-        :opt_param repeaty: The vertical repeat factor of the spine along the device. Value can be relative to the device size.
+        :opt_param repeatx: The horizontal repeat factor of the spine along the device. Value can be relative to the device size. **Default:** ``W`` (device width, i.e. the spine is not repeated).
+        :opt_param repeaty: The vertical repeat factor of the spine along the device. Value can be relative to the device size. **Default:** ``H`` (device height).
+        :opt_param endx:
+            Upper bound, in the spine's own repeat (``repeatx``) direction, on how far the spine is stamped out across the device.
+            Lets a spine repeat within only part of the device (e.g. one clock quadrant) instead of always spanning the full device width.
+            Value can be relative to the device size.
+            **Default:** ``W`` (i.e. repeat all the way to the device edge).
 
     The provided example clock network (:ref:`clock_arch_example`) defines two spines, and neither repeats as each spans the entire height of the device and is locally at the horizontal midpoint of the device.
 
-    .. arch:tag:: <rib metal_layer="string" y="expr" startx="expr" endx="expr" repeatx="expr" repeaty="expr"/>
+    .. arch:tag:: <rib metal_layer="string" y="expr" startx="expr" endx="expr" repeatx="expr" repeaty="expr" endy="expr"/>
 
         :req_param metal_layer: A referenced metal layer that sets the unit resistance and capacitance of the distribution wire over the length of the wire.
         :req_param startx:
@@ -2376,22 +2643,27 @@ The high-level start tag for a clock network is as follows:
             Value can be relative to the device size.
         :req_param endx: The end of x grid location of the wire. Value can be relative to the device size.
         :req_param y: The location of the rib with respect to the y-axis. Value can be relative to the device size.
-        :opt_param repeatx: The horizontal repeat factor of the rib along the device. Value can be relative to the device size.
-        :opt_param repeaty: The vertical repeat factor of the rib along the device. Value can be relative to the device size.
+        :opt_param repeatx: The horizontal repeat factor of the rib along the device. Value can be relative to the device size. **Default:** ``W`` (device width).
+        :opt_param repeaty: The vertical repeat factor of the rib along the device. Value can be relative to the device size. **Default:** ``H`` (device height, i.e. the rib is not repeated).
+        :opt_param endy:
+            Upper bound, in the rib's own repeat (``repeaty``) direction, on how far the rib is stamped out across the device.
+            Lets a rib repeat within only part of the device (e.g. one clock quadrant) instead of always spanning the full device height.
+            Value can be relative to the device size.
+            **Default:** ``H`` (i.e. repeat all the way to the device edge).
 
     Along each spine and rib is a group of switch points.
     Switch points are used to describe drive or tap locations along the clock distribution wire, and are enclosed in the relevant ``<rib>`` or ``<spine>`` tags:
 
-    .. arch:tag:: <switch_point type="{drive | tap}" name="string" yoffset="expr" xoffset="expr" xinc="expr" yinc="expr" buffer="string">
+    .. arch:tag:: <switch_point type="{drive | tap}" name="string" yoffset="expr" xoffset="expr" xincr="expr" yincr="expr" switch_name="string">
 
         :req_param type:
             * ``drive`` -- Drive points are where the clock distribution wire can be driven by a routing switch or buffer.
             * ``tap`` --  Tap points are where it can drive a routing switch or buffer to send a signal to a different ``clock_network`` or logicblock.
         :opt_param xoffset: (Only for ``rib`` network) Offset from the ``startx`` of a rib network.
         :opt_param yoffset: (Only for ``spine`` network) Offset from the ``starty`` of a spine network.
-        :opt_param xinc: (Only for rib ``tap`` points) Describes the repeat factor of a series of evenly spaced tap points.
-        :opt_param yinc: (Only for spine ``tap`` points) Describes the repeat factor of a series of evenly spaced tap points.
-        :req_param buffer:
+        :opt_param xincr: (Only for rib ``tap`` points) Repeats this tap point every ``xincr`` grid columns along the rib, instead of at just one location. **Default:** ``0`` (no repeat, i.e. a single tap).
+        :opt_param yincr: (Only for spine ``tap`` points) Repeats this tap point every ``yincr`` grid rows along the spine, instead of at just one location. **Default:** ``0`` (no repeat, i.e. a single tap).
+        :req_param switch_name:
             (Required only for ``drive`` points) A reference to a pre-defined routing switch; specified by ``<switch>`` tag, see Section :ref:`arch_switches`.
             This switch will be used at the drive point.
             The clock architecture generator uses two of these buffers to drive the two portions of this ``clock_network`` wire when it is split at the drive point, see Figures :numref:`rib_visual` and :numref:`spine_visual`.
@@ -2399,6 +2671,94 @@ The high-level start tag for a clock network is as follows:
         .. note::
 
             A single ``<switch_point>`` specification may define a *set* of tap points (``type="tap"``, with either ``xincr`` or ``yincr``), or a single drive point (``type="drive"``)
+
+    .. _clock_switch_grid_format:
+
+    A ``<clock_switch_grid>`` describes a dedicated grid of clock switch boxes, stamped out every ``repeatx``/``repeaty`` grid locations.
+    Unlike ``<spine>``/``<rib>``, it is not a single wire: every switch box connects to its neighboring switch boxes' wires according to a configurable switch-block pattern, and drive/tap points (its own nested ``<switch_point>`` tag, distinct from the rib/spine ``<switch_point>`` above) are placed at specific ``(x, y)`` switch box locations rather than at an offset along a wire.
+
+    .. note::
+
+        A ``<clock_switch_grid>`` does not use the general routing fabric's ``<segmentlist>`` (:ref:`wire_segments_format`) at all: there is no explicit per-wire ``<segment>`` entry, and consequently no ``length``, ``freq``, ``Rmetal``/``Cmetal``, or ``<sb>``/``<cb>`` depopulation pattern to set for it.
+        Instead, each wire's span between switch boxes is implied by this tag's own ``repeatx``/``repeaty`` (the switch-box spacing, in grid tiles) and ``length`` (in switch-box *hops*, not tiles): a wire spans ``length`` * ``repeatx`` tiles horizontally, or ``length`` * ``repeaty`` tiles vertically.
+        A wire is fully populated along its span (unlike general routing, there is no partial ``<sb>``/``<cb>`` pattern), but wire-to-wire turns are only available at a wire's own endpoints, not at every switch box it merely passes through; see ``length`` below.
+        Likewise, wire resistance/capacitance come from the referenced ``metal_layer`` (scaled by the wire's tile span) rather than a per-segment ``Rmetal``/``Cmetal``.
+
+    The following example instantiates a single (``num_inst="1"``) clock switch grid named ``global_clk_switch_network``:
+
+    .. code-block:: xml
+
+        <clock_network name="global_clk_switch_network" num_inst="1">
+          <clock_switch_grid metal_layer="global_clk_switch_network" startx="0" starty="0" repeatx="1" repeaty="1" chan_w="4" switch_name="drive_buff" directionality="bidir">
+            <switch_point type="drive" name="drive" xoffset="0" yoffset="H/2" switch_name="drive_buff"/>
+            <switch_point type="tap" name="tap" xoffset="0" yoffset="0" xincr="1" yincr="1"/>
+          </clock_switch_grid>
+        </clock_network>
+
+    ``startx="0" starty="0"`` anchors the grid at the bottom-left of the device, and ``repeatx="1" repeaty="1"`` places a switch box at *every* grid tile, each with ``chan_w="4"`` tracks on its inter-switch-box wires.
+    Since neither ``switch_block_type`` nor ``length`` is given, every switch box uses the default ``full`` pattern (every incident wire connects to every other incident wire) and every wire spans exactly one switch-box pitch (one tile, since ``repeatx``/``repeaty`` are ``1``).
+    The single ``drive`` switch point sits at grid column ``0`` (``xoffset="0"``, relative to ``startx``), row ``H/2`` (the vertical middle of the device), this is the one location this clock network can be driven from, e.g. by a ``<tap from="ROUTING" to="global_clk_switch_network.drive" .../>`` in ``<clock_routing>``.
+    The ``tap`` switch point starts at ``(0, 0)`` and, because both ``xincr="1"`` and ``yincr="1"`` match the grid's own ``repeatx``/``repeaty``, repeats at *every* switch box in the grid, so any switch box can serve as a tap point out to another clock network or to block clock pins.
+
+    .. arch:tag:: <clock_switch_grid metal_layer="string" startx="expr" starty="expr" repeatx="expr" repeaty="expr" chan_w="expr" switch_name="string" switch_block_type="{full | subset | wilton | universal | custom}" length="expr" directionality="{bidir | unidir}">
+
+        :req_param metal_layer: A referenced metal layer that sets the unit resistance and capacitance of the wires between switch boxes.
+        :req_param startx: The x grid location of the first (bottom-left-most) switch box. Value can be relative to the device size.
+        :req_param starty: The y grid location of the first switch box. Value can be relative to the device size.
+        :opt_param repeatx: The horizontal spacing, in grid columns, between switch boxes. Value can be relative to the device size. **Default:** ``W`` (device width).
+        :opt_param repeaty: The vertical spacing, in grid rows, between switch boxes. Value can be relative to the device size. **Default:** ``H`` (device height).
+        :req_param chan_w: The number of tracks per inter-switch-box wire. Must be even when ``directionality="unidir"``.
+        :req_param switch_name: A reference to a pre-defined routing switch (see :ref:`arch_switches`) used for wire-to-wire connections within a switch box, and as the default drive/tap switch.
+        :opt_param switch_block_type:
+            How the wires incident to each switch box connect to one another.
+            ``full`` connects every incident wire to every other incident wire.
+            ``subset``, ``wilton``, and ``universal`` use the same built-in switch-block permutations as general routing (see :ref:`custom_switch_blocks`).
+            ``custom`` uses one or more ``<switch_pattern>`` sub-elements (below) to assign a (possibly different) pattern per switch box location.
+            **Default:** ``full``.
+        :opt_param length:
+            Wire length, in switch-box hops (not grid tiles), i.e. how many ``repeatx``/``repeaty`` pitches a wire spans before terminating at a switch box.
+            A value greater than ``1`` lets wires skip over intermediate switch boxes without a wire-to-wire turn being available there (a ``<switch_point>`` may still tap into such a wire mid-span).
+            **Default:** ``1`` (every wire spans exactly one switch-box pitch).
+        :req_param directionality:
+            ``bidir`` gives one RR node per track, enterable/exitable from either end.
+            ``unidir`` gives each track a single flow direction, alternating by track parity, like general routing's unidirectional segments; requires an even ``chan_w``.
+
+        .. arch:tag:: <switch_point type="{drive | tap}" name="string" xoffset="expr" yoffset="expr" xincr="expr" yincr="expr" switch_name="string">
+
+            :req_param type:
+                * ``drive`` -- A location where the clock switch grid can be driven by a routing switch or buffer.
+                * ``tap`` -- A location where the clock switch grid can drive a routing switch or buffer to send a signal elsewhere.
+            :req_param xoffset: X grid location of the switch point, relative to the switch grid's ``startx``.
+            :req_param yoffset: Y grid location of the switch point, relative to the switch grid's ``starty``.
+            :opt_param xincr: Repeats this tap point every ``xincr`` switch boxes in x, instead of at just one location. Only meaningful for ``tap`` points. **Default:** ``0`` (no repeat).
+            :opt_param yincr: Repeats this tap point every ``yincr`` switch boxes in y, instead of at just one location. Only meaningful for ``tap`` points. **Default:** ``0`` (no repeat).
+            :req_param switch_name: (Required only for ``drive`` points) A reference to a pre-defined routing switch (see :ref:`arch_switches`) used at the drive point.
+
+            .. note::
+
+                Unlike the rib/spine ``<switch_point>``, a location need not land exactly on a switch box: if exactly one of ``xoffset``/``yoffset`` is aligned to the switch-box lattice and the other falls strictly between two switch boxes, the point taps directly into the channel wire running between them instead of into a switch box hub.
+
+        .. arch:tag:: <switch_pattern name="string" type="{full | subset | wilton | universal | custom}" location="{everywhere | xy_specified}" x="expr" y="expr" startx="expr" endx="expr" repeatx="expr" incrx="expr" starty="expr" endy="expr" repeaty="expr" incry="expr">
+
+            Only used when the enclosing ``<clock_switch_grid>`` has ``switch_block_type="custom"``.
+            Each switch box is matched against the enclosing ``<clock_switch_grid>``'s ``<switch_pattern>`` children in the order they are listed; the first pattern whose ``location`` covers that switch box is used, so a catch-all ``location="everywhere"`` pattern (if desired) should be listed last.
+
+            :opt_param name: A name used only in error messages. **Default:** none.
+            :req_param type: Same meaning as the enclosing ``<clock_switch_grid>``'s ``switch_block_type``, but scoped to just the switch boxes this pattern matches. When ``custom``, a ``<switchfuncs>`` child (the same grammar used by general routing's ``<switchblock>``, see :ref:`custom_switch_blocks`) supplies the turn permutation.
+            :opt_param location:
+                ``everywhere`` matches every switch box.
+                ``xy_specified`` restricts this pattern to either a single ``(x, y)`` location or a rectangular region, using the same coordinate attributes as general routing's ``<switchblock_location type="XY_SPECIFIED">`` (see :ref:`custom_switch_blocks`).
+                **Default:** ``everywhere``.
+            :opt_param x: (Only meaningful when ``location="xy_specified"``) X coordinate of a single matched switch box. Leave unset (along with ``y``) to match a region instead. **Default:** unset.
+            :opt_param y: (Only meaningful when ``location="xy_specified"``) Y coordinate of a single matched switch box. **Default:** unset.
+            :opt_param startx: (Only meaningful when ``location="xy_specified"`` and ``x``/``y`` are unset) X coordinate of the first column of the matched region. **Default:** ``0``.
+            :opt_param endx: X coordinate of the last column of the matched region. **Default:** ``W-1``.
+            :opt_param repeatx: Horizontal repeat factor at which the region repeats across the grid. **Default:** ``0`` (the region does not repeat).
+            :opt_param incrx: Horizontal stride within the region; only every ``incrx``-th column of the region is matched. **Default:** ``1``.
+            :opt_param starty: Y coordinate of the first row of the matched region. **Default:** ``0``.
+            :opt_param endy: Y coordinate of the last row of the matched region. **Default:** ``H-1``.
+            :opt_param repeaty: Vertical repeat factor at which the region repeats across the grid. **Default:** ``0`` (the region does not repeat).
+            :opt_param incry: Vertical stride within the region; only every ``incry``-th row of the region is matched. **Default:** ``1``.
 
 Lastly the ``<clock_routing>`` element consists of a group of ``tap`` statements which separately describe the connectivity between clock-related routing resources (pin or wire).
 The tap element and its attribute sare as follows:
@@ -2409,7 +2769,8 @@ The tap element and its attribute sare as follows:
         The set of routing resources to make connections *from*.
         This can be either:
             * ``clock_name.tap_points_name``: A set of clock network ``tap``-type switchpoints. The format is clock network name, followed by the tap points name and delineated by a period (e.g. ``spine1.taps``), or
-            * ``ROUTING``: a special literal which references a connection from general inter-block routing (at a location specified by ``locationx`` and ``locationy`` parameters).
+            * ``ROUTING``: a special literal which references a connection from general inter-block routing (at a location specified by ``locationx`` and ``locationy`` parameters), or
+            * ``TILE.tile_name[hi:lo].port_name[hi:lo]``: a connection from a specific tile's port/pin range at the location specified by ``locationx``/``locationy`` (the ``[hi:lo]`` sub-tile/pin ranges are optional; omitting either uses the full range). Useful for driving a clock network from a dedicated block output pin (e.g. an IO pad) that has no general-purpose routing connection.
         Examples can be see in :ref:`clock_arch_example`.
     :req_param to:
         The set of routing resources to make connections *to*.
@@ -2421,11 +2782,11 @@ The tap element and its attribute sare as follows:
     :req_param fc_val:
         A decimal value between 0 and 1 representing the connection block flexibility between the connecting routing resources; a value of 0.5 for example means that only 50% of the switches necessary to connect all the matching tap and drive points would be implemented.
     :opt_param locationx:
-        (Required when using the special literal ``"ROUTING"``)
-        The x grid location of inter-block routing.
+        (Required when ``from`` is ``"ROUTING"`` or a ``TILE.*`` spec)
+        The x grid location of the inter-block routing or tile.
     :opt_param locationy:
-        (Required when using the special literal ``"ROUTING"``)
-        The y grid location of inter-block routing.
+        (Required when ``from`` is ``"ROUTING"`` or a ``TILE.*`` spec)
+        The y grid location of the inter-block routing or tile.
 
     .. note:: 
     
@@ -2435,6 +2796,10 @@ The tap element and its attribute sare as follows:
     .. note::
 
         ``locationx`` and ``locationy`` describe an (x,y) grid location where all the wires passing this location source the source the clock network connection depending on the ``fc_val``
+
+    .. note::
+
+        For a ``TILE.*`` ``from``, if the referenced pin is placed on more than one side of the tile (per the block's ``pinlocations``), a connection is made from the pin on *every* side it occupies, with no preference given to any particular side. This differs from general-purpose routing's convention, where a pin's side determines which adjacent switch block it connects to (e.g. a pin on a tile's left side connects through the switch block of the tile to its left, rather than the tile's own switch block); no such side preference applies when driving a clock network from a ``TILE.*`` tap.
 
 For more information you may wish to consult :cite:`mustafa_masc` which introduces the clock modeling language.
 
@@ -2478,6 +2843,9 @@ The ``<direct>`` tag and its contents are described below.
 
     Describes a dedicated connection between two complex block pins that skips general interconnect.
     This is useful for describing structures such as carry chains as well as adjacent neighbour connections.
+
+    A direct exists at every grid location where the driving tile has a tile of the receiving type at the given offset.
+    To remove its links across selected grid lines (e.g. clock-sector boundaries), use ``<direct_cut>`` in the layout (see :ref:`arch_direct_cut`).
 
     The ``from_side`` and ``to_side`` options can usually be left unspecified.
     However they can be used to explicitly control how direct connections to physically equivalent pins (which may appear on multiple sides) are handled.
@@ -2647,8 +3015,70 @@ The full format is documented below.
         * ``CORNER`` – only at the corner switch blocks (both x and y-directed channels terminate here)
         * ``FRINGE`` – same as PERIMETER but excludes corners
         * ``CORE`` – everywhere but the perimeter
+        * ``XY_SPECIFIED`` – only at one or more explicitly specified grid locations, rows/columns, or regions
 
     Sets the location on the FPGA where the connections described by this switch block will be instantiated.
+
+    **Explicitly specified locations** (``type="XY_SPECIFIED"``)
+
+    When the type is ``XY_SPECIFIED``, the switch block is instantiated only at the grid locations selected by the additional
+    coordinate attributes. All coordinate attributes are evaluated as formulas which may reference the variables ``W`` and ``H``,
+    denoting the device grid width and height respectively (e.g. ``endx="W-1"``).
+
+    .. note:: ``XY_SPECIFIED`` requires a fixed device layout (a named ``<fixed_layout>``); it is not supported with an ``auto`` layout, since the grid dimensions must be known when the architecture is parsed.
+
+    There are three ways to select locations:
+
+    #. **A single switch block** – specify both ``x`` and ``y``. The switch block is created only at grid location ``(x, y)``.
+
+    #. **An entire row or column** – specify one coordinate and set the other to ``-1`` for the entire row or column.
+
+        * ``x="C" y="-1"`` applies the switch block to the entire column at ``x = C`` (all rows).
+        * ``x="-1" y="R"`` applies the switch block to the entire row at ``y = R`` (all columns).
+
+    #. **A region** – specify one rectangular region (optionally repeating) with the attributes below.
+
+    :opt_param startx:
+        X coordinate of the first column of the region. Default: ``0``.
+
+    :opt_param endx:
+        X coordinate of the last column of the region. Default: ``W-1``.
+
+    :opt_param starty:
+        Y coordinate of the first row of the region. Default: ``0``.
+
+    :opt_param endy:
+        Y coordinate of the last row of the region. Default: ``H-1``.
+
+    :opt_param repeatx:
+        Horizontal repeat factor at which the region repeats across the grid. Default: ``0`` (the region does not repeat).
+
+    :opt_param repeaty:
+        Vertical repeat factor at which the region repeats across the grid. Default: ``0`` (the region does not repeat).
+
+    :opt_param incrx:
+        Horizontal stride within the region; only every ``incrx``-th column of the region receives the switch block. Default: ``1``.
+
+    :opt_param incry:
+        Vertical stride within the region; only every ``incry``-th row of the region receives the switch block. Default: ``1``.
+
+    .. note:: If either ``x`` or ``y`` is specified (i.e. not ``-1``), the region attributes are ignored.
+
+    The following examples all use ``type="XY_SPECIFIED"``:
+
+    .. code-block:: xml
+
+        <!-- A single switch block at grid location (4, 7) -->
+        <switchblock_location type="XY_SPECIFIED" x="4" y="7"/>
+
+        <!-- The entire column at x = 1 (all rows) -->
+        <switchblock_location type="XY_SPECIFIED" x="1" y="-1"/>
+
+        <!-- The entire row at y = 1 (all columns) -->
+        <switchblock_location type="XY_SPECIFIED" x="-1" y="1"/>
+
+        <!-- Columns 2, 5, 8, ... (a one-column-wide region repeating every 3 columns), for all rows -->
+        <switchblock_location type="XY_SPECIFIED" startx="2" endx="2" repeatx="3"/>
 
 .. arch:tag:: <switchfuncs>
 
@@ -2702,7 +3132,7 @@ The full format is documented below.
             .. figure:: wireconn_num_conns_type_from.*
                 :width: 100%
 
-        * ``to`` -- The number of switchblock edges equal to the 'to' set size size.
+        * ``to`` -- The number of switchblock edges equal to the 'to' set size.
 
             This ensures that each element of the 'to' set is connected to precisely one element of the 'from' set.
             However it may leave some elements of the 'from' set either multiply-connected or disconnected.
@@ -2845,7 +3275,7 @@ The full format is documented below.
         <wireconn num_conns_type="to"/>
             <from type="L4" switchpoint="0,1,2,3"/>
             <from type="L16" switchpoint="0,4,8,12"/>
-            <to type="L4" switchpoint="0/>
+            <to type="L4" switchpoint="0"/>
         </wireconn>
 
     This specifies that the 'from' set is the union of L4 switchpoints 0, 1, 2 and 3; and L16 switchpoints 0, 4, 8 and 12.
@@ -2867,7 +3297,13 @@ The number of additional wires or muxes created by scatter-gather specifications
     Overview of how scatter-gather patterns work. First, connections from a switchblock location are selected according to the specification.
     These selected connection are then muxed and passed through the scatter-gather node, which is typically a wire segment. The scatter-gather node then fans out or scatters in another switchblock location.
 
-When instantiated, a scatter-gather pattern gathers connections from a switchblock and passes the connection through a multiplexer and the scatter-gather node which is typically a wire segment, then scatters or fans out somewhere else in the device. These patterns can be used to define 3D switchblocks. An example is shown below:
+When instantiated, a scatter-gather pattern gathers connections from a switchblock and passes the connection through a multiplexer and the scatter-gather node which is typically a wire segment, then scatters or fans out somewhere else in the device. These patterns can be used to define 3D switchblocks.
+
+.. note:: For inter-layer scatter-gather links (``z_offset`` != 0), VPR skips instantiation when either the gather or scatter endpoint has a short switchblock type (``horizontal_short``, ``vertical_short``, or ``straight_short``).
+    This models regions such as TSV holes reserved for power delivery, where inter-layer connectivity is not feasible.
+    As a result, some scatter-gather links specified by ``<sg_location>`` tags are ignored at those grid locations even though they match the specified region.
+
+An example is shown below:
 
     .. code-block:: xml
 
@@ -2876,30 +3312,30 @@ When instantiated, a scatter-gather pattern gathers connections from a switchblo
                 <gather>
                     <!-- Gather 30 connections from the 0, 4, 8 or 12 position of L16 wires of all four sides of a switchblock location -->
                     <wireconn num_conns="30" from_type="L16" from_switchpoint="0,12,8,4" side="rltb"/> 
-                <gather/>
+                </gather>
 
                 <scatter>
                     <!-- Scatter 30 connections to the starting position of L16 wires of all four sides of a switchblock location -->
                     <wireconn num_conns="30" to_type="L16" to_switchpoint="0" side="rtlb"/>
-                <scatter/>
+                </scatter>
                 
                 <sg_link_list>
                     <!-- Link going up one layer, using the '3D_SB_MUX' multiplexer to gather connections from the bottom layer and using the 'TSV' node/wire to move up one layer -->
                     <sg_link name="L_UP" z_offset="1" x_offset="0" y_offset="0" mux="3D_SB_MUX" seg_type="TSV"/> 
                     <!-- Same as above but moving one layer down -->
                     <sg_link name="L_DOWN" z_offset="-1" mux="3D_SB_MUX" seg_type="TSV"/>
-                <sg_link_list/>
+                </sg_link_list>
                 
                 <!-- Instantiate 10 'L_UP' sg_links per switchblock location everywhere on the device -->
                 <sg_location type="EVERYWHERE" num="10" sg_link="L_UP"/>
                 <!-- Instantiate 10 'L_DOWN' sg_links per switchblock location everywhere on the device -->
                 <sg_location type="EVERYWHERE" num="10" sg_link="L_DOWN"/>
-            <sg_pattern/>
+            </sg_pattern>
 
             <sg_pattern name="interposer_conn_sg" type="bidir">
                 ... <!-- Another scatter-gather pattern specification -->
-            <sg_pattern/>
-        <scatter_gather_list/>
+            </sg_pattern>
+        </scatter_gather_list>
 
 .. arch:tag:: <sg_pattern name="string" type={unidir|bidir}>
 
@@ -3203,7 +3639,7 @@ In the tileable architecture file, you may define additional attributes for each
 
   <direct_connection>
     <direct name="string" circuit_model_name="string" interconnection_type="string" x_dir="string" y_dir="string"/>
-  </directlist>
+  </direct_connection>
 
 .. note:: these options are optional. However, if ``interconnection_type`` is set to ``inter_column`` or ``inter_row``, then ``x_dir`` and ``y_dir`` are required.
 
@@ -3357,4 +3793,3 @@ VIB Architecture
 ~~~~~~~~~~~~~~~~
 
 .. include:: VIB.rst
-

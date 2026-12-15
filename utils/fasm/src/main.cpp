@@ -6,7 +6,6 @@
 using namespace std;
 
 #include "vtr_error.h"
-#include "vtr_memory.h"
 #include "vtr_log.h"
 
 #include "tatum/error.hpp"
@@ -16,9 +15,6 @@ using namespace std;
 #include "vpr_signal_handler.h"
 
 #include "globals.h"
-
-#include "net_delay.h"
-#include "RoutingDelayCalculator.h"
 
 #include "fasm.h"
 
@@ -90,8 +86,7 @@ int main(int argc, const char **argv) {
             if(is_flat) {
                 sync_netlists_to_routing_flat();
             } else {
-                sync_netlists_to_routing((const Netlist<>&) g_vpr_ctx.clustering().clb_nlist,
-                                         g_vpr_ctx.device(),
+                sync_netlists_to_routing(g_vpr_ctx.device(),
                                          g_vpr_ctx.mutable_atom(),
                                          g_vpr_ctx.mutable_clustering(),
                                          g_vpr_ctx.placement(),

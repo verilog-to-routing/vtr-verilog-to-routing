@@ -18,7 +18,6 @@ from .util import (
     get_active_run_dir,
     get_next_run_dir,
     verify_file,
-    pretty_print_table,
     find_task_dir,
     RunDir,
 )
@@ -26,6 +25,7 @@ from .log_parse import (
     determine_lut_size,
     determine_min_w,
     determine_memory_addr_width,
+    graphics_exit_requested,
     load_parse_patterns,
     load_pass_requirements,
     load_parse_results,
@@ -38,6 +38,7 @@ from .vpr import run, run_relax_w, cmp_full_vs_incr_sta, run_second_time
 from .odin import run
 from .parmys import run
 from .parmys import YOSYS_PARSERS
+from .mosaic import run
 from .ace import run
 from .error import *
 from .flow import run, VtrStage

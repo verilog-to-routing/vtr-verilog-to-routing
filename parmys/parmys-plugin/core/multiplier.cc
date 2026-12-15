@@ -549,7 +549,7 @@ void find_hard_multipliers()
     min_mult = configuration.min_hard_multiplier;
     for (LogicalModelId model_id : Arch.models.user_models()) {
         hard_multipliers = &Arch.models.get_model(model_id);
-        if (strcmp(hard_multipliers->name, "multiply") == 0) {
+        if (hard_multipliers->name == "multiply") {
             init_mult_distribution();
             return;
         } else {
@@ -1027,21 +1027,21 @@ void split_multiplier(nnode_t *node, int a0, int b0, int a1, int b1, netlist_t *
         }
     } else {
         /* Expounding upon the description for the method in this function.
-        if we have two numbers A and B and we have a hardware multiplier of size a0xb0,
-        we can split them into two parts:
-        A = A1 << a0 + A0
-        B = B1 << b0 + B0
-        where A1 and B1 are the high bits of A and B, and A0 and B0 are the low bits.
-        Note that len(A0) = a0 and len(B0) = b0 by definition.
-        The multiplication of A and B can be expressed as:
-        A * B = (A1 << a0 + A0) * (B1 << b0 + B0)
-              = {A1 * B1 << (a0 + b0)} + {(A1 * B0) << a0 + (A0 * B1) << b0} + {A0 * B0}
-        we define split the editions up like so:
-        addsmall = (A1 * B0) << a0 + (A0 * B1) << b0 // can have carry
-        addsmall2 = (A1 * B1 << (a0 + b0)) + (A0 * B0) // Will not have carry
-        addbig = addsmall + addsmall2
-        This is a slightly modified version of the Karatsuba algorithm.
-        */
+         * if we have two numbers A and B and we have a hardware multiplier of size a0xb0,
+         * we can split them into two parts:
+         * A = A1 << a0 + A0
+         * B = B1 << b0 + B0
+         * where A1 and B1 are the high bits of A and B, and A0 and B0 are the low bits.
+         * Note that len(A0) = a0 and len(B0) = b0 by definition.
+         * The multiplication of A and B can be expressed as:
+         * A * B = (A1 << a0 + A0) * (B1 << b0 + B0)
+         * = {A1 * B1 << (a0 + b0)} + {(A1 * B0) << a0 + (A0 * B1) << b0} + {A0 * B0}
+         * we define split the editions up like so:
+         * addsmall = (A1 * B0) << a0 + (A0 * B1) << b0 // can have carry
+         * addsmall2 = (A1 * B1 << (a0 + b0)) + (A0 * B0) // Will not have carry
+         * addbig = addsmall + addsmall2
+         * This is a slightly modified version of the Karatsuba algorithm.
+         */
         /////////////// Addsmall /////////////////////
         addsmall = allocate_nnode(node->loc);
         addsmall->name = (char *)vtr::malloc(strlen(node->name) + 6);
@@ -1308,10 +1308,10 @@ void pad_multiplier(nnode_t *node, netlist_t *netlist)
     diffout = hard_multipliers->outputs->size - sizeout;
 
     if (configuration.split_hard_multiplier == 1) {
-        t_linked_vptr *plist = hard_multipliers->pb_types;
-        while ((diffa + diffb) && plist) {
-            t_pb_type *physical = (t_pb_type *)(plist->data_vptr);
-            plist = plist->next;
+        for (const t_pb_type *physical : hard_multipliers->pb_types) {
+            if (diffa + diffb == 0) {
+                break;
+            }
             testa = physical->ports[0].num_pins;
             testb = physical->ports[1].num_pins;
             if ((testa >= sizea) && (testb >= sizeb) && ((testa - sizea + testb - sizeb) < (diffa + diffb))) {

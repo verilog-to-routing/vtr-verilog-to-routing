@@ -32,13 +32,17 @@ concurrency:
 env:
   # default compiler for all non-compatibility tests
   MATRIX_EVAL: "CC=gcc-13 && CXX=g++-13"
+  # install_apt_packages.sh installs the apt packages. Jobs that build the GUI
+  # additionally run dev/ensure_qt6_sdk.sh to provision a Qt6 SDK (>= the
+  # supported floor). CMake discovers Qt and bakes its location into the
+  # binaries, so no CMAKE_PREFIX_PATH or runtime Qt env is needed anywhere.
 
 jobs:
   BuildVTR:
     name: 'B: Building VTR Release'
     runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         submodules: 'true'
 
@@ -49,9 +53,10 @@ jobs:
     - name: Install dependencies
       run: ./install_apt_packages.sh
 
-    - uses: hendrikmuhs/ccache-action@v1.2
+    - uses: hendrikmuhs/ccache-action@v1.2.24
       with:
         key: ${{ github.job }}
+        save: ${{ github.ref == 'refs/heads/master' }}
 
     - name: Build
       env:
@@ -62,10 +67,14 @@ jobs:
         export PATH="/usr/lib/ccache:/usr/local/opt/ccache/libexec:$PATH"
         make -j${{ steps.cpu-cores.outputs.count}}
 
+    # Here we pack the build to store it as a build artifact. We exclude specific files
+    # to keep the build artifact reasonably low (to speed up file download times in the
+    # CI). Beyond the executables, some files need to be kept such as CTestTestFile.cmake
+    # files which are used by the unit tests CI run.
     - name: Pack Build
       shell: bash
       run: |
-        tar -czvf build.tar.gz --exclude='CMakeFiles' --exclude='*.a' --exclude='*.cmake' build/
+        tar -czvf build.tar.gz --exclude='CMakeFiles' --exclude='*.a' --exclude='cmake_install.cmake' build/
 
     - name: Store Build Artifact
       uses: actions/upload-artifact@v7
@@ -79,7 +88,7 @@ jobs:
     name: 'B: Building VTR Release With Odin'
     runs-on: ubuntu-24.04
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         submodules: 'true'
 
@@ -96,9 +105,10 @@ jobs:
         sudo apt-get update
         sudo apt-get install qtbase5-dev
 
-    - uses: hendrikmuhs/ccache-action@v1.2
+    - uses: hendrikmuhs/ccache-action@v1.2.24
       with:
         key: ${{ github.job }}
+        save: ${{ github.ref == 'refs/heads/master' }}
 
     - name: Build
       env:
@@ -109,10 +119,11 @@ jobs:
         export PATH="/usr/lib/ccache:/usr/local/opt/ccache/libexec:$PATH"
         make -j${{ steps.cpu-cores.outputs.count}}
 
+    # We pack the build similar to the default release build.
     - name: Pack Build
       shell: bash
       run: |
-        tar -czvf build.tar.gz --exclude='CMakeFiles' --exclude='*.a' --exclude='*.cmake' build/
+        tar -czvf build.tar.gz --exclude='CMakeFiles' --exclude='*.a' --exclude='cmake_install.cmake' build/
 
     - name: Store Build Artifact
       uses: actions/upload-artifact@v7
@@ -133,7 +144,7 @@ jobs:
     name: 'F: ${{ matrix.name }}'
     steps:
 
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         submodules: ${{ matrix.with_submodules }}
       # NOTE: We usually do not need sub-modules. We do not check sub-modules
@@ -153,7 +164,7 @@ jobs:
     #       Ubuntu 24.04 (3.12.3); however that version has some linting errors.
     #         - The version of Pylint in requirements.txt is not compatible with
     #           python version 3.12.3. Pylint needs to be updated to move to this version.
-    - uses: actions/setup-python@v6
+    - uses: actions/setup-python@v7
       if: ${{ matrix.with_python == 'yes' }}
       with:
         python-version: 3.10.10
@@ -183,11 +194,11 @@ jobs:
     name: 'Verify Test Suites'
     steps:
 
-    - uses: actions/setup-python@v6
+    - uses: actions/setup-python@v7
       with:
         python-version: 3.12.3
 
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       # NOTE: We do not need sub-modules. This only verifies the tests, does not run them.
 
     - name: 'Run test suite verification'
@@ -203,7 +214,7 @@ jobs:
     needs: [BuildVTR]
     steps:
 
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         submodules: 'true'
 
@@ -230,6 +241,212 @@ jobs:
         make test -j${{ steps.cpu-cores.outputs.count }}
 
 
+  # GUITests — Plan §7.9 — runs the full GUI test pyramid on ubuntu-24.04.
+  # Builds with -DVPR_USE_EZGL=on so the local and CI command lines match:
+  #
+  #     make CMAKE_PARAMS="-DVPR_USE_EZGL=on" gui-tests
+  GUITests:
+    name: 'T: GUI Tests (Layers 1+3+4+5)'
+    runs-on: ubuntu-24.04
+    steps:
+
+    - uses: actions/checkout@v7
+      with:
+        submodules: 'true'
+
+    - name: Get number of CPU cores
+      uses: SimenB/github-actions-cpu-cores@v3
+      id: cpu-cores
+
+    - uses: actions/setup-python@v7
+      with:
+        python-version: 3.12.3
+
+    - name: Install dependencies
+      run: ./install_apt_packages.sh
+
+    # Cache the repo-local Qt6 SDK so aqt only downloads it on a cache miss
+    # (first run / when ensure_qt6_sdk.sh changes). On a hit, the next step is a
+    # near-instant no-op thanks to the script's idempotency check.
+    - name: Cache Qt6 SDK
+      uses: actions/cache@v6
+      with:
+        path: qt6
+        key: qt6-sdk-${{ runner.os }}-${{ hashFiles('dev/ensure_qt6_sdk.sh') }}
+
+    - name: Provision Qt6 SDK (>=6.9.3)
+      run: ./dev/ensure_qt6_sdk.sh
+
+    - name: Install GUI test dependencies
+      run: ./dev/install_gui_test_deps.sh
+
+    - uses: hendrikmuhs/ccache-action@v1.2.24
+      with:
+        key: ${{ github.job }}
+        save: ${{ github.ref == 'refs/heads/master' }}
+
+    # Plan §7.9 #4 — local and CI command lines identical. Top-level
+    # Makefile forwards `gui-tests` to the cmake-generated build dir.
+    - name: Build GUI test binaries
+      env:
+        BUILD_TYPE: release
+      run: |
+        export PATH="/usr/lib/ccache:/usr/local/opt/ccache/libexec:$PATH"
+        make CMAKE_PARAMS="-DVPR_USE_EZGL=on" -j${{ steps.cpu-cores.outputs.count }}
+
+    # Drives all four registered GUI ctest entries:
+    #   Layer 1 — test_vpr_gui_smoke      (headless P&R smoke, --disp off)
+    #   Layer 3 — test_vpr_gui            (Catch2 widget tree + S8 unit tests)
+    #   Layer 4 — test_vpr_gui_interactive (S6 mouse/key dispatch)
+    #   Layer 5 — test_vpr_gui_visual     (SSIM compare vs goldens)
+    - name: Run GUI Test Layers 1 + 3 + 4 + 5
+      run: make CMAKE_PARAMS="-DVPR_USE_EZGL=on" gui-tests
+
+    # Plan §8.2 PR-merge exit criterion: `./run_reg_test.py vtr_reg_gui`
+    # must be green. Reuses the EZGL build above (vpr binary already
+    # produced) and exercises the four gui_* tasks defined under
+    # vtr_flow/tasks/regression_tests/vtr_reg_gui/.
+    - name: Run vtr_reg_gui regression suite
+      run: |
+        # run_reg_test.py needs the flow harness Python deps (prettytable,
+        # pandas, lxml, ...); install them into the setup-python environment.
+        pip install -r requirements.txt
+        ./run_reg_test.py vtr_reg_gui -show_failures
+
+    - name: Upload failure logs
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: gui-tests-failure-logs
+        path: |
+          build/vpr/test/gui/Testing/Temporary/
+          /tmp/tmp.*
+        if-no-files-found: ignore
+        retention-days: 7
+
+
+  # GUICoverage — Plan §7.9 #5 — Linux-only (gcov toolchain stable on
+  # Ubuntu; macOS uses xcrun llvm-cov gcov and isn't a stable CI target
+  # for coverage yet). Runs the same `make gui-coverage` target the
+  # local flow uses; the wrapper script swallows DEF-010 (visual
+  # regression) so gcovr always emits its report and the regression
+  # gate (35 % line / 22 % branch — see DEF-014) is what gates this job.
+  #
+  # DISABLED (if: false): this job is a separate debug + coverage-instrumented
+  # full rebuild of VTR in its own build tree (no ccache reuse from the release
+  # legs), so it takes ~1 hour per run — by far the most expensive job here for
+  # the weakest signal (a coarse coverage floor set below an already-low
+  # baseline). It is not upstream and nothing depends on it; the GUI is still
+  # functionally exercised by the GUITests job. To conserve CI resources we
+  # disable it rather than delete it. The `gui-coverage` make target remains for
+  # local/on-demand runs:
+  #   make CMAKE_PARAMS="-DVPR_USE_EZGL=on -DVTR_ENABLE_COVERAGE=on" gui-coverage
+  # Re-enable here (or move to the nightly workflow) if a per-PR coverage gate is
+  # wanted again.
+  GUICoverage:
+    name: 'T: GUI Coverage (Linux, gcovr regression gate)'
+    if: false
+    runs-on: ubuntu-24.04
+    needs: [GUITests]
+    steps:
+
+    - uses: actions/checkout@v7
+      with:
+        submodules: 'true'
+
+    - name: Get number of CPU cores
+      uses: SimenB/github-actions-cpu-cores@v3
+      id: cpu-cores
+
+    - uses: actions/setup-python@v7
+      with:
+        python-version: 3.12.3
+
+    - name: Install dependencies
+      run: ./install_apt_packages.sh
+
+    # Cache the repo-local Qt6 SDK so aqt only downloads it on a cache miss
+    # (first run / when ensure_qt6_sdk.sh changes). On a hit, the next step is a
+    # near-instant no-op thanks to the script's idempotency check.
+    - name: Cache Qt6 SDK
+      uses: actions/cache@v6
+      with:
+        path: qt6
+        key: qt6-sdk-${{ runner.os }}-${{ hashFiles('dev/ensure_qt6_sdk.sh') }}
+
+    - name: Provision Qt6 SDK (>=6.9.3)
+      run: ./dev/ensure_qt6_sdk.sh
+
+    - name: Install GUI test dependencies
+      run: ./dev/install_gui_test_deps.sh
+
+    - uses: hendrikmuhs/ccache-action@v1.2.24
+      with:
+        key: ${{ github.job }}
+        save: ${{ github.ref == 'refs/heads/master' }}
+
+    # Coverage build is debug + -ftest-coverage and produces ~25-30 GB
+    # of .o/.gcno objects + final exes. The hosted runner image ships
+    # with only ~14 GB free on /, which is consumed before the final
+    # link of test_vpr_gui (observed: 'No space left on device' during
+    # ld). Free the unused tooling that ships with the image — Android
+    # SDK / .NET / Haskell / CodeQL / Swap together account for >20 GB.
+    - name: Free runner disk space
+      run: |
+        sudo rm -rf /usr/share/dotnet \
+                    /usr/local/lib/android \
+                    /opt/ghc \
+                    /opt/hostedtoolcache/CodeQL \
+                    /usr/local/share/boost \
+                    "$AGENT_TOOLSDIRECTORY/CodeQL" \
+                    /opt/microsoft || true
+        sudo apt-get -y autoremove --purge azure-cli google-chrome-stable \
+                                            firefox powershell mono-devel \
+                                            'temurin-*-jdk' 'mongodb-*' || true
+        sudo apt-get clean
+        df -h /
+
+    # Coverage build — separate build/ tree so it does not poison
+    # ccache for the release legs.
+    - name: Build with coverage instrumentation
+      env:
+        BUILD_TYPE: debug
+      run: |
+        export PATH="/usr/lib/ccache:/usr/local/opt/ccache/libexec:$PATH"
+        make CMAKE_PARAMS="-DVPR_USE_EZGL=on -DVTR_ENABLE_COVERAGE=on" \
+             -j${{ steps.cpu-cores.outputs.count }}
+
+    - name: Run gui-coverage target (gcovr regression gate)
+      run: make CMAKE_PARAMS="-DVPR_USE_EZGL=on -DVTR_ENABLE_COVERAGE=on" gui-coverage
+
+    - name: Upload coverage HTML artifact
+      uses: actions/upload-artifact@v7
+      with:
+        name: gui-coverage-html
+        path: build/coverage_gui.html
+        if-no-files-found: error
+        retention-days: 30
+
+    - name: Upload coverage XML to Codecov
+      uses: codecov/codecov-action@v7
+      with:
+        files: build/coverage_gui.xml
+        flags: gui
+        fail_ci_if_error: false
+      continue-on-error: true
+
+    - name: Upload coverage failure logs
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: gui-coverage-failure-logs
+        path: |
+          build/coverage_gui.txt
+          build/vpr/test/gui/Testing/Temporary/
+        if-no-files-found: ignore
+        retention-days: 7
+
+
   # This test builds different variations of VTR (with different CMake Params)
   # and ensures that they can run the basic regression tests. This also ensures
   # that these build variations are warning clean.
@@ -242,11 +459,11 @@ jobs:
       COMMON_CMAKE_PARAMS: '-DCMAKE_COMPILE_WARNING_AS_ERROR=on -DVTR_IPO_BUILD=off'
     steps:
 
-    - uses: actions/setup-python@v6
+    - uses: actions/setup-python@v7
       with:
         python-version: 3.12.3
 
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         submodules: 'true'
 
@@ -262,15 +479,28 @@ jobs:
         pip install -r requirements.txt
 
     - name: 'ccache'
-      uses: hendrikmuhs/ccache-action@v1.2
+      uses: hendrikmuhs/ccache-action@v1.2.24
       with:
         key: ${{ github.job }}
+        save: ${{ github.ref == 'refs/heads/master' }}
 
     - name: 'Test with VTR_ASSERT_LEVEL 4'
       timeout-minutes: 120
       if: success() || failure()
       env:
         CMAKE_PARAMS: "${{ env.COMMON_CMAKE_PARAMS }} -DVTR_ASSERT_LEVEL=4"
+        NUM_PROC: ${{ steps.cpu-cores.outputs.count }}
+      run: |
+        rm -f build/CMakeCache.txt
+        export PATH="/usr/lib/ccache:/usr/local/opt/ccache/libexec:$PATH"
+        make -j${{ steps.cpu-cores.outputs.count}}
+        ./run_reg_test.py vtr_reg_basic -show_failures -j${{ steps.cpu-cores.outputs.count}}
+
+    - name: 'Test with VTR_ASSERT_LEVEL 0'
+      timeout-minutes: 120
+      if: success() || failure()
+      env:
+        CMAKE_PARAMS: "${{ env.COMMON_CMAKE_PARAMS }} -DVTR_ASSERT_LEVEL=0"
         NUM_PROC: ${{ steps.cpu-cores.outputs.count }}
       run: |
         rm -f build/CMakeCache.txt
@@ -371,16 +601,21 @@ jobs:
             name: 'Valgrind Memory',
             suite: 'vtr_reg_valgrind_small',
             extra_pkgs: 'valgrind'
+          },
+          {
+            name: 'Functional Simulation',
+            suite: 'vtr_reg_func_sim',
+            extra_pkgs: 'verilator'
           }
         ]
     name: 'R: ${{ matrix.name }}'
     steps:
 
-    - uses: actions/setup-python@v6
+    - uses: actions/setup-python@v7
       with:
         python-version: 3.12.3
 
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         submodules: 'true'
 
@@ -464,11 +699,11 @@ jobs:
     name: 'R: ${{ matrix.name }}'
     steps:
 
-    - uses: actions/setup-python@v6
+    - uses: actions/setup-python@v7
       with:
         python-version: 3.12.3
 
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         submodules: 'true'
 
@@ -526,6 +761,97 @@ jobs:
           vtr_flow/**/parse_results*.txt
 
 
+  RegressionWithMosaic:
+    runs-on: ubuntu-24.04
+    needs: [BuildVTR]
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [
+          {
+            name: 'Mosaic_regression',
+            suite: 'vtr_reg_basic_mosaic',
+            extra_pkgs: 'verilator'
+          }
+        ]
+    name: 'R: ${{ matrix.name }}'
+    steps:
+
+    - uses: actions/setup-python@v7
+      with:
+        python-version: 3.12.3
+
+    - uses: actions/checkout@v7
+      with:
+        submodules: 'true'
+
+    - name: Get number of CPU cores
+      uses: SimenB/github-actions-cpu-cores@v3
+      id: cpu-cores
+
+    - name: Install dependencies
+      run: ./install_apt_packages.sh
+
+    - name: Install Extra Dependencies
+      if: ${{ matrix.extra_pkgs != '' }}
+      run: |
+        sudo apt update
+        sudo apt install -y ${{ matrix.extra_pkgs }}
+
+    - name: Install Python Requirements
+      run: |
+        pip install -r requirements.txt
+
+    - name: Download Build Artifact
+      uses: actions/download-artifact@v8
+      with:
+        name: build-release.tar.gz
+
+    - name: Unpack Build
+      shell: bash
+      run: |
+        tar -xvzf build.tar.gz
+
+    - name: Test
+      timeout-minutes: 60
+      run: |
+        ./run_reg_test.py ${{ matrix.suite }} -show_failures -j${{ steps.cpu-cores.outputs.count}}
+
+    - name: Require mosaic verilator-check pass
+      timeout-minutes: 5
+      run: |
+        python3 mosaic/scripts/verify_regression_vcheck.py --suite ${{ matrix.suite }}
+
+    - name: Compare Parmys and Mosaic hardblock BLIF models
+      timeout-minutes: 20
+      run: |
+        python3 mosaic/scripts/compare_frontend_blif_models.py --run \
+          --circuit vtr_flow/benchmarks/verilog/diffeq1.v \
+          --arch vtr_flow/arch/timing/k6_frac_N10_frac_chain_mem32K_40nm.xml \
+          --work-dir mosaic_blif_model_compare
+
+    - name: Upload regression run files
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{matrix.name}}_run_files
+        path: |
+          vtr_flow/**/*.out
+          # vtr_flow/**/*.blif  # Removed since it was taking too much space and was hardly used.
+          vtr_flow/**/*.p
+          vtr_flow/**/*.net
+          vtr_flow/**/*.r
+
+    - name: Upload regression results
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{matrix.name}}_results
+        path: |
+          vtr_flow/**/*.log
+          vtr_flow/**/parse_results*.txt
+
+
   Sanitized:
     runs-on: ubuntu-24.04
     strategy:
@@ -534,7 +860,7 @@ jobs:
         include: [
           {
             name: 'Basic',
-            params: '-DVTR_ASSERT_LEVEL=3 -DVTR_ENABLE_SANITIZE=on -DVTR_IPO_BUILD=off -DWITH_BLIFEXPLORER=on -DWITH_PARMYS=OFF -DWITH_ODIN=on',
+            params: '-DVTR_ASSERT_LEVEL=3 -DVTR_ENABLE_SANITIZE=on -DVTR_IPO_BUILD=off -DWITH_BLIFEXPLORER=on -DWITH_PARMYS=OFF -DWITH_MOSAIC=OFF -DWITH_ODIN=on',
             suite: 'vtr_reg_basic_odin'
           }
           #- { name: 'Strong', suite: 'vtr_reg_strong' } # SKIP Too long to run on GitHub Actions (max 6h)
@@ -544,10 +870,10 @@ jobs:
     name: 'S: ${{ matrix.name }}'
     steps:
 
-    - uses: actions/setup-python@v6
+    - uses: actions/setup-python@v7
       with:
         python-version: 3.12.3
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         submodules: 'true'
 
@@ -562,9 +888,10 @@ jobs:
       run: |
         pip install -r requirements.txt
 
-    - uses: hendrikmuhs/ccache-action@v1.2
+    - uses: hendrikmuhs/ccache-action@v1.2.24
       with:
         key: ${{ github.job }}-${{ matrix.suite }}
+        save: ${{ github.ref == 'refs/heads/master' }}
 
     - name: Test
       timeout-minutes: 60
@@ -572,6 +899,7 @@ jobs:
         CMAKE_PARAMS: ${{ matrix.params }}
         BUILD_TYPE: RelWithDebInfo
         LSAN_OPTIONS: 'exitcode=42' #Use a non-standard exit code to ensure LSAN errors are detected
+        UBSAN_OPTIONS: 'halt_on_error=1:print_stacktrace=1:exitcode=43' #Exit on the first UBSAN error with a non-standard exit code
         # In Ubuntu 20240310.1.0, the entropy of ASLR has increased (28 -> 32). LLVM 14 in this
         # image is not compatible with this increased ASLR entropy. Apparently, memory sanitizer
         # depends on LLVM and all CI tests where VTR_ENABLE_SANITIZE is enabled fail. For a temporary
@@ -592,10 +920,10 @@ jobs:
     needs: [BuildVTR]
     steps:
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: 3.12.3
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           submodules: 'true'
 
@@ -632,10 +960,10 @@ jobs:
     needs: [BuildVTRWithOdin]
     steps:
 
-    - uses: actions/setup-python@v6
+    - uses: actions/setup-python@v7
       with:
         python-version: 3.12.3
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         submodules: 'true'
 
@@ -673,10 +1001,10 @@ jobs:
     needs: [BuildVTR]
     steps:
 
-    - uses: actions/setup-python@v6
+    - uses: actions/setup-python@v7
       with:
         python-version: 3.12.3
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         submodules: 'true'
 
@@ -721,7 +1049,7 @@ jobs:
       CXX: ${{ matrix.CXX }}
     steps:
 
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         submodules: 'true'
 
@@ -732,9 +1060,10 @@ jobs:
     - name: Install dependencies
       run: ./install_apt_packages.sh
 
-    - uses: hendrikmuhs/ccache-action@v1.2
+    - uses: hendrikmuhs/ccache-action@v1.2.24
       with:
         key: ${{ github.job }}-${{ matrix.CC }}
+        save: ${{ github.ref == 'refs/heads/master' }}
 
     - name: Build
       env:
@@ -752,7 +1081,7 @@ jobs:
       CC: gcc-11
       CXX: g++-11
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
         submodules: 'true'
 
@@ -763,9 +1092,10 @@ jobs:
     - name: Install Dependencies
       run: ./install_apt_packages.sh
 
-    - uses: hendrikmuhs/ccache-action@v1.2
+    - uses: hendrikmuhs/ccache-action@v1.2.24
       with:
         key: ${{ github.job }}-gcc-11
+        save: ${{ github.ref == 'refs/heads/master' }}
 
     - name: Build
       env:
@@ -775,90 +1105,89 @@ jobs:
         export PATH="/usr/lib/ccache:/usr/local/opt/ccache/libexec:$PATH"
         make -j${{ steps.cpu-cores.outputs.count}}
 
-  Msys2Compatibility:
+  ResoluteCompatibility:
+    name: 'Ubuntu Resolute - 26.04 Compatibility Test'
+    runs-on: ubuntu-26.04
     needs: [BuildVTR]
-    name: ${{ matrix.config.name }}
-    runs-on: windows-2025
-    # Branch on different OS and settings
-    strategy:
-      fail-fast: false
-      matrix:
-        config:
-# UCRT64 is another environment supported by Msys2. It has a different set of package names than the MINGW64 but the same as foundational libraries. If MINGW64 can pass, UCRT64 can pass mostly. It is commented out just to avoid CI runtime increase for now.
-#          - name: "Build Compatibility (GCC, Windows Msys2-UCRT64)"
-#            cc: gcc
-#            cxx: g++
-#            os: UCRT64
-#            prefix: ucrt64
-          - name: "Build Compatibility (GCC, Windows Msys2-MINGW64)"
-            cc: gcc
-            cxx: g++
-            os: MINGW64
-            prefix: mingw64
-    defaults:
-      run:
-        # This ensures all 'run' steps use the MSYS2 bash shell by default
-        shell: msys2 {0}
+    env:
+      CC: gcc-15
+      CXX: g++-15
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        submodules: 'true'
+
+    - name: Get number of CPU cores
+      uses: SimenB/github-actions-cpu-cores@v3
+      id: cpu-cores
+
+    - name: Install Dependencies
+      run: ./install_apt_packages.sh
+
+    - uses: hendrikmuhs/ccache-action@v1.2.24
+      with:
+        key: ${{ github.job }}-gcc-15
+        save: ${{ github.ref == 'refs/heads/master' }}
+
+    - name: Build
+      env:
+        CMAKE_PARAMS: "-DVTR_ASSERT_LEVEL=3 -DCMAKE_COMPILE_WARNING_AS_ERROR=on -DVTR_IPO_BUILD=off"
+        BUILD_TYPE: release
+      run: |
+        export PATH="/usr/lib/ccache:/usr/local/opt/ccache/libexec:$PATH"
+        make -j${{ steps.cpu-cores.outputs.count}}
+
+  MacosCompatibility:
+    name: 'MacOS 26 - Compatibility Test'
+    runs-on: macos-26
+    needs: [BuildVTR]
     # Define the steps to run the build job
     env:
-      CC: ${{ matrix.config.cc }}
-      CXX: ${{ matrix.config.cxx }}
+      CC: clang
+      CXX: clang++
     steps:
-      - uses: actions/checkout@v6
+      - name: Checkout repo
+        uses: actions/checkout@v7
         with:
           submodules: 'true'
 
-      - name: Get number of CPU cores
-        uses: SimenB/github-actions-cpu-cores@v3
-        id: cpu-cores
-  
-      - name: Setup MSYS2
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: ${{ matrix.config.os }}
-          update: true
-          # Optional: Pre-install core tools needed to run your script
-          install: >-
-            wget
-            git
+      - name: Show build environment
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          clang --version
+          clang++ --version
+          cmake --version
+          ninja --version
 
-      #In MSYS2, the flex package is an MSYS-native tool, meaning it installs its headers to /usr/include/FlexLexer.h. However, if you are using a MinGW-w64 environment (e.g., UCRT64, MINGW64), the compiler only looks for headers in /mingw64/include or similar toolchain-specific paths. The most common workaround is to copy or link the header from the MSYS directory to your active MinGW-w64 include directory. 
-      # For python build from sources
       - name: Install dependencies
         run: |
-          ./install_win_msys2_${{ matrix.config.prefix}}_packages.sh
-          cp /usr/include/FlexLexer.h /${{ matrix.config.prefix}}/include/
-
-      - name: Dump tool versions
-        run: |
-          which cmake
-          cmake --version
-          which ${CC}
-          ${CC} --version
-          which ${CXX}
-          ${CXX} --version
-          which ld
-          ld --version
-          which python3
-          python3 --version
-          echo "==== Checking yosys packages ===="
-          which yosys.exe
-          echo "==== Checking libgnat.a ===="
-          ls /${{ matrix.config.prefix }}/lib/gcc/x86_64-w64-mingw32/*/adalib/libgnat.a
+          ./install_macos_packages.sh
+          # use the homebrew verions which meets the requirements
+          echo "$(brew --prefix bison)/bin" >> $GITHUB_PATH
+          echo "LDFLAGS=-L$(brew --prefix bison)/lib" >> $GITHUB_ENV
+          echo "CPPFLAGS=-I$(brew --prefix bison)/include" >> $GITHUB_ENV
+          # Dynamically find the Qt prefix from Homebrew
+          QT_PREFIX="$(brew --prefix qt)"
+          echo "QT_PREFIX=$QT_PREFIX" >> $GITHUB_ENV
+          # Add Qt binaries to the system PATH for this and subsequent steps
+          echo "${QT_PREFIX}/bin" >> $GITHUB_PATH
+          # Append Qt to CMAKE_PREFIX_PATH so CMake can find find_package(Qt6)
+          echo "CMAKE_PREFIX_PATH=${QT_PREFIX}:${CMAKE_PREFIX_PATH:-}" >> $GITHUB_ENV
 
       - name: ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: ${{ runner.os }}-msys2-${{ github.job }}-${{ hashFiles('**/CMakeLists.txt', '**/Makefile') }}
-          restore-keys: |
-            ${{ runner.os }}-msys2-${{ github.job }}-
-            ${{ runner.os }}-msys2-
+          key: ${{ github.job }}-macos-26
+          save: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Get number of CPU cores
+        uses: SimenB/github-actions-cpu-cores@v3
+        id: cpu-cores
 
       - name: Build
-        shell: msys2 {0}
         env:
-          CMAKE_PARAMS: "-DWITH_ABC=OFF -DWITH_PARMYS=OFF -DSLANG_SYSTEMVERILOG=OFF -DVTR_IPO_BUILD=off -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
-          BUILD_TYPE: release # Note: Found that release build caches way better than debug build for this test.
           CCACHE_DIR: ${{ github.workspace }}/.ccache
         run: |
           make -j${{ steps.cpu-cores.outputs.count}}

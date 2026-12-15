@@ -47,8 +47,7 @@ static std::vector<e_side> find_physical_tile_pin_side(t_physical_tile_type_ptr 
  *    - find the net id for the node in clustering context
  *    - if the net id does not match, we update the clustering context
  *******************************************************************/
-static void update_cluster_pin_with_post_routing_results(const Netlist<>& net_list,
-                                                         const DeviceContext& device_ctx,
+static void update_cluster_pin_with_post_routing_results(const DeviceContext& device_ctx,
                                                          ClusteringContext& clustering_ctx,
                                                          const vtr::vector<RRNodeId, ClusterNetId>& rr_node_nets,
                                                          const t_pl_loc& grid_coord,
@@ -151,7 +150,7 @@ static void update_cluster_pin_with_post_routing_results(const Netlist<>& net_li
         /* We should have at least one side now after merging */
         VTR_ASSERT(!pin_sides.empty());
 
-        ParentNetId routing_net_id = ParentNetId::INVALID();
+        ClusterNetId routing_net_id = ClusterNetId::INVALID();
         std::vector<RRNodeId> visited_rr_nodes;
         short valid_routing_net_cnt = 0;
         for (const e_side& pin_side : pin_sides) {
@@ -186,8 +185,8 @@ static void update_cluster_pin_with_post_routing_results(const Netlist<>& net_li
                     if (routing_net_id != rr_node_nets[rr_node]) {
                         VTR_LOG_ERROR("Pin '%s' is mapped to two nets: '%s' and '%s'\n",
                                       pb_graph_pin->to_string().c_str(),
-                                      net_list.net_name(routing_net_id).c_str(),
-                                      net_list.net_name(rr_node_nets[rr_node]).c_str());
+                                      clustering_ctx.clb_nlist.net_name(routing_net_id).c_str(),
+                                      clustering_ctx.clb_nlist.net_name(rr_node_nets[rr_node]).c_str());
                     }
                     VTR_ASSERT(routing_net_id == rr_node_nets[rr_node]);
                 }
@@ -208,21 +207,19 @@ static void update_cluster_pin_with_post_routing_results(const Netlist<>& net_li
             continue;
         }
 
-        ClusterNetId cluster_equivalent_net_id = convert_to_cluster_net_id(routing_net_id);
-
         /* If the net from the routing results matches the net from the packing results,
          * nothing to be changed. Move on to the next net.
          */
-        if (cluster_equivalent_net_id == cluster_net_id) {
+        if (routing_net_id == cluster_net_id) {
             continue;
         }
 
         /* Update the clustering context with net modification */
-        clustering_ctx.post_routing_clb_pin_nets[blk_id][pb_graph_pin->pin_count_in_cluster] = cluster_equivalent_net_id;
+        clustering_ctx.post_routing_clb_pin_nets[blk_id][pb_graph_pin->pin_count_in_cluster] = routing_net_id;
 
         std::string routing_net_name("unmapped");
-        if (clustering_ctx.clb_nlist.valid_net_id(cluster_equivalent_net_id)) {
-            routing_net_name = clustering_ctx.clb_nlist.net_name(cluster_equivalent_net_id);
+        if (clustering_ctx.clb_nlist.valid_net_id(routing_net_id)) {
+            routing_net_name = clustering_ctx.clb_nlist.net_name(routing_net_id);
         }
 
         std::string cluster_net_name("unmapped");
@@ -233,7 +230,7 @@ static void update_cluster_pin_with_post_routing_results(const Netlist<>& net_li
         VTR_LOGV(verbose,
                  "Fixed up net '%s' mapping mismatch at clustered block '%s' pin 'grid[%ld][%ld].%s.%s[%d] - layer %d' (was net '%s')\n",
                  routing_net_name.c_str(),
-                 clustering_ctx.clb_nlist.block_pb(blk_id)->name,
+                 clustering_ctx.clb_nlist.block_pb(blk_id)->name.c_str(),
                  coord_x, coord_y,
                  clustering_ctx.clb_nlist.block_pb(blk_id)->pb_graph_node->pb_type->name,
                  get_pb_graph_node_pin_from_block_pin(blk_id, physical_pin)->port->name,
@@ -318,7 +315,7 @@ static int find_target_pb_route_from_equivalent_pins(const AtomContext& atom_ctx
              "Found %lu candidates to remap net '%s' at clustered block '%s' pin '%s'\n",
              pb_route_indices.size(),
              atom_ctx.netlist().net_name(target_net).c_str(),
-             clustering_ctx.clb_nlist.block_pb(blk_id)->name,
+             clustering_ctx.clb_nlist.block_pb(blk_id)->name.c_str(),
              source_pb_graph_pin->to_string().c_str());
 
     /* Should find at least 1 candidate */
@@ -375,10 +372,10 @@ static const t_pb_graph_pin* find_unused_pb_graph_pin_in_the_same_port(const t_p
 }
 
 /********************************************************************
- * Identify if this pb_graph pin only drives 1 edge and the edge size is 1
+ * Identify if this pb_graph pin only drives 1 edge
  *******************************************************************/
 static bool is_single_fanout_pb_pin(const t_pb_graph_pin* pb_pin) {
-    return (1 == pb_pin->num_output_edges) && (1 == pb_pin->output_edges[0]->num_output_pins);
+    return 1 == pb_pin->num_output_edges;
 }
 
 /********************************************************************
@@ -394,10 +391,8 @@ static t_pb_graph_pin* find_used_sink_pb_pin(t_pb_graph_pin* driver_pb_pin,
         if (mode != driver_pb_pin->output_edges[iedge]->interconnect->parent_mode_index) {
             continue;
         }
-        for (int ipin = 0; ipin < driver_pb_pin->output_edges[iedge]->num_output_pins; ++ipin) {
-            sink_pb_pin = driver_pb_pin->output_edges[iedge]->output_pins[ipin];
-            num_cand_pins++;
-        }
+        sink_pb_pin = driver_pb_pin->output_edges[iedge]->output_pin();
+        num_cand_pins++;
     }
 
     /* If we see multiple pins, we should return null pointer, as we only expect 1 pin to be found! */
@@ -428,7 +423,6 @@ static t_pb_graph_pin* find_used_sink_pb_pin(t_pb_graph_pin* driver_pb_pin,
  *
  *******************************************************************/
 static AtomPinId find_mapped_atom_pin(const AtomContext& atom_ctx,
-                                      const IntraLbPbPinLookup& intra_lb_pb_pin_lookup,
                                       t_logical_block_type_ptr logical_type,
                                       t_pb* pb,
                                       const int& pb_route_id) {
@@ -449,7 +443,7 @@ static AtomPinId find_mapped_atom_pin(const AtomContext& atom_ctx,
         }
     }
 
-    const t_pb_graph_pin* sink_pb_pin = intra_lb_pb_pin_lookup.pb_gpin(logical_type->index, sink_pb_route_id);
+    const t_pb_graph_pin* sink_pb_pin = logical_type->pb_graph_pin(sink_pb_route_id);
     const t_pb* leaf_pb = pb->find_pb(sink_pb_pin->parent_node);
     const AtomPortId& atom_port = atom_ctx.netlist().find_atom_port(atom_ctx.lookup().atom_pb_bimap().pb_atom(leaf_pb), sink_pb_pin->port->model_port);
     BitIndex atom_pin_bit_index = leaf_pb->atom_pin_bit_index(sink_pb_pin);
@@ -479,7 +473,6 @@ static AtomPinId find_mapped_atom_pin(const AtomContext& atom_ctx,
  *     Anything violates the assumption will be NOT be cached!!!
  *******************************************************************/
 static std::map<int, std::pair<AtomPinId, const t_pb_graph_pin*>> cache_atom_pin_to_pb_pin_mapping(const AtomContext& atom_ctx,
-                                                                                                   const IntraLbPbPinLookup& intra_lb_pb_pin_lookup,
                                                                                                    const ClusteringContext& clustering_ctx,
                                                                                                    const ClusterBlockId& blk_id,
                                                                                                    t_pb* pb,
@@ -518,7 +511,7 @@ static std::map<int, std::pair<AtomPinId, const t_pb_graph_pin*>> cache_atom_pin
             continue;
         }
 
-        const AtomPinId& orig_mapped_atom_pin = find_mapped_atom_pin(atom_ctx, intra_lb_pb_pin_lookup, logical_block, pb, pb_route_id);
+        const AtomPinId& orig_mapped_atom_pin = find_mapped_atom_pin(atom_ctx, logical_block, pb, pb_route_id);
 
         /* Sometimes the routing traces is not what we target, skip caching */
         if (orig_mapped_atom_pin) {
@@ -544,7 +537,7 @@ static const t_pb_graph_pin* find_mapped_equivalent_pb_pin_by_net(t_pb* pb,
     const t_pb_graph_pin* found_pb_pin = nullptr;
 
     for (int ipin = 0; ipin < eq_port->num_pins; ++ipin) {
-        const t_pb_graph_pin* cand_pb_pin = &(pb_graph_node->input_pins[eq_port->port_index_by_type][ipin]);
+        const t_pb_graph_pin* cand_pb_pin = &(pb_graph_node->pins_by_input_port[eq_port->port_index_by_type][ipin]);
         VTR_ASSERT(eq_port == cand_pb_pin->port);
         auto pb_route_result = pb->pb_route.find(cand_pb_pin->pin_count_in_cluster);
         if (pb->pb_route.end() == pb_route_result) {
@@ -556,7 +549,8 @@ static const t_pb_graph_pin* find_mapped_equivalent_pb_pin_by_net(t_pb* pb,
         }
     }
 
-    VTR_ASSERT(1 == cnt);
+    if (cnt != 1)
+        VPR_FATAL_ERROR(VPR_ERROR_PACK, "Expected exactly 1 pb_graph_pin mapped to the atom net, found %d.", cnt);
 
     return found_pb_pin;
 }
@@ -633,7 +627,7 @@ static void update_cluster_regular_routing_traces_with_post_routing_results(Atom
             /* Remove the invalid pb_route */
             ClusterNetId global_net_id = clustering_ctx.clb_nlist.block_net(blk_id, pb_type_pin);
             if ((clustering_ctx.clb_nlist.valid_net_id(global_net_id))
-                && (!clustering_ctx.clb_nlist.net_is_ignored(global_net_id))) {
+                && (!clustering_ctx.clb_nlist.pin_is_ignored(clustering_ctx.clb_nlist.block_pin(blk_id, pb_type_pin)))) {
                 /* Special: for single-fanout pin, remove all the downstream pb_routes */
                 if (is_single_fanout_pb_pin(const_cast<const t_pb_graph_pin*>(pb_graph_pin))) {
                     rec_remove_downstream_pb_routes(new_pb_routes, pb_graph_pin->pin_count_in_cluster);
@@ -713,13 +707,11 @@ static void update_cluster_regular_routing_traces_with_post_routing_results(Atom
         t_pb_graph_pin* sink_pb_pin_to_add = nullptr;
 
         for (int iedge = 0; iedge < pb_graph_pin->num_output_edges; ++iedge) {
-            for (int ipin = 0; ipin < pb_graph_pin->output_edges[iedge]->num_output_pins; ++ipin) {
-                sink_pb_pin_accessibility[pb_graph_pin->output_edges[iedge]->output_pins[ipin]->pin_count_in_cluster] = true;
-            }
+            sink_pb_pin_accessibility[pb_graph_pin->output_edges[iedge]->output_pin()->pin_count_in_cluster] = true;
         }
 
         if (is_single_fanout_pb_pin(const_cast<const t_pb_graph_pin*>(pb_graph_pin))) {
-            sink_pb_pin_to_add = pb_graph_pin->output_edges[0]->output_pins[0];
+            sink_pb_pin_to_add = pb_graph_pin->output_edges[0]->output_pin();
         }
 
         for (const int& sink_pb_route : pb->pb_route.at(pb_route_id).sink_pb_pin_ids) {
@@ -769,7 +761,8 @@ static void update_cluster_regular_routing_traces_with_post_routing_results(Atom
                     const t_pb* sink_pb = pb->find_pb(new_sink_pb_pin_to_add->parent_node);
                     VTR_ASSERT(sink_pb);
                     t_pb_graph_pin* next_sink_pb_pin_to_add = find_used_sink_pb_pin(new_sink_pb_pin_to_add, sink_pb->mode);
-                    VTR_ASSERT(next_sink_pb_pin_to_add);
+                    if (next_sink_pb_pin_to_add == nullptr)
+                        VPR_FATAL_ERROR(VPR_ERROR_PACK, "Could not find a unique sink pb_graph_pin from the driver pb_graph_pin.");
 
                     /* Assign sinks */
                     new_pb_routes[new_sink_pb_route_id].sink_pb_pin_ids.push_back(next_sink_pb_pin_to_add->pin_count_in_cluster);
@@ -824,7 +817,8 @@ static void update_cluster_regular_routing_traces_with_post_routing_results(Atom
                             const t_pb* next_pb = pb->find_pb(next_pb_pin->parent_node);
                             VTR_ASSERT(next_pb);
                             next_pb_pin = find_used_sink_pb_pin(next_pb_pin, next_pb->mode);
-                            VTR_ASSERT(next_pb_pin);
+                            if (next_pb_pin == nullptr)
+                                VPR_FATAL_ERROR(VPR_ERROR_PACK, "Could not find a unique sink pb_graph_pin from the driver pb_graph_pin.");
                             new_pb_routes[next_pb_pin->pin_count_in_cluster].atom_net_id = remapped_net;
                         }
 
@@ -859,7 +853,7 @@ static void update_cluster_regular_routing_traces_with_post_routing_results(Atom
 
         VTR_LOGV(verbose,
                  "Remap clustered block '%s' routing trace[%d] to net '%s'\n",
-                 clustering_ctx.clb_nlist.block_pb(blk_id)->name,
+                 clustering_ctx.clb_nlist.block_pb(blk_id)->name.c_str(),
                  pb_graph_pin->pin_count_in_cluster,
                  atom_ctx.netlist().net_name(remapped_net).c_str());
 
@@ -909,7 +903,7 @@ static void update_cluster_global_routing_traces_with_post_routing_results(const
             continue;
         }
         if ((clustering_ctx.clb_nlist.valid_net_id(global_net_id))
-            && (!clustering_ctx.clb_nlist.net_is_ignored(global_net_id))) {
+            && (!clustering_ctx.clb_nlist.pin_is_ignored(clustering_ctx.clb_nlist.block_pin(blk_id, pb_type_pin)))) {
             continue;
         }
 
@@ -927,7 +921,7 @@ static void update_cluster_global_routing_traces_with_post_routing_results(const
 
         VTR_LOGV(verbose,
                  "Remapping clustered block '%s' global net '%s' to unused pin as %s\r",
-                 clustering_ctx.clb_nlist.block_pb(blk_id)->name,
+                 clustering_ctx.clb_nlist.block_pb(blk_id)->name.c_str(),
                  atom_ctx.netlist().net_name(global_atom_net_id).c_str(),
                  pb_graph_pin->to_string().c_str());
 
@@ -958,7 +952,7 @@ static void update_cluster_global_routing_traces_with_post_routing_results(const
 
         VTR_LOGV(verbose,
                  "Remap clustered block '%s' global net '%s' to pin '%s'\n",
-                 clustering_ctx.clb_nlist.block_pb(blk_id)->name,
+                 clustering_ctx.clb_nlist.block_pb(blk_id)->name.c_str(),
                  atom_ctx.netlist().net_name(global_atom_net_id).c_str(),
                  unused_pb_graph_pin->to_string().c_str());
 
@@ -977,7 +971,6 @@ static void update_cluster_global_routing_traces_with_post_routing_results(const
  *       update_cluster_pin_with_post_routing_results()
  *******************************************************************/
 static void update_cluster_routing_traces_with_post_routing_results(AtomContext& atom_ctx,
-                                                                    const IntraLbPbPinLookup& intra_lb_pb_pin_lookup,
                                                                     ClusteringContext& clustering_ctx,
                                                                     const ClusterBlockId& blk_id,
                                                                     size_t& num_fixup,
@@ -994,7 +987,7 @@ static void update_cluster_routing_traces_with_post_routing_results(AtomContext&
     t_pb_routes new_pb_routes = pb->pb_route;
 
     /* Cache the current mapping between atom pin to pb_graph pin in this block */
-    std::map<int, std::pair<AtomPinId, const t_pb_graph_pin*>> previous_atom_pin_to_pb_pin_mapping = cache_atom_pin_to_pb_pin_mapping(const_cast<const AtomContext&>(atom_ctx), intra_lb_pb_pin_lookup, const_cast<const ClusteringContext&>(clustering_ctx), blk_id, pb, logical_block);
+    std::map<int, std::pair<AtomPinId, const t_pb_graph_pin*>> previous_atom_pin_to_pb_pin_mapping = cache_atom_pin_to_pb_pin_mapping(const_cast<const AtomContext&>(atom_ctx), const_cast<const ClusteringContext&>(clustering_ctx), blk_id, pb, logical_block);
 
     update_cluster_regular_routing_traces_with_post_routing_results(atom_ctx,
                                                                     previous_atom_pin_to_pb_pin_mapping,
@@ -1019,8 +1012,7 @@ static void update_cluster_routing_traces_with_post_routing_results(AtomContext&
     pb->pb_route = new_pb_routes;
 }
 
-void sync_netlists_to_routing(const Netlist<>& net_list,
-                              const DeviceContext& device_ctx,
+void sync_netlists_to_routing(const DeviceContext& device_ctx,
                               AtomContext& atom_ctx,
                               ClusteringContext& clustering_ctx,
                               const PlacementContext& placement_ctx,
@@ -1037,8 +1029,6 @@ void sync_netlists_to_routing(const Netlist<>& net_list,
                                                                              atom_ctx,
                                                                              verbose);
 
-    IntraLbPbPinLookup intra_lb_pb_pin_lookup(device_ctx.logical_block_types);
-
     /* Count the number of mismatches and fix-up */
     size_t num_mismatches = 0;
     size_t num_fixup = 0;
@@ -1046,14 +1036,12 @@ void sync_netlists_to_routing(const Netlist<>& net_list,
     std::unordered_set<ClusterBlockId> seen_block_ids;
     seen_block_ids.reserve(clustering_ctx.clb_nlist.blocks().size());
     /* Update the core logic (center blocks of the FPGA) */
-    for (const ParentBlockId& blk_id : net_list.blocks()) {
+    for (ClusterBlockId clb_blk_id : clustering_ctx.clb_nlist.blocks()) {
         /* We know the entrance to grid info and mapping results, do the fix-up for this block */
-        ClusterBlockId clb_blk_id = convert_to_cluster_block_id(blk_id);
         VTR_ASSERT(clb_blk_id != ClusterBlockId::INVALID());
 
         if (seen_block_ids.insert(clb_blk_id).second) {
-            update_cluster_pin_with_post_routing_results(net_list,
-                                                         device_ctx,
+            update_cluster_pin_with_post_routing_results(device_ctx,
                                                          clustering_ctx,
                                                          rr_node_nets,
                                                          placement_ctx.block_locs()[clb_blk_id].loc,
@@ -1062,7 +1050,6 @@ void sync_netlists_to_routing(const Netlist<>& net_list,
                                                          verbose);
 
             update_cluster_routing_traces_with_post_routing_results(atom_ctx,
-                                                                    intra_lb_pb_pin_lookup,
                                                                     clustering_ctx,
                                                                     clb_blk_id,
                                                                     num_fixup,

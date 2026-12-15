@@ -3,15 +3,17 @@
 #include <vector>
 #include <string_view>
 
-#include "netlist_fwd.h"
+#include "routing_netlist_fwd.h"
 #include "tatum/TimingConstraints.hpp"
 
 #include "histogram.h"
 #include "tatum/analyzers/HoldTimingAnalyzer.hpp"
 #include "tatum/analyzers/SetupTimingAnalyzer.hpp"
 #include "tatum/report/TimingPath.hpp"
+#include "tatum/report/SkewPath.hpp"
+#include "tatum/report/TimingPathCategory.hpp"
 #include "timing_info_fwd.h"
-#include "DomainPair.h"
+#include "domain_pair.h"
 
 #include "clustered_netlist_utils.h"
 
@@ -35,6 +37,13 @@ float find_setup_total_negative_slack(const tatum::SetupTimingAnalyzer& setup_an
 //Returns the worst negative slack (setup) across all timing end-points and clock domain pairs
 float find_setup_worst_negative_slack(const tatum::SetupTimingAnalyzer& setup_analyzer);
 
+//Returns the worst setup skew path for each clock domain pair (launch domain == capture domain
+//included), sorted worst-first. The first entry is therefore also the overall worst setup skew.
+//Only paths in the categories accepted by category_filter (by default all paths) are considered.
+std::vector<tatum::SkewPath> find_setup_worst_skew_per_domain_pair(const tatum::TimingConstraints& constraints,
+                                                                   const tatum::SetupTimingAnalyzer& setup_analyzer,
+                                                                   const tatum::TimingPathCategoryFilter& category_filter = tatum::TimingPathCategoryFilter::all());
+
 //Returns the slack at a particular node for the specified clock domains (if found), otherwise NAN
 float find_node_setup_slack(const tatum::SetupTimingAnalyzer& setup_analyzer, tatum::NodeId node, tatum::DomainId launch_domain, tatum::DomainId capture_domain);
 
@@ -42,10 +51,9 @@ float find_node_setup_slack(const tatum::SetupTimingAnalyzer& setup_analyzer, ta
 std::vector<HistogramBucket> create_setup_slack_histogram(const tatum::SetupTimingAnalyzer& setup_analyzer, size_t num_bins = 10);
 
 //Returns a criticality histogram
-std::vector<HistogramBucket> create_criticality_histogram(const Netlist<>& net_list,
+std::vector<HistogramBucket> create_criticality_histogram(const RoutingNetlist& net_list,
                                                           const SetupTimingInfo& setup_timing,
                                                           const ClusteredPinAtomPinsLookup& netlist_pin_lookup,
-                                                          bool is_flat,
                                                           size_t num_bins = 10);
 
 //Print a useful summary of timing information
@@ -65,6 +73,13 @@ float find_hold_worst_negative_slack(const tatum::HoldTimingAnalyzer& hold_analy
 
 //Returns the worst slack (hold) between the specified launch and capture clock domains
 float find_hold_worst_slack(const tatum::HoldTimingAnalyzer& hold_analyzer, const tatum::DomainId launch, const tatum::DomainId capture);
+
+//Returns the worst hold skew path for each clock domain pair (launch domain == capture domain
+//included), sorted worst-first. The first entry is therefore also the overall worst hold skew.
+//Only paths in the categories accepted by category_filter (by default all paths) are considered.
+std::vector<tatum::SkewPath> find_hold_worst_skew_per_domain_pair(const tatum::TimingConstraints& constraints,
+                                                                  const tatum::HoldTimingAnalyzer& hold_analyzer,
+                                                                  const tatum::TimingPathCategoryFilter& category_filter = tatum::TimingPathCategoryFilter::all());
 
 //Returns a setup slack histogram
 std::vector<HistogramBucket> create_hold_slack_histogram(const tatum::HoldTimingAnalyzer& hold_analyzer, size_t num_bins = 10);
@@ -94,8 +109,13 @@ std::map<tatum::DomainId, size_t> count_clock_fanouts(const tatum::TimingGraph& 
 //Return the criticality of a net's pin in the CLB netlist
 float calculate_clb_net_pin_criticality(const SetupTimingInfo& timing_info,
                                         const ClusteredPinAtomPinsLookup& pin_lookup,
-                                        const ParentPinId clb_pin,
-                                        bool is_flat);
+                                        const ClusterPinId clb_pin);
+
+// Return the criticality of a net's pin in a routing netlist
+float calculate_net_pin_criticality(const SetupTimingInfo& timing_info,
+                                    const ClusteredPinAtomPinsLookup& pin_lookup,
+                                    const RoutingNetlist& net_list,
+                                    const RoutingPinId pin_id);
 
 //Return the setup slack of a net's pin in the CLB netlist
 float calculate_clb_net_pin_setup_slack(const SetupTimingInfo& timing_info, const ClusteredPinAtomPinsLookup& pin_lookup, ClusterPinId clb_pin);
@@ -112,8 +132,8 @@ float calculate_clb_net_pin_setup_slack(const SetupTimingInfo& timing_info, cons
 //         IEEE CAD, vol. 34, no. 12, pp. 1942-1953, Dec. 2015. doi: 10.1109/TCAD.2015.2440316
 //
 // which handles the trade-off between different timing constraints in multi-clock circuits.
-float calc_relaxed_criticality(const std::map<DomainPair, float>& domains_max_req,
-                               const std::map<DomainPair, float>& domains_worst_slack,
+float calc_relaxed_criticality(const DomainPairTable<float>& domains_max_req,
+                               const DomainPairTable<float>& domains_worst_slack,
                                const tatum::TimingTags::tag_range tags);
 
 /*
@@ -134,7 +154,7 @@ struct TimingStats {
     void writeXML(std::ostream& output) const;
 
   public:
-    TimingStats(std::string prefix, double least_slack_cpd_delay, double fmax, double setup_worst_neg_slack, double setup_total_neg_slack);
+    TimingStats(std::string prefix, double least_slack_cpd_delay, double fmax, double setup_worst_neg_slack, double setup_total_neg_slack, double setup_worst_skew, double critical_path_skew, std::string critical_path_category);
 
     enum OutputFormat {
         HumanReadable,
@@ -146,6 +166,10 @@ struct TimingStats {
     double fmax;
     double setup_worst_neg_slack;
     double setup_total_neg_slack;
+    double setup_worst_skew;
+    double critical_path_skew;
+    /// @brief The category (e.g. reg2reg) of the critical path, or empty if it has no clock skew.
+    std::string critical_path_category;
     std::string prefix;
 
     void write(OutputFormat fmt, std::ostream& output) const;

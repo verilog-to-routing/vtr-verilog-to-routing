@@ -15,6 +15,9 @@
 #include <vector>
 #include <utility>
 #include <optional>
+#include <memory>
+
+class QTimer;
 
 namespace server {
 
@@ -136,6 +139,7 @@ class TLogger {
  */
 class GateIO {
     const int LOOP_INTERVAL_MS = 100;
+    const int SERVER_UPDATE_INTERVAL_MS = 100;
 
   public:
     /**
@@ -219,6 +223,10 @@ class GateIO {
     std::vector<TaskPtr> m_send_tasks;     // tasks to client (responses)
 
     TLogger m_logger;
+
+    // Held by pointer so this header - reached from globals.h via vpr_context.h -
+    // does not pull Qt into every TU that includes it.
+    std::unique_ptr<QTimer> m_updateTimer;
 
     void start_listening(); // thread worker function
 };

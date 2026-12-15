@@ -4,7 +4,6 @@
 
 #include "connection_based_routing.h"
 #include "net_delay.h"
-#include "netlist_fwd.h"
 #include "overuse_report.h"
 #include "physical_types_util.h"
 #include "place_and_route.h"
@@ -18,6 +17,7 @@
 #include "tatum/TimingReporter.hpp"
 #include "stats.h"
 #include "timing_util.h"
+#include "vpr_types.h"
 
 #ifdef VPR_USE_TBB
 #include <tbb/combinable.h>
@@ -32,14 +32,14 @@
 #include "vtr_expr_eval.h"
 #endif // NO_GRAPHICS
 
-bool check_net_delays(const Netlist<>& net_list, NetPinsMatrix<float>& net_delay) {
+bool check_net_delays(const RoutingNetlist& net_list, NetPinsMatrix<float>& net_delay) {
     constexpr float ERROR_TOL = 0.0001;
 
     auto net_delay_check = make_net_pins_matrix<float>(net_list);
 
     load_net_delay_from_routing(net_list, net_delay_check);
 
-    for (ParentNetId net_id : net_list.nets()) {
+    for (RoutingNetId net_id : net_list.nets()) {
         for (size_t ipin = 1; ipin < net_list.net_pins(net_id).size(); ipin++) {
             if (net_delay_check[net_id][ipin] == 0.) { /* Should be only GLOBAL nets */
                 if (fabs(net_delay[net_id][ipin]) > ERROR_TOL) {
@@ -85,8 +85,8 @@ bool check_net_delays(const Netlist<>& net_list, NetPinsMatrix<float>& net_delay
 //
 // Typically, only a small minority of nets (typically > 10%) have their BBs updated
 // each routing iteration.
-void dynamic_update_bounding_boxes(const std::vector<ParentNetId>& rerouted_nets,
-                                   std::vector<ParentNetId> out_bb_updated_nets) {
+void dynamic_update_bounding_boxes(const std::vector<RoutingNetId>& rerouted_nets,
+                                   std::vector<RoutingNetId>& out_bb_updated_nets) {
     auto& device_ctx = g_vpr_ctx.device();
     auto& route_ctx = g_vpr_ctx.mutable_routing();
 
@@ -105,7 +105,7 @@ void dynamic_update_bounding_boxes(const std::vector<ParentNetId>& rerouted_nets
     int grid_xmax = grid.width() - 1;
     int grid_ymax = grid.height() - 1;
 
-    for (ParentNetId net : rerouted_nets) {
+    for (RoutingNetId net : rerouted_nets) {
         if (!route_ctx.route_trees[net])
             continue; // Skip if no routing
         if (!route_ctx.net_status.is_routed(net))
@@ -177,7 +177,7 @@ bool early_reconvergence_exit_heuristic(const t_router_opts& router_opts,
     return false; // Don't give up
 }
 
-bool is_better_quality_routing(const vtr::vector<ParentNetId, vtr::optional<RouteTree>>& best_routing,
+bool is_better_quality_routing(const vtr::vector<RoutingNetId, vtr::optional<RouteTree>>& best_routing,
                                const RoutingMetrics& best_routing_metrics,
                                const WirelengthInfo& wirelength_info,
                                std::shared_ptr<const SetupHoldTimingInfo> timing_info) {
@@ -217,27 +217,43 @@ bool is_better_quality_routing(const vtr::vector<ParentNetId, vtr::optional<Rout
 }
 
 bool is_iteration_complete(bool routing_is_feasible, const t_router_opts& router_opts, int itry, std::shared_ptr<const SetupHoldTimingInfo> timing_info, bool rcv_finished) {
-    if (routing_is_feasible) {
-        if (router_opts.routing_budgets_algorithm != YOYO) {
+    // If the routing is not feasible, the iteration is not complete.
+    if (!routing_is_feasible)
+        return false;
+
+    // For the yoyo algorithm, we want to continue until the slack is resolved
+    // or RCV is declared finished. We also want at least one iteration so the
+    // timing budgets get set properly.
+    if (router_opts.routing_budgets_algorithm == YOYO) {
+        if ((timing_info->hold_worst_negative_slack() == 0 || rcv_finished) && itry != 1)
             return true;
-        } else if (router_opts.routing_budgets_algorithm == YOYO && (timing_info->hold_worst_negative_slack() == 0 || rcv_finished) && itry != 1) {
-            return true;
-        }
+        else
+            return false;
     }
-    return false;
+
+    // For low-skew clock, we always want to do at least two iterations. The first iteration
+    // selects the low-skew budgets, so we need another iteration to resolve it.
+    if (router_opts.routing_budgets_algorithm == LOW_SKEW_CLOCK) {
+        if (itry != 1)
+            return true;
+        else
+            return false;
+    }
+
+    // The routing iteration is complete when routing is feasible.
+    return true;
 }
 
 void generate_route_timing_reports(const t_router_opts& router_opts,
                                    const t_analysis_opts& analysis_opts,
                                    const SetupTimingInfo& timing_info,
-                                   const RoutingDelayCalculator& delay_calc,
-                                   bool is_flat) {
+                                   const RoutingDelayCalculator& delay_calc) {
     auto& timing_ctx = g_vpr_ctx.timing();
     auto& atom_ctx = g_vpr_ctx.atom();
     const auto& blk_loc_registry = g_vpr_ctx.placement().blk_loc_registry();
     const LogicalModels& models = g_vpr_ctx.device().arch->models;
 
-    VprTimingGraphResolver resolver(atom_ctx.netlist(), atom_ctx.lookup(), models, *timing_ctx.graph, delay_calc, is_flat, blk_loc_registry);
+    VprTimingGraphResolver resolver(atom_ctx.netlist(), atom_ctx.lookup(), models, *timing_ctx.graph, delay_calc, blk_loc_registry);
     resolver.set_detail_level(analysis_opts.timing_report_detail);
 
     tatum::TimingReporter timing_reporter(resolver, *timing_ctx.graph, *timing_ctx.constraints);
@@ -245,7 +261,7 @@ void generate_route_timing_reports(const t_router_opts& router_opts,
     timing_reporter.report_timing_setup(router_opts.first_iteration_timing_report_file, *timing_info.setup_analyzer(), analysis_opts.timing_report_npaths);
 }
 
-int get_max_pins_per_net(const Netlist<>& net_list) {
+int get_max_pins_per_net(const RoutingNetlist& net_list) {
     int max_pins_per_net = 0;
     for (auto net_id : net_list.nets()) {
         if (!net_list.net_is_ignored(net_id))
@@ -269,6 +285,9 @@ void print_overused_nodes_status(const t_router_opts& router_opts, const Overuse
     }
 
     log_overused_nodes_status(max_logged_overused_rr_nodes);
+    log_control_congested_bus_muxes_status(g_vpr_ctx.device().rr_bus_muxes,
+                                           g_vpr_ctx.routing().bus_mux_route_inf,
+                                           g_vpr_ctx.clustering().clb_nlist);
     VTR_LOG("\n");
 }
 
@@ -383,15 +402,14 @@ void print_route_status_header() {
     VTR_LOG("---- ------ ------- ---- ------- ------- ------- ----------------- --------------- -------- ---------- ---------- ---------- ---------- --------\n");
 }
 
-void print_router_criticality_histogram(const Netlist<>& net_list,
+void print_router_criticality_histogram(const RoutingNetlist& net_list,
                                         const SetupTimingInfo& timing_info,
-                                        const ClusteredPinAtomPinsLookup& netlist_pin_lookup,
-                                        bool is_flat) {
-    print_histogram(create_criticality_histogram(net_list, timing_info, netlist_pin_lookup, is_flat, 10));
+                                        const ClusteredPinAtomPinsLookup& netlist_pin_lookup) {
+    print_histogram(create_criticality_histogram(net_list, timing_info, netlist_pin_lookup, 10));
 }
 
 void prune_unused_non_configurable_nets(CBRR& connections_inf,
-                                        const Netlist<>& net_list) {
+                                        const RoutingNetlist& net_list) {
     auto& device_ctx = g_vpr_ctx.device();
     auto& route_ctx = g_vpr_ctx.mutable_routing();
 
@@ -408,86 +426,6 @@ void prune_unused_non_configurable_nets(CBRR& connections_inf,
         // Prune the branches of the tree that don't legally lead to sinks
         tree.prune(connections_inf, &usage);
     }
-}
-
-vtr::vector<ParentNetId, std::vector<std::unordered_map<RRNodeId, int>>> set_nets_choking_spots(const Netlist<>& net_list,
-                                                                                                const vtr::vector<ParentNetId,
-                                                                                                                  std::vector<std::vector<int>>>& net_terminal_groups,
-                                                                                                const vtr::vector<ParentNetId,
-                                                                                                                  std::vector<int>>& net_terminal_group_num,
-                                                                                                bool router_opt_choke_points,
-                                                                                                bool is_flat) {
-    vtr::vector<ParentNetId, std::vector<std::unordered_map<RRNodeId, int>>> choking_spots(net_list.nets().size());
-    for (const auto& net_id : net_list.nets()) {
-        choking_spots[net_id].resize(net_list.net_pins(net_id).size());
-    }
-
-    // Return if the architecture doesn't have any potential choke points or flat router is not enabled
-    if (!router_opt_choke_points || !is_flat) {
-        return choking_spots;
-    }
-
-    const auto& device_ctx = g_vpr_ctx.device();
-    const auto& rr_graph = device_ctx.rr_graph;
-    const auto& route_ctx = g_vpr_ctx.routing();
-    const auto& net_rr_terminal = route_ctx.net_rr_terminals;
-
-    for (const auto& net_id : net_list.nets()) {
-        int pin_count = 0;
-        // Global nets are not routed, thus we don't consider them.
-        if (net_list.net_is_global(net_id)) {
-            continue;
-        }
-        for (auto pin_id : net_list.net_pins(net_id)) {
-            // pin_count == 0 corresponds to the net's source pin
-            if (pin_count == 0) {
-                pin_count++;
-                continue;
-            }
-            auto block_id = net_list.pin_block(pin_id);
-            auto blk_loc = get_block_loc(block_id, is_flat);
-            int group_num = net_terminal_group_num[net_id][pin_count];
-            // This is a group of sinks, including the current pin_id, which share a specific number of parent blocks.
-            // To determine the choke points of the current sink, pin_id, we only consider the sinks in this group for the
-            // run-time purpose
-            std::vector<int> sink_grp = net_terminal_groups[net_id][group_num];
-            VTR_ASSERT((int)sink_grp.size() >= 1);
-            if (sink_grp.size() == 1) {
-                pin_count++;
-                continue;
-            } else {
-                // get the ptc_number of the sinks in the group
-                std::ranges::for_each(sink_grp, [&rr_graph](int& sink_rr_num) {
-                    sink_rr_num = rr_graph.node_ptc_num(RRNodeId(sink_rr_num));
-                });
-
-                t_physical_tile_loc grid_loc;
-                grid_loc.x = blk_loc.loc.x;
-                grid_loc.y = blk_loc.loc.y;
-                grid_loc.layer_num = blk_loc.loc.layer;
-                t_physical_tile_type_ptr physical_type = device_ctx.grid.get_physical_type(grid_loc);
-                // Get the choke points of the sink corresponds to pin_count given the sink group
-                auto sink_choking_spots = get_sink_choking_points(physical_type,
-                                                                  rr_graph.node_ptc_num(RRNodeId(net_rr_terminal[net_id][pin_count])),
-                                                                  sink_grp);
-                // Store choke points rr_node_id and the number reachable sinks
-                for (const auto& choking_spot : sink_choking_spots) {
-                    int pin_physical_num = choking_spot.first;
-                    int num_reachable_sinks = choking_spot.second;
-                    auto pin_rr_node_id = get_pin_rr_node_id(rr_graph.node_lookup(),
-                                                             physical_type,
-                                                             grid_loc,
-                                                             pin_physical_num);
-                    if (pin_rr_node_id != RRNodeId::INVALID()) {
-                        choking_spots[net_id][pin_count].insert(std::make_pair(pin_rr_node_id, num_reachable_sinks));
-                    }
-                }
-            }
-            pin_count++;
-        }
-    }
-
-    return choking_spots;
 }
 
 /** Wrapper for create_rr_graph() with extra checks */
@@ -557,7 +495,7 @@ size_t calculate_wirelength_available() {
     return available_wirelength;
 }
 
-WirelengthInfo calculate_wirelength_info(const Netlist<>& net_list, size_t available_wirelength) {
+WirelengthInfo calculate_wirelength_info(const RoutingNetlist& net_list, size_t available_wirelength) {
     size_t used_wirelength = 0;
     VTR_ASSERT(available_wirelength > 0);
 
@@ -566,7 +504,7 @@ WirelengthInfo calculate_wirelength_info(const Netlist<>& net_list, size_t avail
 #ifdef VPR_USE_TBB
     tbb::combinable<size_t> thread_used_wirelength(0);
 
-    tbb::parallel_for_each(net_list.nets().begin(), net_list.nets().end(), [&](ParentNetId net_id) {
+    tbb::parallel_for_each(net_list.nets().begin(), net_list.nets().end(), [&](RoutingNetId net_id) {
         if (!net_list.net_is_ignored(net_id)
             && net_list.net_sinks(net_id).size() != 0 /* Globals don't count. */
             && route_ctx.route_trees[net_id]) {
@@ -630,20 +568,24 @@ t_bb calc_current_bb(const RouteTree& tree) {
 
 // Initializes net_delay based on best-case delay estimates from the router lookahead
 void init_net_delay_from_lookahead(const RouterLookahead& router_lookahead,
-                                   const Netlist<>& net_list,
-                                   const vtr::vector<ParentNetId, std::vector<RRNodeId>>& net_rr_terminals,
+                                   const RoutingNetlist& net_list,
+                                   const vtr::vector<RoutingNetId, std::vector<RRNodeId>>& net_rr_terminals,
                                    NetPinsMatrix<float>& net_delay,
-                                   const RRGraphView& rr_graph,
-                                   bool is_flat) {
+                                   const RRGraphView& rr_graph) {
     t_conn_cost_params cost_params;
     cost_params.criticality = 1.; // Ensures lookahead returns delay value
 
-    for (ParentNetId net_id : net_list.nets()) {
+    for (RoutingNetId net_id : net_list.nets()) {
         if (net_list.net_is_ignored(net_id)) continue;
 
         RRNodeId source_rr = net_rr_terminals[net_id][0];
 
         for (size_t ipin = 1; ipin < net_list.net_pins(net_id).size(); ++ipin) {
+            if (net_list.pin_is_ignored(net_list.net_pin(net_id, ipin))) {
+                net_delay[net_id][ipin] = 0.;
+                continue;
+            }
+
             RRNodeId sink_rr = net_rr_terminals[net_id][ipin];
 
             float est_delay = get_cost_from_lookahead(router_lookahead,
@@ -652,7 +594,7 @@ void init_net_delay_from_lookahead(const RouterLookahead& router_lookahead,
                                                       sink_rr,
                                                       0.0f /* R_upstream */,
                                                       cost_params,
-                                                      is_flat);
+                                                      net_list.is_flat());
             VTR_ASSERT(std::isfinite(est_delay) && est_delay < std::numeric_limits<float>::max());
 
             net_delay[net_id][ipin] = est_delay;
@@ -699,13 +641,13 @@ void update_router_info_and_check_bp(bp_router_type type, int net_id) {
 }
 #endif
 
-bool is_net_routed(ParentNetId net_id) {
+bool is_net_routed(RoutingNetId net_id) {
     const auto& route_ctx = g_vpr_ctx.routing();
     //Note: we can't use route_ctx.net_status.is_routed(atom_net_id), because net_status is filled only when route stage took place
     return route_ctx.route_trees[net_id].has_value();
 }
 
-bool is_net_fully_absorbed(ParentNetId net_id) {
+bool is_net_fully_absorbed(RoutingNetId net_id) {
     const RRGraphView& rr_graph = g_vpr_ctx.device().rr_graph;
     const RoutingContext& route_ctx = g_vpr_ctx.routing();
 

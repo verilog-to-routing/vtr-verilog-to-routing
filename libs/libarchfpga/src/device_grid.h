@@ -3,9 +3,12 @@
 #include <string>
 #include <vector>
 #include <cmath>
+#include <string_view>
+#include <unordered_map>
 #include "vtr_bimap.h"
 #include "vtr_ndmatrix.h"
 #include "physical_types.h"
+#include "direct_cut.h"
 #include "vtr_geometry.h"
 
 /**
@@ -109,6 +112,11 @@ class DeviceGrid {
      */
     const std::vector<t_logical_block_type_ptr>& limiting_resources() const { return limiting_resources_; }
 
+    ///@brief Returns true if the grid dimensions are fixed by an externally provided RR graph.
+    bool fixed_by_rr_graph() const { return fixed_by_rr_graph_; }
+    ///@brief Marks the grid as fixed by an externally provided RR graph, preventing resizing.
+    void set_fixed_by_rr_graph(bool val) { fixed_by_rr_graph_ = val; }
+
     ///@brief Return the t_physical_tile_type_ptr at the specified location
     inline t_physical_tile_type_ptr get_physical_type(const t_physical_tile_loc& tile_loc) const {
         return grid_[tile_loc.layer_num][tile_loc.x][tile_loc.y].type;
@@ -123,6 +131,17 @@ class DeviceGrid {
     inline int get_height_offset(const t_physical_tile_loc& tile_loc) const {
         return grid_[tile_loc.layer_num][tile_loc.x][tile_loc.y].height_offset;
     }
+
+    ///@brief Returns true if the given location is within the bounds of the device grid (valid layer, x, and y).
+    inline bool is_valid_tile_loc(const t_physical_tile_loc& tile_loc) const {
+        return tile_loc.layer_num >= 0
+               && tile_loc.layer_num < (int)get_num_layers()
+               && tile_loc.x >= 0
+               && tile_loc.x < (int)width()
+               && tile_loc.y >= 0
+               && tile_loc.y < (int)height();
+    }
+
     ///@brief Returns true if the given location is the root location (bottom left corner) of a tile.
     inline bool is_root_location(const t_physical_tile_loc& tile_loc) const {
         return get_width_offset(tile_loc) == 0 && get_height_offset(tile_loc) == 0;
@@ -287,14 +306,14 @@ class DeviceGrid {
 
     /// Returns the list of horizontal interposer cut locations for each layer,
     /// i.e. y value of the tile row just below each cut
-    /// Accessed as [layer][cut_idx]
+    /// Accessed as [layer][cut_idx]. Cuts in each layer are sorted in ascending order.
     inline const std::vector<std::vector<int>>& get_horizontal_interposer_cuts() const {
         return horizontal_interposer_cuts_;
     }
 
     /// Returns the list of vertical interposer cut locations for each layer,
     /// i.e. x value of the tile column just to the left each cut
-    /// Accessed as [layer][cut_idx]
+    /// Accessed as [layer][cut_idx]. Cuts in each layer are sorted in ascending order.
     inline const std::vector<std::vector<int>>& get_vertical_interposer_cuts() const {
         return vertical_interposer_cuts_;
     }
@@ -304,10 +323,47 @@ class DeviceGrid {
     /// of those functions might look something like this: {{}} which is technically not empty.
     bool has_interposer_cuts() const;
 
+    /// @brief Returns true if any <direct_cut> resolves to at least one cut line on this device.
+    ///        This does not mean that any direct link actually crosses one of the lines (e.g. a
+    ///        vertical cut of a vertical direct). This is intended to be a quick check so callers
+    ///        can simply skip all direct cut checks when this returns false.
+    bool has_direct_cuts() const;
+
+    /// @brief Returns true if a <direct_cut> of the direct with the given index (in t_arch::directs)
+    ///        resolves to at least one cut line on this device.
+    bool has_direct_cuts(int direct_idx) const {
+        return direct_idx >= 0 && direct_idx < static_cast<int>(direct_cuts_.size()) && !direct_cuts_[direct_idx].empty();
+    }
+
+    /**
+     * @brief Returns true if the link of a <direct> from the driving tile rooted at `from` to the
+     *        receiving tile rooted at `to` is removed by a <direct_cut>.
+     *
+     * This is the fast query: direct_idx is the index of the direct in t_arch::directs.
+     * See DirectCutLines for the exact rule.
+     */
+    bool is_direct_link_cut(int direct_idx, t_physical_tile_loc from, t_physical_tile_loc to) const;
+
+    /**
+     * @brief Same as the index-based is_direct_link_cut(), with the direct given by its name.
+     *        Returns false for a direct that no <direct_cut> lists.
+     */
+    bool is_direct_link_cut(std::string_view direct_name, t_physical_tile_loc from, t_physical_tile_loc to) const;
+
     /**
      * @brief Returns if two locations loc_a and loc_b are on the same die, usable on 2D, 2.5D and 3D architectures.
      */
     bool are_locs_on_same_die(t_physical_tile_loc loc_a, t_physical_tile_loc loc_b) const;
+
+    /**
+     * @brief Returns true if the straight line between loc_a and loc_b crosses a vertical interposer cut.
+     */
+    bool do_locs_cross_vertical_cut(t_physical_tile_loc loc_a, t_physical_tile_loc loc_b) const;
+
+    /**
+     * @brief Returns true if the straight line between loc_a and loc_b crosses a horizontal interposer cut.
+     */
+    bool do_locs_cross_horizontal_cut(t_physical_tile_loc loc_a, t_physical_tile_loc loc_b) const;
 
     /**
      * @brief Get the die identifier of a location. In 2.5D and 3D architectures each die has its own unique identifier.
@@ -381,4 +437,19 @@ class DeviceGrid {
 
     /// @brief True if the device has any interposer cuts. Cached for speed.
     bool has_interposer_cuts_;
+
+    /// @brief Resolved <direct_cut> lines, indexed by direct index (t_arch::directs). Directs
+    ///        beyond the end of the vector, or with empty lines, are never cut.
+    std::vector<DirectCutLines> direct_cuts_;
+
+    /// @brief Direct index of each direct listed by a <direct_cut>, for the name-based query.
+    std::unordered_map<std::string, int> direct_cut_name_index_;
+
+    /// @brief True if any <direct_cut> resolves to at least one cut line on this device. Cached for speed.
+    bool has_direct_cuts_ = false;
+
+    /// @brief True if the grid dimensions are fixed by an externally provided RR graph.
+    /// When set, device grid creator returns this grid unchanged rather than
+    /// resizing from resource counts, preventing both expansion and shrinkage.
+    bool fixed_by_rr_graph_ = false;
 };

@@ -4,6 +4,7 @@
 #include "atom_netlist_fwd.h"
 #include "atom_lookup.h"
 #include "AnalysisDelayCalculator.h"
+#include "route_tree_fwd.h"
 
 class BlkLocRegistry;
 class LogicalModels;
@@ -15,7 +16,6 @@ class VprTimingGraphResolver : public tatum::TimingGraphNameResolver {
                            const LogicalModels& models,
                            const tatum::TimingGraph& timing_graph,
                            const AnalysisDelayCalculator& delay_calc,
-                           bool is_flat,
                            const BlkLocRegistry& blk_loc_registry);
 
     std::string node_name(tatum::NodeId node) const override;
@@ -29,7 +29,7 @@ class VprTimingGraphResolver : public tatum::TimingGraphNameResolver {
     e_timing_report_detail detail_level() const;
     std::vector<tatum::DelayComponent> interconnect_delay_breakdown(tatum::EdgeId edge, DelayType) const;
 
-    void get_detailed_interconnect_components(std::vector<tatum::DelayComponent>& components, ParentNetId net_id, ParentPinId sink_pin) const;
+    void get_detailed_interconnect_components(std::vector<tatum::DelayComponent>& components, RoutingNetId net_id, int ipin, DelayType delay_type) const;
     void get_detailed_interconnect_components_helper(std::vector<tatum::DelayComponent>& components, const RouteTreeNode& node) const;
 
     const AtomNetlist& netlist_;
@@ -38,7 +38,6 @@ class VprTimingGraphResolver : public tatum::TimingGraphNameResolver {
     const tatum::TimingGraph& timing_graph_;
     const AnalysisDelayCalculator& delay_calc_;
     e_timing_report_detail detail_level_ = e_timing_report_detail::NETLIST;
-    bool is_flat_;
     ///@brief contains information about the placement of clustered blocks.
     const BlkLocRegistry& blk_loc_registry_;
 };

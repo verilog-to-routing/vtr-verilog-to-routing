@@ -171,10 +171,6 @@ make format-py
 ```
 from the root of the VTR source tree (this requires the `black` tool to be available on your system).
 
-## Large Scale Reformatting
-
-For large scale reformatting (should only be performed by VTR maintainers) the script `dev/autoformat.py` can be used to reformat the C/C++ code and commit it as 'VTR Robot', which  keeps the revision history clearer and records metadata about reformatting commits (which allows `git hyper-blame` to skip such commits).  The `--python` option can be used for large scale formatting of Python code.
-
 ## Python Linting
 
 Python files are automatically checked using `pylint` to ensure they follow established Python conventions.  You can run `pylint` on the entire repository by running `./dev/pylint_check.py`.  Certain files which were created before we adopted Python lint checking are grandfathered and are not checked.  To check *all* files, provide the `--check_grandfathered` argument.  You can also manually check individual files using `./dev/pylint_check.py <path_to_file1> <path_to_file2> ...`.
@@ -1249,7 +1245,7 @@ where ``$VTR_ROOT`` should be replaced with the root of the VTR source tree on y
 
 ## RR (Record Replay) Debugger
 
-[RR](https://rr-project.org/) extends GDB with the ability to to record a run of a tool and then re-run it to reproduce any observed issues.
+[RR](https://rr-project.org/) extends GDB with the ability to record a run of a tool and then re-run it to reproduce any observed issues.
 RR also enables efficient reverse execution (!) which can be *extremely helpful* when tracking down the source of a bug.
 
 # Speeding up the edit-compile-test cycle

@@ -18,7 +18,7 @@
  * Usage
  * =====
  *
- * A RouteTree either requires a RRNodeId or a ParentNetId (as the source node) to construct:
+ * A RouteTree either requires a RRNodeId or a RoutingNetId (as the source node) to construct:
  *
  *      RouteTree tree(inet);
  *      // ...
@@ -84,6 +84,8 @@
 #include <mutex>
 #include <unordered_map>
 
+#include "routing_netlist_fwd.h"
+#include "DelayType.h"
 #include "connection_based_routing_fwd.h"
 #include "route_path_manager.h"
 #include "route_tree_fwd.h"
@@ -125,7 +127,9 @@ class RouteTreeNode {
 
   public:
     /** Time delay for the signal to get from the net source to this node.
-     * Includes the time to go through this node. */
+     * Includes the time to go through this node. This is the delay of the type
+     * the tree's timing was last loaded with (see RouteTree::reload_timing()).
+     * The router always uses the max delay. */
     float Tdel;
     /** Total upstream resistance from this node to the net
      * source, including any device_ctx.rr_nodes[].R of this node. */
@@ -174,8 +178,8 @@ class RouteTreeNode {
             ++(*this);
             return tmp;
         }
-        constexpr bool operator==(const RTIterator& rhs) { return _p == rhs._p; }
-        constexpr bool operator!=(const RTIterator& rhs) { return _p != rhs._p; }
+        constexpr bool operator==(const RTIterator& rhs) const { return _p == rhs._p; }
+        constexpr bool operator!=(const RTIterator& rhs) const { return _p != rhs._p; }
 
       private:
         /** My current node */
@@ -211,8 +215,8 @@ class RouteTreeNode {
             ++(*this);
             return tmp;
         }
-        constexpr bool operator==(const RTRecIterator& rhs) { return _p == rhs._p; }
-        constexpr bool operator!=(const RTRecIterator& rhs) { return _p != rhs._p; }
+        constexpr bool operator==(const RTRecIterator& rhs) const { return _p == rhs._p; }
+        constexpr bool operator!=(const RTRecIterator& rhs) const { return _p != rhs._p; }
 
       private:
         /** My current node */
@@ -377,7 +381,7 @@ class RouteTree {
     RouteTree(RRNodeId inode);
     /** Return a RouteTree initialized to the source of nets[inet].
      * Use this constructor where possible (needed for prune() to work) */
-    RouteTree(ParentNetId inet);
+    RouteTree(RoutingNetId inet);
 
     ~RouteTree() {
         std::unique_lock<std::mutex> write_lock(_write_mutex);
@@ -396,9 +400,12 @@ class RouteTree {
 
     /** Reload timing values (R_upstream, C_downstream, Tdel).
      * Can take a RouteTreeNode& to do an incremental update.
-     * Note that update_from_heap already does this, but prune() doesn't.
+     * Note that update_from_heap already does this (for the max delay), but prune() doesn't.
+     * delay_type selects whether the min or max delays of the routing resources are used.
+     * The router always uses the max delay; to get the min delays of a routed net, reload
+     * the timing of a copy of its route tree with DelayType::MIN.
      * Locking operation: only one thread can reload_timing() for a RouteTree at a time. */
-    void reload_timing(vtr::optional<RouteTreeNode&> from_node = vtr::nullopt);
+    void reload_timing(vtr::optional<RouteTreeNode&> from_node = vtr::nullopt, DelayType delay_type = DelayType::MAX);
 
     /** Get the RouteTreeNode corresponding to the RRNodeId. Returns nullopt if not found.
      * SINK nodes may be added to the tree multiple times. In that case, this will return the last one added.
@@ -406,7 +413,7 @@ class RouteTree {
     vtr::optional<const RouteTreeNode&> find_by_rr_id(RRNodeId rr_node) const;
 
     /** Get the sink RouteTreeNode associated with the isink. 
-     * Will probably segfault if the tree is not constructed with a ParentNetId. */
+     * Will probably segfault if the tree is not constructed with a RoutingNetId. */
     inline vtr::optional<const RouteTreeNode&> find_by_isink(int isink) const {
         RouteTreeNode* x = _isink_to_rt_node[isink - 1];
         return x ? vtr::optional<const RouteTreeNode&>(*x) : vtr::nullopt;
@@ -488,8 +495,8 @@ class RouteTree {
             ++(*this);
             return tmp;
         }
-        constexpr bool operator==(const IsinkIterator& rhs) { return _x == rhs._x; }
-        constexpr bool operator!=(const IsinkIterator& rhs) { return _x != rhs._x; }
+        constexpr bool operator==(const IsinkIterator& rhs) const { return _x == rhs._x; }
+        constexpr bool operator!=(const IsinkIterator& rhs) const { return _x != rhs._x; }
 
       private:
         /** Ref to the bitset */
@@ -533,11 +540,11 @@ class RouteTree {
                                     std::unordered_set<RRNodeId>& visited,
                                     bool is_flat);
 
-    void reload_timing_unlocked(vtr::optional<RouteTreeNode&> from_node = vtr::nullopt);
+    void reload_timing_unlocked(vtr::optional<RouteTreeNode&> from_node = vtr::nullopt, DelayType delay_type = DelayType::MAX);
     void load_new_subtree_R_upstream(RouteTreeNode& from_node);
     float load_new_subtree_C_downstream(RouteTreeNode& from_node);
     RouteTreeNode& update_unbuffered_ancestors_C_downstream(RouteTreeNode& from_node);
-    void load_route_tree_Tdel(RouteTreeNode& from_node, float Tarrival);
+    void load_route_tree_Tdel(RouteTreeNode& from_node, float Tarrival, DelayType delay_type);
 
     bool is_valid_x(const RouteTreeNode& rt_node) const;
     bool is_uncongested_x(const RouteTreeNode& rt_node) const;
@@ -546,6 +553,7 @@ class RouteTree {
     prune_x(RouteTreeNode& rt_node,
             CBRR& connections_inf,
             bool force_prune,
+            bool has_bus_muxes,
             std::vector<int>* non_config_node_set_usage);
 
     void freeze_x(RouteTreeNode& rt_node);
@@ -644,10 +652,10 @@ class RouteTree {
 
     /** Net ID.
      * A RouteTree does not have to be connected to a net, but if it isn't
-     * constructed using a ParentNetId prune() won't work. This is due to
+     * constructed using a RoutingNetId prune() won't work. This is due to
      * a data dependency through "Connection_based_routing_resources". Should
      * be refactored when possible. */
-    ParentNetId _net_id;
+    RoutingNetId _net_id;
 
     /** Lookup from RRNodeIds to RouteTreeNodes in the tree.
      * In some cases the same SINK node is put into the tree multiple times in a

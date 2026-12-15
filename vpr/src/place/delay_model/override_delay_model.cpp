@@ -4,6 +4,8 @@
 #include "compute_delta_delays_utils.h"
 #include "physical_types.h"
 #include "physical_types_util.h"
+#include "globals.h"
+#include "router_delay_profiling.h"
 
 #ifdef VTR_ENABLE_CAPNPROTO
 #include "capnp/serialize.h"
@@ -24,7 +26,7 @@ void OverrideDelayModel::compute(RouterDelayProfiler& route_profiler,
                                             longest_length,
                                             is_flat_);
 
-    base_delay_model_ = std::make_unique<DeltaDelayModel>(cross_layer_delay_, delays, false);
+    base_delay_model_ = std::make_unique<DeltaDelayModel>(delays, false);
 
     compute_override_delay_model_(route_profiler, router_opts);
 }
@@ -221,7 +223,7 @@ void OverrideDelayModel::read(const std::string& file) {
     auto model = reader.getRoot<VprOverrideDelayModel>();
     ToNdMatrix<4, VprFloatEntry, float>(&delays, model.getDelays(), toFloat);
 
-    base_delay_model_ = std::make_unique<DeltaDelayModel>(cross_layer_delay_, delays, is_flat_);
+    base_delay_model_ = std::make_unique<DeltaDelayModel>(delays, is_flat_);
 
     // Reading non-scalar capnproto fields is roughly equivalent to using
     // a std::vector of the field type.  Actual type is capnp::List<X>::Reader.

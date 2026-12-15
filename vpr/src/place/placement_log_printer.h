@@ -9,6 +9,8 @@
  * the placement process for debugging, optimization, and analysis purposes.
  */
 
+#include <functional>
+#include <string>
 #include <vector>
 
 #include "timing_info_fwd.h"
@@ -22,6 +24,17 @@ struct NocCostTerms;
 struct t_swap_stats;
 class BlkLocRegistry;
 class Placer;
+
+/**
+ * @brief One placement status column: header formatting plus a callable
+ * that returns the value as a formatted string.
+ */
+struct PlaceStatusColumn {
+    std::string dash;
+    std::string header1;
+    std::string header2;
+    std::function<std::string(float elapsed_sec)> format_value;
+};
 
 /**
  * @class PlacementLogPrinter
@@ -46,13 +59,16 @@ class PlacementLogPrinter {
 
     /**
      * @brief Print placement metrics and elapsed time after each outer loop iteration of the annealer.
-     * If graphics are on, the function will the screen view.
+     * If graphics are on, the function will update the screen view.
      * @param elapsed_sec Time spent in the latest outer loop iteration.
      */
     void print_place_status(float elapsed_sec) const;
 
     /// Reports the resource utilization for each block type.
     void print_resources_utilization() const;
+    /// @brief Reports the number of placed blocks on each die, broken down by block type.
+    ///        Reported for both clustered blocks and primitive blocks.
+    void print_resources_utilization_per_die() const;
     /// Reports the number of tried temperatures, total swaps, and how many were accepted or rejected.
     void print_placement_swaps_stats() const;
     /// Reports placement metrics after the initial placement.
@@ -63,6 +79,9 @@ class PlacementLogPrinter {
     bool quiet() const { return quiet_; }
 
   private:
+    /// Builds the list of columns to print in the placement status table (called once in ctor).
+    std::vector<PlaceStatusColumn> get_place_status_columns() const;
+
     /**
      * @brief A constant reference to the Placer object to access the placement status.
      * @details PlacementLogPrinter is a friend class for the Placer class, so it can
@@ -74,11 +93,12 @@ class PlacementLogPrinter {
     const bool quiet_;
     /// A string buffer to carry the message to shown in the graphical interface.
     mutable std::vector<char> msg_;
+    /// Cached column list for placement status; populated once in constructor.
+    std::vector<PlaceStatusColumn> place_status_columns_;
 };
 
 void generate_post_place_timing_reports(const t_placer_opts& placer_opts,
                                         const t_analysis_opts& analysis_opts,
                                         const SetupTimingInfo& timing_info,
                                         const PlacementDelayCalculator& delay_calc,
-                                        bool is_flat,
                                         const BlkLocRegistry& blk_loc_registry);

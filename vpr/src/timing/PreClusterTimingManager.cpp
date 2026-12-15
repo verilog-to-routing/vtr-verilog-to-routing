@@ -23,7 +23,8 @@
 #include "vpr_types.h"
 #include "vtr_assert.h"
 #include "vtr_time.h"
-#include "vtr_vector.h"
+#include "globals.h"
+#include "timing_util.h"
 
 /**
  * Since the parameters of a switch may change as a function of its fanin,
@@ -80,14 +81,14 @@ PreClusterTimingManager::PreClusterTimingManager(bool timing_driven,
     // TODO: This can be improved using molecule information.
     float inter_cluster_net_delay = approximate_inter_cluster_delay(arch, routing_arch, device_layout);
     VTR_LOG("Using inter-cluster delay: %g\n", inter_cluster_net_delay);
-    timing_arc_delays_.resize(atom_netlist.pins().size(), inter_cluster_net_delay);
 
     // Initialize the timing analyzer
     clustering_delay_calc_ = std::make_shared<PreClusterDelayCalculator>(atom_netlist,
                                                                          atom_lookup,
                                                                          arch.models,
-                                                                         timing_arc_delays_,
-                                                                         prepacker);
+                                                                         inter_cluster_net_delay,
+                                                                         prepacker,
+                                                                         *g_vpr_ctx.timing().graph);
     timing_info_ = make_setup_timing_info(clustering_delay_calc_, timing_update_type);
 
     // Calculate the initial timing
@@ -102,25 +103,6 @@ PreClusterTimingManager::PreClusterTimingManager(bool timing_driven,
         tatum::NodeId debug_tnode = id_or_pin_name_to_tnode(analysis_opts.echo_dot_timing_graph_node);
         write_setup_timing_graph_dot(getEchoFileName(E_ECHO_PRE_PACKING_TIMING_GRAPH) + std::string(".dot"),
                                      *timing_info_, debug_tnode);
-    }
-
-    // Write a timing report.
-    {
-        auto& timing_ctx = g_vpr_ctx.timing();
-        PreClusterTimingGraphResolver resolver(atom_netlist,
-                                               atom_lookup,
-                                               arch.models,
-                                               *timing_ctx.graph,
-                                               *clustering_delay_calc_);
-        resolver.set_detail_level(analysis_opts.timing_report_detail);
-
-        tatum::TimingReporter timing_reporter(resolver, *timing_ctx.graph,
-                                              *timing_ctx.constraints);
-
-        timing_reporter.report_timing_setup(
-            "pre_pack.report_timing.setup.rpt",
-            *timing_info_->setup_analyzer(),
-            analysis_opts.timing_report_npaths);
     }
 }
 
@@ -181,7 +163,7 @@ static float get_arch_switch_info(short switch_index, int switch_fanin, float& T
      * interpolate/extrapolate to get the delay at 'switch_fanin'. */
     auto& device_ctx = g_vpr_ctx.device();
 
-    Tdel_switch = device_ctx.arch_switch_inf[switch_index].Tdel(switch_fanin);
+    Tdel_switch = device_ctx.arch_switch_inf[switch_index].Tdel_max(switch_fanin);
     R_switch = device_ctx.arch_switch_inf[switch_index].R;
     Cout_switch = device_ctx.arch_switch_inf[switch_index].Cout;
 
@@ -271,6 +253,30 @@ static void get_intercluster_switch_fanin_estimates(const t_arch& arch,
     }
 }
 
+void PreClusterTimingManager::generate_setup_timing_report(const AtomNetlist& atom_netlist,
+                                                           const AtomLookup& atom_lookup,
+                                                           const t_arch& arch,
+                                                           const t_analysis_opts& analysis_opts) const {
+    if (!is_valid_)
+        return;
+
+    auto& timing_ctx = g_vpr_ctx.timing();
+    PreClusterTimingGraphResolver resolver(atom_netlist,
+                                           atom_lookup,
+                                           arch.models,
+                                           *timing_ctx.graph,
+                                           *clustering_delay_calc_);
+    resolver.set_detail_level(analysis_opts.timing_report_detail);
+
+    tatum::TimingReporter timing_reporter(resolver, *timing_ctx.graph,
+                                          *timing_ctx.constraints);
+
+    timing_reporter.report_timing_setup(
+        "pre_pack.report_timing.setup.rpt",
+        *timing_info_->setup_analyzer(),
+        analysis_opts.timing_report_npaths);
+}
+
 float PreClusterTimingManager::calc_atom_setup_criticality(AtomBlockId blk_id,
                                                            const AtomNetlist& atom_netlist) const {
     VTR_ASSERT_SAFE_MSG(is_valid_,
@@ -302,6 +308,13 @@ float PreClusterTimingManager::calc_net_setup_criticality(AtomNetId net_id,
     VTR_ASSERT_SAFE_MSG(net_driver_pin_id.is_valid(),
                         "Net has no driver");
     return timing_info_->setup_pin_criticality(net_driver_pin_id);
+}
+
+void PreClusterTimingManager::set_timing_arc_delay(AtomPinId sink_pin_id, float delay) {
+    VTR_ASSERT_SAFE_MSG(is_valid_,
+                        "Timing manager has not been initialized");
+
+    clustering_delay_calc_->set_arc_delay(sink_pin_id, delay);
 }
 
 void PreClusterTimingManager::update_timing_info() {

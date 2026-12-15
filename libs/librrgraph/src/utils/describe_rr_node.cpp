@@ -1,6 +1,6 @@
 #include "describe_rr_node.h"
 
-#include "rr_node.h"
+#include "rr_graph_cost.h"
 #include "physical_types_util.h"
 #include "vtr_util.h"
 
@@ -16,7 +16,6 @@ std::string describe_rr_node(const RRGraphView& rr_graph,
         RRIndexedDataId cost_index = rr_graph.node_cost_index(inode);
 
         int seg_index = rr_indexed_data[cost_index].seg_index;
-        std::string rr_node_direction_string = rr_graph.node_direction_string(inode);
 
         if (seg_index < (int)rr_graph.num_rr_segments()) {
             msg += vtr::string_fmt(" track: %d longline: %d",
@@ -39,7 +38,7 @@ std::string describe_rr_node(const RRGraphView& rr_graph,
                                pin_name.c_str());
     } else if (rr_graph.node_type(inode) == e_rr_type::MUX) {
         int index = rr_graph.node_ptc_num(inode);
-        
+
         msg += vtr::string_fmt(" mux index: %d",
                                index);
     } else {

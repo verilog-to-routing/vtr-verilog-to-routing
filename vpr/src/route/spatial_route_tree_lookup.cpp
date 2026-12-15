@@ -1,16 +1,18 @@
 #include "spatial_route_tree_lookup.h"
 
 #include "globals.h"
+#include "routing_netlist.h"
+#include "route_tree.h"
 
-SpatialRouteTreeLookup build_route_tree_spatial_lookup(const Netlist<>& net_list,
-                                                       const vtr::vector<ParentNetId, t_bb>& net_bound_box,
-                                                       ParentNetId net,
+SpatialRouteTreeLookup build_route_tree_spatial_lookup(const RoutingNetlist& net_list,
+                                                       const vtr::vector<RoutingNetId, t_bb>& net_bound_box,
+                                                       RoutingNetId net,
                                                        const RouteTreeNode& rt_root) {
     constexpr float BIN_AREA_PER_SINK_FACTOR = 4;
 
     auto& device_ctx = g_vpr_ctx.device();
 
-    int fanout = net_list.net_sinks(net).size();
+    int fanout = net_list.net_num_non_ignored_sinks(net);
 
     t_bb bb = net_bound_box[net];
     float bb_area = (bb.xmax - bb.xmin) * (bb.ymax - bb.ymin);

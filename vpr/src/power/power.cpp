@@ -44,6 +44,7 @@
 #include "physical_types.h"
 #include "globals.h"
 #include "vpr_utils.h"
+#include "route_utils.h"
 
 /************************* DEFINES **********************************/
 #define CONVERT_NM_PER_M 1000000000
@@ -65,8 +66,7 @@ static t_rr_node_power* rr_node_power;
 /************************* Function Declarations ********************/
 /* Routing */
 static void power_usage_routing(t_power_usage* power_usage,
-                                const t_det_routing_arch& routing_arch,
-                                bool is_flat);
+                                const t_det_routing_arch& routing_arch);
 
 /* Tiles */
 static void power_usage_blocks(t_power_usage* power_usage);
@@ -107,8 +107,8 @@ void power_usage_local_pin_buffer_and_wire(t_power_usage* power_usage,
                                            ClusterBlockId iblk);
 void power_alloc_and_init_pb_pin(t_pb_graph_pin* pin);
 void power_uninit_pb_pin(t_pb_graph_pin* pin);
-void power_init_pb_pins_rec(t_pb_graph_node* pb_node);
-void power_uninit_pb_pins_rec(t_pb_graph_node* pb_node);
+void power_init_pb_node_pins(t_pb_graph_node* pb_node);
+void power_uninit_pb_node_pins(t_pb_graph_node* pb_node);
 void power_pb_pins_init();
 void power_pb_pins_uninit();
 void power_routing_init(const t_det_routing_arch& routing_arch);
@@ -155,7 +155,7 @@ static void power_usage_primitive(t_power_usage* power_usage, t_pb* pb, t_pb_gra
         }
 
         for (pin_idx = 0; pin_idx < LUT_size; pin_idx++) {
-            t_pb_graph_pin* pin = &pb_graph_node->input_pins[0][pin_idx];
+            t_pb_graph_pin* pin = &pb_graph_node->pins_by_input_port[0][pin_idx];
 
             input_probabilities[pin_idx] = pin_prob(pb, pin, iblk);
             input_densities[pin_idx] = pin_dens(pb, pin, iblk);
@@ -177,8 +177,8 @@ static void power_usage_primitive(t_power_usage* power_usage, t_pb* pb, t_pb_gra
     } else if (strcmp(pb_graph_node->pb_type->blif_model, LogicalModels::MODEL_LATCH) == 0) {
         /* Flip-Flop */
 
-        t_pb_graph_pin* D_pin = &pb_graph_node->input_pins[0][0];
-        t_pb_graph_pin* Q_pin = &pb_graph_node->output_pins[0][0];
+        t_pb_graph_pin* D_pin = &pb_graph_node->pins_by_input_port[0][0];
+        t_pb_graph_pin* Q_pin = &pb_graph_node->pins_by_output_port[0][0];
 
         float D_dens = 0.;
         float D_prob = 0.;
@@ -273,7 +273,7 @@ static void power_usage_local_buffers_and_wires(t_power_usage* power_usage,
         for (pin_idx = 0; pin_idx < pb_node->num_input_pins[port_idx];
              pin_idx++) {
             power_usage_local_pin_buffer_and_wire(&pin_power, pb,
-                                                  &pb_node->input_pins[port_idx][pin_idx], iblk);
+                                                  &pb_node->pins_by_input_port[port_idx][pin_idx], iblk);
             power_add_usage(power_usage, &pin_power);
         }
     }
@@ -283,7 +283,7 @@ static void power_usage_local_buffers_and_wires(t_power_usage* power_usage,
         for (pin_idx = 0; pin_idx < pb_node->num_output_pins[port_idx];
              pin_idx++) {
             power_usage_local_pin_buffer_and_wire(&pin_power, pb,
-                                                  &pb_node->output_pins[port_idx][pin_idx], iblk);
+                                                  &pb_node->pins_by_output_port[port_idx][pin_idx], iblk);
             power_add_usage(power_usage, &pin_power);
         }
     }
@@ -293,7 +293,7 @@ static void power_usage_local_buffers_and_wires(t_power_usage* power_usage,
         for (pin_idx = 0; pin_idx < pb_node->num_clock_pins[port_idx];
              pin_idx++) {
             power_usage_local_pin_buffer_and_wire(&pin_power, pb,
-                                                  &pb_node->clock_pins[port_idx][pin_idx], iblk);
+                                                  &pb_node->pins_by_clock_port[port_idx][pin_idx], iblk);
             power_add_usage(power_usage, &pin_power);
         }
     }
@@ -369,7 +369,7 @@ static void power_usage_pb(t_power_usage* power_usage, t_pb* pb, t_pb_graph_node
                 for (pin_idx = 0; pin_idx < pb_node->num_input_pins[port_idx];
                      pin_idx++) {
                     dens_avg += pin_dens(pb,
-                                         &pb_node->input_pins[port_idx][pin_idx], iblk);
+                                         &pb_node->pins_by_input_port[port_idx][pin_idx], iblk);
                     num_pins++;
                 }
             }
@@ -399,7 +399,7 @@ static void power_usage_pb(t_power_usage* power_usage, t_pb* pb, t_pb_graph_node
                      pin_idx++) {
                     t_power_usage pin_power;
                     power_usage_local_pin_toggle(&pin_power, pb,
-                                                 &pb_node->input_pins[port_idx][pin_idx], iblk);
+                                                 &pb_node->pins_by_input_port[port_idx][pin_idx], iblk);
                     power_add_usage(&power_usage_pin_toggle, &pin_power);
                 }
             }
@@ -410,7 +410,7 @@ static void power_usage_pb(t_power_usage* power_usage, t_pb* pb, t_pb_graph_node
                      pin_idx++) {
                     t_power_usage pin_power;
                     power_usage_local_pin_toggle(&pin_power, pb,
-                                                 &pb_node->output_pins[port_idx][pin_idx], iblk);
+                                                 &pb_node->pins_by_output_port[port_idx][pin_idx], iblk);
                     power_add_usage(&power_usage_pin_toggle, &pin_power);
                 }
             }
@@ -421,7 +421,7 @@ static void power_usage_pb(t_power_usage* power_usage, t_pb* pb, t_pb_graph_node
                      pin_idx++) {
                     t_power_usage pin_power;
                     power_usage_local_pin_toggle(&pin_power, pb,
-                                                 &pb_node->clock_pins[port_idx][pin_idx], iblk);
+                                                 &pb_node->pins_by_clock_port[port_idx][pin_idx], iblk);
                     power_add_usage(&power_usage_pin_toggle, &pin_power);
                 }
             }
@@ -530,7 +530,7 @@ static void power_usage_pb(t_power_usage* power_usage, t_pb* pb, t_pb_graph_node
                     t_pb* child_pb = nullptr;
                     t_pb_graph_node* child_pb_graph_node;
 
-                    if (pb && pb->child_pbs[pb_type_idx][pb_idx].name) {
+                    if (pb && !pb->child_pbs[pb_type_idx][pb_idx].name.empty()) {
                         /* Child is initialized */
                         child_pb = &pb->child_pbs[pb_type_idx][pb_idx];
                     }
@@ -774,13 +774,11 @@ static void dealloc_mux_graph_rec(t_mux_node* node) {
  * Calculates the power of the entire routing fabric (not local routing
  */
 static void power_usage_routing(t_power_usage* power_usage,
-                                const t_det_routing_arch& routing_arch,
-                                bool is_flat) {
+                                const t_det_routing_arch& routing_arch) {
     auto& power_ctx = g_vpr_ctx.power();
     auto& cluster_ctx = g_vpr_ctx.clustering();
     auto& device_ctx = g_vpr_ctx.device();
     const auto& rr_graph = device_ctx.rr_graph;
-    auto& route_ctx = g_vpr_ctx.routing();
 
     power_zero_usage(power_usage);
 
@@ -791,7 +789,7 @@ static void power_usage_routing(t_power_usage* power_usage,
     power_ctx.commonly_used->total_cb_buffer_size = 0.;
 
     /* Reset rr graph net indices */
-    for (const RRNodeId& rr_id : device_ctx.rr_graph.nodes()) {
+    for (RRNodeId rr_id : device_ctx.rr_graph.nodes()) {
         rr_node_power[(size_t)rr_id].net_num = ClusterNetId::INVALID();
         rr_node_power[(size_t)rr_id].num_inputs = 0;
         rr_node_power[(size_t)rr_id].selected_input = 0;
@@ -799,10 +797,10 @@ static void power_usage_routing(t_power_usage* power_usage,
 
     /* Populate net indices into rr graph */
     for (auto net_id : cluster_ctx.clb_nlist.nets()) {
-        ParentNetId parent_id = get_cluster_net_parent_id(g_vpr_ctx.atom().lookup(), net_id, is_flat);
-        if (!route_ctx.route_trees[parent_id])
+        const vtr::optional<RouteTree>& tree = get_route_tree_from_cluster_net_id(net_id);
+        if (!tree)
             continue;
-        for (auto& rt_node : route_ctx.route_trees[parent_id].value().all_nodes()) {
+        for (auto& rt_node : tree.value().all_nodes()) {
             rr_node_power[size_t(rt_node.inode)].visited = false;
             rr_node_power[size_t(rt_node.inode)].net_num = net_id;
         }
@@ -810,10 +808,10 @@ static void power_usage_routing(t_power_usage* power_usage,
 
     /* Populate net indices into rr graph */
     for (auto net_id : cluster_ctx.clb_nlist.nets()) {
-        ParentNetId parent_id = get_cluster_net_parent_id(g_vpr_ctx.atom().lookup(), net_id, is_flat);
-        if (!route_ctx.route_trees[parent_id])
+        const vtr::optional<RouteTree>& tree = get_route_tree_from_cluster_net_id(net_id);
+        if (!tree)
             continue;
-        for (auto& rt_node : route_ctx.route_trees[parent_id].value().all_nodes()) {
+        for (auto& rt_node : tree.value().all_nodes()) {
             t_rr_node_power* node_power = &rr_node_power[size_t(rt_node.inode)];
 
             if (node_power->visited) {
@@ -854,7 +852,7 @@ static void power_usage_routing(t_power_usage* power_usage,
     }
 
     /* Calculate power of all routing entities */
-    for (const RRNodeId& rr_id : device_ctx.rr_graph.nodes()) {
+    for (RRNodeId rr_id : device_ctx.rr_graph.nodes()) {
         t_power_usage sub_power_usage;
         t_rr_node_power* node_power = &rr_node_power[(size_t)rr_id];
         float C_wire;
@@ -1049,16 +1047,16 @@ void power_alloc_and_init_pb_pin(t_pb_graph_pin* pin) {
 
         found = false;
         for (port_idx = 0; port_idx < node->num_input_ports; port_idx++) {
-            if (node->input_pins[port_idx][0].port == port_to_find) {
-                pin->pin_power->scaled_by_pin = &node->input_pins[port_idx][pin->port->port_power->scaled_by_port_pin_idx];
+            if (node->pins_by_input_port[port_idx][0].port == port_to_find) {
+                pin->pin_power->scaled_by_pin = &node->pins_by_input_port[port_idx][pin->port->port_power->scaled_by_port_pin_idx];
                 found = true;
                 break;
             }
         }
         if (!found) {
             for (port_idx = 0; port_idx < node->num_output_ports; port_idx++) {
-                if (node->output_pins[port_idx][0].port == port_to_find) {
-                    pin->pin_power->scaled_by_pin = &node->output_pins[port_idx][pin->port->port_power->scaled_by_port_pin_idx];
+                if (node->pins_by_output_port[port_idx][0].port == port_to_find) {
+                    pin->pin_power->scaled_by_pin = &node->pins_by_output_port[port_idx][pin->port->port_power->scaled_by_port_pin_idx];
                     found = true;
                     break;
                 }
@@ -1066,8 +1064,8 @@ void power_alloc_and_init_pb_pin(t_pb_graph_pin* pin) {
         }
         if (!found) {
             for (port_idx = 0; port_idx < node->num_clock_ports; port_idx++) {
-                if (node->clock_pins[port_idx][0].port == port_to_find) {
-                    pin->pin_power->scaled_by_pin = &node->clock_pins[port_idx][pin->port->port_power->scaled_by_port_pin_idx];
+                if (node->pins_by_clock_port[port_idx][0].port == port_to_find) {
+                    pin->pin_power->scaled_by_pin = &node->pins_by_clock_port[port_idx][pin->port->port_power->scaled_by_port_pin_idx];
                     found = true;
                     break;
                 }
@@ -1084,70 +1082,48 @@ void power_uninit_pb_pin(t_pb_graph_pin* pin) {
     pin->pin_power = nullptr;
 }
 
-void power_init_pb_pins_rec(t_pb_graph_node* pb_node) {
-    int mode;
-    int type;
-    int pb;
+void power_init_pb_node_pins(t_pb_graph_node* pb_node) {
     int port_idx;
     int pin_idx;
 
     for (port_idx = 0; port_idx < pb_node->num_input_ports; port_idx++) {
         for (pin_idx = 0; pin_idx < pb_node->num_input_pins[port_idx]; pin_idx++) {
-            power_alloc_and_init_pb_pin(&pb_node->input_pins[port_idx][pin_idx]);
+            power_alloc_and_init_pb_pin(&pb_node->pins_by_input_port[port_idx][pin_idx]);
         }
     }
 
     for (port_idx = 0; port_idx < pb_node->num_output_ports; port_idx++) {
         for (pin_idx = 0; pin_idx < pb_node->num_output_pins[port_idx]; pin_idx++) {
-            power_alloc_and_init_pb_pin(&pb_node->output_pins[port_idx][pin_idx]);
+            power_alloc_and_init_pb_pin(&pb_node->pins_by_output_port[port_idx][pin_idx]);
         }
     }
 
     for (port_idx = 0; port_idx < pb_node->num_clock_ports; port_idx++) {
         for (pin_idx = 0; pin_idx < pb_node->num_clock_pins[port_idx]; pin_idx++) {
-            power_alloc_and_init_pb_pin(&pb_node->clock_pins[port_idx][pin_idx]);
-        }
-    }
-
-    for (mode = 0; mode < pb_node->pb_type->num_modes; mode++) {
-        for (type = 0; type < pb_node->pb_type->modes[mode].num_pb_type_children; type++) {
-            for (pb = 0; pb < pb_node->pb_type->modes[mode].pb_type_children[type].num_pb; pb++) {
-                power_init_pb_pins_rec(&pb_node->child_pb_graph_nodes[mode][type][pb]);
-            }
+            power_alloc_and_init_pb_pin(&pb_node->pins_by_clock_port[port_idx][pin_idx]);
         }
     }
 }
 
-void power_uninit_pb_pins_rec(t_pb_graph_node* pb_node) {
-    int mode;
-    int type;
-    int pb;
+void power_uninit_pb_node_pins(t_pb_graph_node* pb_node) {
     int port_idx;
     int pin_idx;
 
     for (port_idx = 0; port_idx < pb_node->num_input_ports; port_idx++) {
         for (pin_idx = 0; pin_idx < pb_node->num_input_pins[port_idx]; pin_idx++) {
-            power_uninit_pb_pin(&pb_node->input_pins[port_idx][pin_idx]);
+            power_uninit_pb_pin(&pb_node->pins_by_input_port[port_idx][pin_idx]);
         }
     }
 
     for (port_idx = 0; port_idx < pb_node->num_output_ports; port_idx++) {
         for (pin_idx = 0; pin_idx < pb_node->num_output_pins[port_idx]; pin_idx++) {
-            power_uninit_pb_pin(&pb_node->output_pins[port_idx][pin_idx]);
+            power_uninit_pb_pin(&pb_node->pins_by_output_port[port_idx][pin_idx]);
         }
     }
 
     for (port_idx = 0; port_idx < pb_node->num_clock_ports; port_idx++) {
         for (pin_idx = 0; pin_idx < pb_node->num_clock_pins[port_idx]; pin_idx++) {
-            power_uninit_pb_pin(&pb_node->clock_pins[port_idx][pin_idx]);
-        }
-    }
-
-    for (mode = 0; mode < pb_node->pb_type->num_modes; mode++) {
-        for (type = 0; type < pb_node->pb_type->modes[mode].num_pb_type_children; type++) {
-            for (pb = 0; pb < pb_node->pb_type->modes[mode].pb_type_children[type].num_pb; pb++) {
-                power_uninit_pb_pins_rec(&pb_node->child_pb_graph_nodes[mode][type][pb]);
-            }
+            power_uninit_pb_pin(&pb_node->pins_by_clock_port[port_idx][pin_idx]);
         }
     }
 }
@@ -1157,7 +1133,8 @@ void power_pb_pins_init() {
 
     for (const auto& type : device_ctx.logical_block_types) {
         if (type.pb_graph_head) {
-            power_init_pb_pins_rec(type.pb_graph_head);
+            for (t_pb_graph_node& pb_node : type.pb_graph_head->subtree())
+                power_init_pb_node_pins(&pb_node);
         }
     }
 }
@@ -1167,7 +1144,8 @@ void power_pb_pins_uninit() {
 
     for (const auto& type : device_ctx.logical_block_types) {
         if (type.pb_graph_head) {
-            power_uninit_pb_pins_rec(type.pb_graph_head);
+            for (t_pb_graph_node& pb_node : type.pb_graph_head->subtree())
+                power_uninit_pb_node_pins(&pb_node);
         }
     }
 }
@@ -1194,7 +1172,7 @@ void power_routing_init(const t_det_routing_arch& routing_arch) {
 
     /* Initialize RR Graph Structures */
     rr_node_power = new t_rr_node_power[rr_graph.num_nodes()];
-    for (const RRNodeId& rr_id : device_ctx.rr_graph.nodes()) {
+    for (RRNodeId rr_id : device_ctx.rr_graph.nodes()) {
         rr_node_power[(size_t)rr_id] = t_rr_node_power();
         rr_node_power[(size_t)rr_id].driver_switch_type = UNDEFINED;
     }
@@ -1204,7 +1182,7 @@ void power_routing_init(const t_det_routing_arch& routing_arch) {
     max_IPIN_fanin = 0;
     max_seg_to_seg_fanout = 0;
     max_seg_to_IPIN_fanout = 0;
-    for (const RRNodeId& rr_node_idx : device_ctx.rr_graph.nodes()) {
+    for (RRNodeId rr_node_idx : device_ctx.rr_graph.nodes()) {
         t_edge_size fanout_to_IPIN = 0;
         t_edge_size fanout_to_seg = 0;
         t_rr_node_power* node_power = &rr_node_power[size_t(rr_node_idx)];
@@ -1260,7 +1238,7 @@ void power_routing_init(const t_det_routing_arch& routing_arch) {
 #endif
 
     /* Populate driver switch type */
-    for (const RRNodeId& rr_node_idx : device_ctx.rr_graph.nodes()) {
+    for (RRNodeId rr_node_idx : device_ctx.rr_graph.nodes()) {
         for (t_edge_size edge_idx = 0; edge_idx < rr_graph.num_edges(rr_node_idx); edge_idx++) {
             if (size_t(rr_graph.edge_sink_node(rr_node_idx, edge_idx))) {
                 if (rr_node_power[size_t(rr_graph.edge_sink_node(rr_node_idx, edge_idx))].driver_switch_type == UNDEFINED) {
@@ -1275,7 +1253,7 @@ void power_routing_init(const t_det_routing_arch& routing_arch) {
     /* Find Max Fanout of Routing Buffer	 */
     t_edge_size max_seg_fanout = 0;
 
-    for (const RRNodeId& rr_node_idx : device_ctx.rr_graph.nodes()) {
+    for (RRNodeId rr_node_idx : device_ctx.rr_graph.nodes()) {
         switch (rr_graph.node_type(rr_node_idx)) {
             case e_rr_type::CHANX:
             case e_rr_type::CHANY:
@@ -1361,7 +1339,7 @@ bool power_uninit() {
     auto& power_ctx = g_vpr_ctx.power();
     bool error = false;
 
-    for (const RRNodeId& rr_id : device_ctx.rr_graph.nodes()) {
+    for (RRNodeId rr_id : device_ctx.rr_graph.nodes()) {
         t_rr_node_power* node_power = &rr_node_power[(size_t)rr_id];
 
         switch (rr_graph.node_type(rr_id)) {
@@ -1485,7 +1463,7 @@ static void power_print_pb_usage_recursive(FILE * fp, t_pb_type * type,
 						"<%s name=\"%s\" P=\"%.4g\" P_parent=\"%.3g\" P_total=\"%.3g\" P_dyn=\"%.3g\"/>\n",
 						interconnect_type_name(
 								type->modes[mode_idx].interconnect[interc_idx].type),
-						type->modes[mode_idx].interconnect[interc_idx].name,
+						type->modes[mode_idx].interconnect[interc_idx].name.c_str(),
 						interc_power, interc_power / interc_total_power * 100,
 						interc_power / total_power * 100,
 						type->modes[mode_idx].interconnect[interc_idx].interconnect_power->power_usage.dynamic
@@ -1659,7 +1637,7 @@ static void power_print_breakdown_pb_rec(FILE* fp, t_pb_type* pb_type, int inden
                         // no power - skip
                     } else {
                         power_print_breakdown_entry(fp, child_indent + 1,
-                                                    POWER_BREAKDOWN_ENTRY_TYPE_INTERC, interc->name,
+                                                    POWER_BREAKDOWN_ENTRY_TYPE_INTERC, interc->name.c_str(),
                                                     power_sum_usage(&interc->interconnect_power->power_usage),
                                                     total_power,
                                                     power_perc_dynamic(&interc->interconnect_power->power_usage),
@@ -1722,7 +1700,7 @@ e_power_ret_code power_total(float* run_time_s, const t_vpr_setup& vpr_setup, co
 
     /* Calculate Power */
     /* Routing */
-    power_usage_routing(&sub_power_usage, routing_arch, vpr_setup.RouterOpts.flat_routing);
+    power_usage_routing(&sub_power_usage, routing_arch);
     power_add_usage(&total_power, &sub_power_usage);
     power_component_add_usage(&sub_power_usage, POWER_COMPONENT_ROUTING);
 

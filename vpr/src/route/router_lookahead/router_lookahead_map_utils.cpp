@@ -15,16 +15,20 @@
 #include "globals.h"
 #include "physical_types.h"
 #include "physical_types_util.h"
+#include "rr_graph_fwd.h"
 #include "vpr_context.h"
 #include "vpr_error.h"
 #include "vpr_utils.h"
 #include "vpr_types.h"
+#include "vtr_assert.h"
 #include "vtr_math.h"
 #include "vtr_time.h"
 #include "route_common.h"
 #include "rr_graph_mp.h"
 #include "route_debug.h"
 #include "vtr_util.h"
+
+#include "router_lookahead_sampling_utils.h"
 
 /**
  * We will profile delay/congestion using this many tracks for each wire type.
@@ -44,27 +48,20 @@ static int get_tile_src_opin_max_ptc(int itile);
 
 static t_physical_tile_loc pick_sample_tile(int layer_num, t_physical_tile_type_ptr tile_type, t_physical_tile_loc prev);
 
+/**
+ * @brief Run Dijkstra from starting_node_id over the intra-tile RR graph, recording the
+ *        minimum delay/congestion to each reachable SINK in pin_delays[starting node's ptc].
+ *
+ * Scratch-vector contract: node_expanded must be all-false and node_seen_cost all -1 (with
+ * touched_nodes empty) on entry, sized to the tile RR graph; the function restores that state
+ * before returning, so the caller can reuse the same vectors across starting pins.
+ */
 static void run_intra_tile_dijkstra(const RRGraphView& rr_graph,
                                     util::t_ipin_primitive_sink_delays& pin_delays,
-                                    t_physical_tile_type_ptr physical_tile,
-                                    RRNodeId starting_node_id);
-
-/* runs Dijkstra's algorithm from specified node until all nodes have been visited. Each time a pin is visited, the delay/congestion information
- * to that pin is stored is added to an entry in the routing_cost_map */
-static void run_dijkstra(RRNodeId start_node,
-                         int start_x,
-                         int start_y,
-                         util::t_routing_cost_map& routing_cost_map,
-                         util::t_dijkstra_data& data,
-                         const std::unordered_map<int, std::unordered_set<int>>& sample_locs,
-                         bool sample_all_locs);
-
-/* iterates over the children of the specified node and selectively pushes them onto the priority queue */
-static void expand_dijkstra_neighbours(util::PQ_Entry parent_entry,
-                                       vtr::vector<RRNodeId, float>& node_visited_costs,
-                                       vtr::vector<RRNodeId, bool>& node_expanded,
-                                       std::priority_queue<util::PQ_Entry>& pq,
-                                       bool has_interposer_cuts = false);
+                                    RRNodeId starting_node_id,
+                                    vtr::vector<RRNodeId, bool>& node_expanded,
+                                    vtr::vector<RRNodeId, float>& node_seen_cost,
+                                    std::vector<RRNodeId>& touched_nodes);
 
 /**
  * @brief Computes the adjusted location of a pin to match the position of
@@ -128,237 +125,27 @@ static constexpr int DIRECT_CONNECT_SPECIAL_SEG_TYPE = -1;
 
 namespace util {
 
-PQ_Entry::PQ_Entry(RRNodeId set_rr_node, int /*switch_ind*/, float parent_delay, float parent_R_upstream, float parent_congestion_upstream, bool starting_node) {
-    this->rr_node = set_rr_node;
-
-    auto& device_ctx = g_vpr_ctx.device();
-    const auto& rr_graph = device_ctx.rr_graph;
-    this->delay = parent_delay;
-    this->congestion_upstream = parent_congestion_upstream;
-    this->R_upstream = parent_R_upstream;
-    if (!starting_node) {
-        RRIndexedDataId cost_index = rr_graph.node_cost_index(RRNodeId(set_rr_node));
-        //this->delay += rr_graph.node_C(RRNodeId(set_rr_node)) * (g_rr_switch_inf[switch_ind].R + 0.5*rr_graph.node_R(RRNodeId(set_rr_node))) +
-        //              g_rr_switch_inf[switch_ind].Tdel;
-
-        //FIXME going to use the delay data that the VPR7 lookahead uses. For some reason the delay calculation above calculates
-        //    a value that's just a little smaller compared to what VPR7 lookahead gets. While the above calculation should be more accurate,
-        //    I have found that it produces the same CPD results but with worse runtime.
-        //
-        //    TODO: figure out whether anything's wrong with the calculation above and use that instead. If not, add the other
-        //          terms like T_quadratic and R_upstream to the calculation below (they are == 0 or UNDEFINED for buffered archs I think)
-
-        //NOTE: We neglect the T_quadratic and C_load terms and Switch R, so this lookahead is likely
-        //      less accurate on unbuffered (e.g. pass-gate) architectures
-
-        this->delay += device_ctx.rr_indexed_data[cost_index].T_linear;
-
-        this->congestion_upstream += device_ctx.rr_indexed_data[cost_index].base_cost;
+PQEntry::PQEntry(RRNodeId node, const PQEntry* parent)
+    : rr_node(node)
+    , delay(0.f)
+    , congestion_upstream(0.f) {
+    if (parent == nullptr) {
+        return;
     }
 
-    if (this->delay < 0) {
+    const DeviceContext& device_ctx = g_vpr_ctx.device();
+    RRIndexedDataId cost_index = device_ctx.rr_graph.node_cost_index(node);
+
+    // We use the delay data that the VPR 7 lookahead uses, neglecting the T_quadratic and C_load terms
+    // and switch R. A more detailed RC calculation was found to give the same CPD with worse runtime,
+    // but this lookahead is likely less accurate on unbuffered (e.g. pass-gate) architectures.
+    delay = parent->delay + device_ctx.rr_indexed_data[cost_index].T_linear;
+    congestion_upstream = parent->congestion_upstream + device_ctx.rr_indexed_data[cost_index].base_cost;
+
+    if (delay < 0) {
         VTR_LOG("NEGATIVE DELAY!\n");
     }
-
-    /* set the cost of this node */
-    this->cost = this->delay;
 }
-
-PQ_Entry_Delay::PQ_Entry_Delay(
-    RRNodeId set_rr_node,
-    int switch_ind,
-    const PQ_Entry_Delay* parent) {
-    this->rr_node = set_rr_node;
-
-    if (parent != nullptr) {
-        auto& device_ctx = g_vpr_ctx.device();
-        const auto& rr_graph = device_ctx.rr_graph;
-        float Tsw = rr_graph.rr_switch_inf(RRSwitchId(switch_ind)).Tdel;
-        float Rsw = rr_graph.rr_switch_inf(RRSwitchId(switch_ind)).R;
-        float Cnode = rr_graph.node_C(set_rr_node);
-        float Rnode = rr_graph.node_R(set_rr_node);
-
-        float T_linear = 0.f;
-        if (rr_graph.rr_switch_inf(RRSwitchId(switch_ind)).buffered()) {
-            T_linear = Tsw + Rsw * Cnode + 0.5 * Rnode * Cnode;
-        } else { /* Pass transistor */
-            T_linear = Tsw + 0.5 * Rsw * Cnode;
-        }
-
-        VTR_ASSERT(T_linear >= 0.);
-        this->delay_cost = parent->delay_cost + T_linear;
-    } else {
-        this->delay_cost = 0.f;
-    }
-}
-
-PQ_Entry_Base_Cost::PQ_Entry_Base_Cost(
-    RRNodeId set_rr_node,
-    int switch_ind,
-    const PQ_Entry_Base_Cost* parent) {
-    this->rr_node = set_rr_node;
-
-    if (parent != nullptr) {
-        auto& device_ctx = g_vpr_ctx.device();
-        const auto& rr_graph = device_ctx.rr_graph;
-        if (rr_graph.rr_switch_inf(RRSwitchId(switch_ind)).configurable()) {
-            this->base_cost = parent->base_cost + get_single_rr_cong_base_cost(set_rr_node);
-        } else {
-            this->base_cost = parent->base_cost;
-        }
-    } else {
-        this->base_cost = 0.f;
-    }
-}
-
-/* returns cost entry with the smallest delay */
-Cost_Entry Expansion_Cost_Entry::get_smallest_entry() const {
-    Cost_Entry smallest_entry;
-
-    for (auto entry : this->cost_vector) {
-        if (!smallest_entry.valid() || entry.delay < smallest_entry.delay) {
-            smallest_entry = entry;
-        }
-    }
-
-    return smallest_entry;
-}
-
-/* returns a cost entry that represents the average of all the recorded entries */
-Cost_Entry Expansion_Cost_Entry::get_average_entry() const {
-    float avg_delay = 0;
-    float avg_congestion = 0;
-
-    for (auto cost_entry : this->cost_vector) {
-        avg_delay += cost_entry.delay;
-        avg_congestion += cost_entry.congestion;
-    }
-
-    avg_delay /= (float)this->cost_vector.size();
-    avg_congestion /= (float)this->cost_vector.size();
-
-    return Cost_Entry(avg_delay, avg_congestion);
-}
-
-/* returns a cost entry that represents the geomean of all the recorded entries */
-Cost_Entry Expansion_Cost_Entry::get_geomean_entry() const {
-    float geomean_delay = 0;
-    float geomean_cong = 0;
-    for (auto cost_entry : this->cost_vector) {
-        geomean_delay += log(cost_entry.delay);
-        geomean_cong += log(cost_entry.congestion);
-    }
-
-    geomean_delay = exp(geomean_delay / (float)this->cost_vector.size());
-    geomean_cong = exp(geomean_cong / (float)this->cost_vector.size());
-
-    return Cost_Entry(geomean_delay, geomean_cong);
-}
-
-/* returns a cost entry that represents the medial of all recorded entries */
-Cost_Entry Expansion_Cost_Entry::get_median_entry() const {
-    /* find median by binning the delays of all entries and then choosing the bin
-     * with the largest number of entries */
-
-    // This is code that needs to be revisited. For the time being, if the median entry
-    // method calculation is used an error is thrown.
-    VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
-                    "Get median entry calculation method is not implemented!");
-
-    int num_bins = 10;
-
-    /* find entries with smallest and largest delays */
-    Cost_Entry min_del_entry;
-    Cost_Entry max_del_entry;
-    for (auto entry : this->cost_vector) {
-        if (!min_del_entry.valid() || entry.delay < min_del_entry.delay) {
-            min_del_entry = entry;
-        }
-        if (!max_del_entry.valid() || entry.delay > max_del_entry.delay) {
-            max_del_entry = entry;
-        }
-    }
-
-    /* get the bin size */
-    float delay_diff = max_del_entry.delay - min_del_entry.delay;
-    float bin_size = delay_diff / (float)num_bins;
-
-    /* sort the cost entries into bins */
-    std::vector<std::vector<Cost_Entry>> entry_bins(num_bins, std::vector<Cost_Entry>());
-    for (auto entry : this->cost_vector) {
-        float bin_num = floor((entry.delay - min_del_entry.delay) / bin_size);
-
-        VTR_ASSERT(vtr::nint(bin_num) >= 0 && vtr::nint(bin_num) <= num_bins);
-        if (vtr::nint(bin_num) == num_bins) {
-            /* largest entry will otherwise have an out-of-bounds bin number */
-            bin_num -= 1;
-        }
-        entry_bins[vtr::nint(bin_num)].push_back(entry);
-    }
-
-    /* find the bin with the largest number of elements */
-    int largest_bin = 0;
-    int largest_size = 0;
-    for (int ibin = 0; ibin < num_bins; ibin++) {
-        if (entry_bins[ibin].size() > (unsigned)largest_size) {
-            largest_bin = ibin;
-            largest_size = (unsigned)entry_bins[ibin].size();
-        }
-    }
-
-    /* get the representative delay of the largest bin */
-    Cost_Entry representative_entry = entry_bins[largest_bin][0];
-
-    return representative_entry;
-}
-
-template<typename Entry>
-void expand_dijkstra_neighbours(const RRGraphView& rr_graph,
-                                const Entry& parent_entry,
-                                std::vector<Search_Path>* paths,
-                                std::vector<bool>* node_expanded,
-                                std::priority_queue<Entry,
-                                                    std::vector<Entry>,
-                                                    std::greater<Entry>>* pq) {
-    RRNodeId parent = parent_entry.rr_node;
-
-    for (int iedge = 0; iedge < rr_graph.num_edges(parent); iedge++) {
-        int child_node_ind = size_t(rr_graph.edge_sink_node(RRNodeId(parent), iedge));
-        int switch_ind = rr_graph.edge_switch(parent, iedge);
-
-        /* skip this child if it has already been expanded from */
-        if ((*node_expanded)[child_node_ind]) {
-            continue;
-        }
-
-        Entry child_entry(RRNodeId(child_node_ind), switch_ind, &parent_entry);
-        VTR_ASSERT(child_entry.cost() >= 0);
-
-        /* Create (if it doesn't exist) or update (if the new cost is lower)
-         * to specified node */
-        Search_Path path_entry = {child_entry.cost(), size_t(parent), iedge};
-        auto& path = (*paths)[child_node_ind];
-        if (path_entry.cost < path.cost) {
-            pq->push(child_entry);
-            path = path_entry;
-        }
-    }
-}
-
-template void expand_dijkstra_neighbours(const RRGraphView& rr_graph,
-                                         const PQ_Entry_Delay& parent_entry,
-                                         std::vector<Search_Path>* paths,
-                                         std::vector<bool>* node_expanded,
-                                         std::priority_queue<PQ_Entry_Delay,
-                                                             std::vector<PQ_Entry_Delay>,
-                                                             std::greater<PQ_Entry_Delay>>* pq);
-template void expand_dijkstra_neighbours(const RRGraphView& rr_graph,
-                                         const PQ_Entry_Base_Cost& parent_entry,
-                                         std::vector<Search_Path>* paths,
-                                         std::vector<bool>* node_expanded,
-                                         std::priority_queue<PQ_Entry_Base_Cost,
-                                                             std::vector<PQ_Entry_Base_Cost>,
-                                                             std::greater<PQ_Entry_Base_Cost>>* pq);
 
 t_src_opin_delays compute_router_src_opin_lookahead(bool is_flat,
                                                     int route_verbosity,
@@ -525,6 +312,13 @@ t_ipin_primitive_sink_delays compute_intra_tile_dijkstra(const RRGraphView& rr_g
     t_ipin_primitive_sink_delays pin_delays;
     pin_delays.resize(max_ptc_num);
 
+    // Scratch structures for run_intra_tile_dijkstra(), shared across all starting pins.
+    // Invariant between calls: node_expanded all false, node_seen_cost all -1, touched_nodes empty
+    // (run_intra_tile_dijkstra restores this before returning).
+    vtr::vector<RRNodeId, bool> node_expanded(rr_graph.num_nodes(), false);
+    vtr::vector<RRNodeId, float> node_seen_cost(rr_graph.num_nodes(), -1.f);
+    std::vector<RRNodeId> touched_nodes;
+
     for (int pin_physical_num : tile_pins_vec) {
         RRNodeId pin_node_id = get_pin_rr_node_id(rr_graph.node_lookup(),
                                                   physical_tile,
@@ -532,7 +326,7 @@ t_ipin_primitive_sink_delays compute_intra_tile_dijkstra(const RRGraphView& rr_g
                                                   pin_physical_num);
         VTR_ASSERT(pin_node_id != RRNodeId::INVALID());
 
-        run_intra_tile_dijkstra(rr_graph, pin_delays, physical_tile, pin_node_id);
+        run_intra_tile_dijkstra(rr_graph, pin_delays, pin_node_id, node_expanded, node_seen_cost, touched_nodes);
     }
 
     return pin_delays;
@@ -738,6 +532,8 @@ t_routing_cost_map get_routing_cost_map(int longest_seg_length,
     const auto& rr_graph = device_ctx.rr_graph;
     const auto& grid = device_ctx.grid;
 
+    const t_bb full_device_bb(0, grid.width() - 1, 0, grid.height() - 1, 0, grid.get_num_layers() - 1);
+
     // Start sampling at the lower left non-corner
     int ref_x = 1;
     int ref_y = 1;
@@ -829,9 +625,6 @@ t_routing_cost_map get_routing_cost_map(int longest_seg_length,
                       segment_inf.name.c_str(),
                       segment_inf.length);
     } else {
-        // reset cost for this segment
-        routing_cost_map.fill(Expansion_Cost_Entry());
-
         // to avoid multiple memory allocation and de-allocations in run_dijkstra()
         // dijkstra_data is created outside the for loop and passed by reference to dijkstra_data()
         t_dijkstra_data dijkstra_data;
@@ -845,13 +638,41 @@ t_routing_cost_map get_routing_cost_map(int longest_seg_length,
                 sample_y = rr_graph.node_yhigh(sample_node);
             }
 
-            run_dijkstra(sample_node,
-                         sample_x,
-                         sample_y,
-                         routing_cost_map,
-                         dijkstra_data,
-                         sample_locs,
-                         sample_all_locs);
+            auto map_lookahead_add_sample_route_to_table = [&](PQEntry current) {
+                RRNodeId curr_node = current.rr_node;
+
+                VTR_ASSERT_SAFE(rr_graph.node_xlow(curr_node) == rr_graph.node_xhigh(curr_node));
+                VTR_ASSERT_SAFE(rr_graph.node_ylow(curr_node) == rr_graph.node_yhigh(curr_node));
+                int ipin_x = rr_graph.node_xlow(curr_node);
+                int ipin_y = rr_graph.node_ylow(curr_node);
+                int ipin_layer = rr_graph.node_layer_low(curr_node);
+
+                if (ipin_x >= sample_x && ipin_y >= sample_y) {
+                    auto [delta_x, delta_y] = util::get_xy_deltas(sample_node, curr_node);
+                    delta_x = std::abs(delta_x);
+                    delta_y = std::abs(delta_y);
+
+                    // CompressedMapLookahead records only the selected sample locations.
+                    // We check if sample_locs contains (delta_x, delta_y) and don't save
+                    // the sample route to the routing cost map table if not.
+                    if (!sample_all_locs) {
+                        auto it = sample_locs.find(delta_x);
+                        if (it == sample_locs.end() || !it->second.contains(delta_y)) {
+                            // This is inside a lambda, returning only means we don't save the sample route
+                            // in the cost table
+                            return;
+                        }
+                    }
+
+                    // Keep the smallest-delay entry seen at this coordinate
+                    Cost_Entry& cost_entry = routing_cost_map[ipin_layer][delta_x][delta_y];
+                    if (!cost_entry.valid() || current.delay < cost_entry.delay) {
+                        cost_entry = Cost_Entry(current.delay, current.congestion_upstream);
+                    }
+                }
+            };
+
+            run_dijkstra<false>(sample_node, dijkstra_data, full_device_bb, map_lookahead_add_sample_route_to_table);
         }
     }
 
@@ -883,8 +704,8 @@ std::pair<float, float> get_cost_from_src_opin(const std::map<int, util::t_reach
         //The cost estimate should still be *extremely* large compared to a typical delay, and
         //so should ensure that the router de-prioritizes exploring this path, but does not
         //forbid the router from trying.
-        expected_delay_cost = std::numeric_limits<float>::max() / 1e12;
-        expected_cong_cost = std::numeric_limits<float>::max() / 1e12;
+        expected_delay_cost = ROUTER_LOOKAHEAD_NO_PATH_SENTINEL;
+        expected_cong_cost = ROUTER_LOOKAHEAD_NO_PATH_SENTINEL;
     } else {
         //From the current SOURCE/OPIN we look-up the wiretypes which are reachable
         //and then add the estimates from those wire types for the distance of interest.
@@ -995,7 +816,7 @@ std::optional<float> get_mp_cost_to_target(RRNodeId from_node, RRNodeId target_n
     return cost;
 }
 
-void dump_readable_router_lookahead_map(const std::string& file_name, const std::vector<int>& dim_sizes, WireCostCallBackFunction wire_cost_func) {
+void dump_readable_router_lookahead_map(const std::string& file_name, const std::vector<int>& dim_sizes, WireCostFunc wire_cost_func) {
     VTR_ASSERT(vtr::check_file_name_extension(file_name, ".csv"));
     const auto& grid = g_vpr_ctx.device().grid;
 
@@ -1068,6 +889,8 @@ static void dijkstra_flood_to_wires(int itile,
         }
     };
 
+    // TODO: Try a vtr::priority_queue that is reused across calls and emptied
+    // with clear(), instead of a new queue for every SOURCE and OPIN.
     std::priority_queue<t_pq_entry> pq;
 
     t_pq_entry root;
@@ -1151,7 +974,7 @@ static void dijkstra_flood_to_wires(int itile,
 
             for (RREdgeId edge : rr_graph.edge_range(curr.node)) {
                 int iswitch = rr_graph.rr_nodes().edge_switch(edge);
-                float incr_delay = rr_graph.rr_switch_inf(RRSwitchId(iswitch)).Tdel;
+                float incr_delay = rr_graph.rr_switch_inf(RRSwitchId(iswitch)).Tdel_max;
 
                 RRNodeId next_node = rr_graph.rr_nodes().edge_sink_node(edge);
                 // For the time being, we decide to not let the lookahead explore the node inside the clusters
@@ -1188,6 +1011,8 @@ static void dijkstra_flood_to_ipins(RRNodeId node, util::t_chan_ipins_delays& ch
         }
     };
 
+    // TODO: Try a vtr::priority_queue that is reused across calls and emptied
+    // with clear(), instead of a new queue for every sampled wire.
     std::priority_queue<t_pq_entry> pq;
 
     t_pq_entry root;
@@ -1253,7 +1078,7 @@ static void dijkstra_flood_to_ipins(RRNodeId node, util::t_chan_ipins_delays& ch
 
             for (RREdgeId edge : rr_graph.edge_range(curr.node)) {
                 int iswitch = rr_graph.rr_nodes().edge_switch(edge);
-                float new_delay = rr_graph.rr_switch_inf(RRSwitchId(iswitch)).Tdel;
+                float new_delay = rr_graph.rr_switch_inf(RRSwitchId(iswitch)).Tdel_max;
 
                 RRNodeId next_node = rr_graph.rr_nodes().edge_sink_node(edge);
 
@@ -1337,16 +1162,16 @@ static t_physical_tile_loc pick_sample_tile(int layer_num, t_physical_tile_type_
 
 static void run_intra_tile_dijkstra(const RRGraphView& rr_graph,
                                     util::t_ipin_primitive_sink_delays& pin_delays,
-                                    t_physical_tile_type_ptr /*physical_tile*/,
-                                    RRNodeId starting_node_id) {
+                                    RRNodeId starting_node_id,
+                                    vtr::vector<RRNodeId, bool>& node_expanded,
+                                    vtr::vector<RRNodeId, float>& node_seen_cost,
+                                    std::vector<RRNodeId>& touched_nodes) {
     // device_ctx should not be used to access rr_graph, since the graph get from device_ctx is not the intra-tile graph
     const auto& device_ctx = g_vpr_ctx.device();
 
-    vtr::vector<RRNodeId, bool> node_expanded;
-    node_expanded.resize(rr_graph.num_nodes());
-    std::fill(node_expanded.begin(), node_expanded.end(), false);
-
-    vtr::vector<RRNodeId, float> node_seen_cost(rr_graph.num_nodes(), -1.f);
+    VTR_ASSERT_SAFE(node_expanded.size() == rr_graph.num_nodes());
+    VTR_ASSERT_SAFE(node_seen_cost.size() == rr_graph.num_nodes());
+    VTR_ASSERT_SAFE(touched_nodes.empty());
 
     struct t_pq_entry {
         float delay;
@@ -1362,6 +1187,9 @@ static void run_intra_tile_dijkstra(const RRGraphView& rr_graph,
         }
     };
 
+    // TODO: Try a vtr::priority_queue passed in by the caller and emptied with
+    // clear(), like node_expanded and node_seen_cost, instead of a new queue
+    // for every starting pin.
     std::priority_queue<t_pq_entry, std::vector<t_pq_entry>, std::greater<t_pq_entry>> pq;
 
     t_pq_entry root;
@@ -1372,6 +1200,8 @@ static void run_intra_tile_dijkstra(const RRGraphView& rr_graph,
     int root_ptc = rr_graph.node_ptc_num(root.node);
     std::unordered_map<int, util::Cost_Entry>& starting_pin_delay_map = pin_delays.at(root_ptc);
     pq.push(root);
+    // The root may be expanded without ever getting a node_seen_cost entry, so record it explicitly
+    touched_nodes.push_back(root.node);
 
     while (!pq.empty()) {
         t_pq_entry curr = pq.top();
@@ -1389,7 +1219,7 @@ static void run_intra_tile_dijkstra(const RRGraphView& rr_graph,
                 auto cost_index = rr_graph.node_cost_index(next_node);
                 int iswitch = rr_graph.rr_nodes().edge_switch(edge);
 
-                float incr_delay = rr_graph.rr_switch_inf(RRSwitchId(iswitch)).Tdel;
+                float incr_delay = rr_graph.rr_switch_inf(RRSwitchId(iswitch)).Tdel_max;
                 float incr_cong = device_ctx.rr_indexed_data[cost_index].base_cost;
 
                 t_pq_entry next;
@@ -1398,158 +1228,29 @@ static void run_intra_tile_dijkstra(const RRGraphView& rr_graph,
                 next.node = next_node;
 
                 if (node_seen_cost[next_node] < 0. || node_seen_cost[next_node] > next.delay) {
+                    if (node_seen_cost[next_node] < 0.) {
+                        touched_nodes.push_back(next_node);
+                    }
                     node_seen_cost[next_node] = next.delay;
                     pq.push(next);
                 }
             }
         } else {
             int curr_ptc = rr_graph.node_ptc_num(curr.node);
-            if (starting_pin_delay_map.find(curr_ptc) == starting_pin_delay_map.end() || starting_pin_delay_map.at(curr_ptc).delay > curr.delay) {
-                starting_pin_delay_map[curr_ptc] = util::Cost_Entry(curr.delay, curr.congestion);
+            auto [delay_itr, inserted] = starting_pin_delay_map.try_emplace(curr_ptc, curr.delay, curr.congestion);
+            if (!inserted && delay_itr->second.delay > curr.delay) {
+                delay_itr->second = util::Cost_Entry(curr.delay, curr.congestion);
             }
         }
     }
-}
 
-static void run_dijkstra(RRNodeId start_node,
-                         int start_x,
-                         int start_y,
-                         util::t_routing_cost_map& routing_cost_map,
-                         util::t_dijkstra_data& data,
-                         const std::unordered_map<int, std::unordered_set<int>>& sample_locs,
-                         bool sample_all_locs) {
-    const DeviceContext& device_ctx = g_vpr_ctx.device();
-    const auto& rr_graph = device_ctx.rr_graph;
-
-    const bool has_interposer_cuts = device_ctx.grid.has_interposer_cuts();
-
-    vtr::vector<RRNodeId, bool>& node_expanded = data.node_expanded;
-    node_expanded.resize(rr_graph.num_nodes());
-    std::fill(node_expanded.begin(), node_expanded.end(), false);
-
-    vtr::vector<RRNodeId, float>& node_visited_costs = data.node_visited_costs;
-    node_visited_costs.resize(rr_graph.num_nodes());
-    std::fill(node_visited_costs.begin(), node_visited_costs.end(), -1.0);
-
-    // A priority queue for expansion
-    std::priority_queue<util::PQ_Entry>& pq = data.pq;
-
-    // Clear priority queue if non-empty
-    while (!pq.empty()) {
-        pq.pop();
+    // Restore the scratch-vector invariant (all false / all -1 / empty) for the entries this
+    // search touched; untouched entries already satisfy it.
+    for (RRNodeId touched_node : touched_nodes) {
+        node_expanded[touched_node] = false;
+        node_seen_cost[touched_node] = -1.f;
     }
-
-    // First entry has no upstream delay or congestion
-    pq.emplace(start_node, UNDEFINED, 0, 0, 0, true);
-
-    // Now do routing
-    while (!pq.empty()) {
-        util::PQ_Entry current = pq.top();
-        pq.pop();
-
-        RRNodeId curr_node = current.rr_node;
-
-        // Check that we haven't already expanded from this node
-        if (node_expanded[curr_node]) {
-            continue;
-        }
-
-        //VTR_LOG("Expanding with delay=%10.3g cong=%10.3g (%s)\n", current.delay, current.congestion_upstream, describe_rr_node(rr_graph, device_ctx.grid, device_ctx.rr_indexed_data, curr_node).c_str());
-
-        // If this node is an ipin record its congestion/delay in the routing_cost_map
-        if (rr_graph.node_type(curr_node) == e_rr_type::IPIN) {
-            VTR_ASSERT_SAFE(rr_graph.node_xlow(curr_node) == rr_graph.node_xhigh(curr_node));
-            VTR_ASSERT_SAFE(rr_graph.node_ylow(curr_node) == rr_graph.node_yhigh(curr_node));
-            int ipin_x = rr_graph.node_xlow(curr_node);
-            int ipin_y = rr_graph.node_ylow(curr_node);
-            int ipin_layer = rr_graph.node_layer_low(curr_node);
-
-            if (ipin_x >= start_x && ipin_y >= start_y) {
-                auto [delta_x, delta_y] = util::get_xy_deltas(start_node, curr_node);
-                delta_x = std::abs(delta_x);
-                delta_y = std::abs(delta_y);
-
-                bool store_this_pin = true;
-                if (!sample_all_locs) {
-                    if (sample_locs.find(delta_x) == sample_locs.end()) {
-                        store_this_pin = false;
-                    } else {
-                        if (sample_locs.at(delta_x).find(delta_y) == sample_locs.at(delta_x).end()) {
-                            store_this_pin = false;
-                        }
-                    }
-                }
-
-                if (store_this_pin) {
-                    routing_cost_map[ipin_layer][delta_x][delta_y].add_cost_entry(util::e_representative_entry_method::SMALLEST,
-                                                                                  current.delay,
-                                                                                  current.congestion_upstream);
-                }
-            }
-        }
-
-        expand_dijkstra_neighbours(current, node_visited_costs, node_expanded, pq, has_interposer_cuts);
-        node_expanded[curr_node] = true;
-    }
-}
-
-static void expand_dijkstra_neighbours(util::PQ_Entry parent_entry,
-                                       vtr::vector<RRNodeId, float>& node_visited_costs,
-                                       vtr::vector<RRNodeId, bool>& node_expanded,
-                                       std::priority_queue<util::PQ_Entry>& pq,
-                                       bool has_interposer_cuts /*=false*/) {
-    const DeviceContext& device_ctx = g_vpr_ctx.device();
-    const auto& rr_graph = device_ctx.rr_graph;
-
-    RRNodeId parent = parent_entry.rr_node;
-
-    for (t_edge_size edge : rr_graph.edges(parent)) {
-        RRNodeId child_node = rr_graph.edge_sink_node(parent, edge);
-        // Don't expand the nodes inside the clusters since the intra-cluster lookahead
-        // is computed separately.
-        if (!is_inter_cluster_node(rr_graph, child_node)) {
-            continue;
-        }
-        int switch_ind = size_t(rr_graph.edge_switch(parent, edge));
-
-        if (rr_graph.node_type(child_node) == e_rr_type::SINK) return;
-
-        /* skip this child if it has already been expanded from */
-        if (node_expanded[child_node]) {
-            continue;
-        }
-
-        util::PQ_Entry child_entry(child_node, switch_ind, parent_entry.delay,
-                                   parent_entry.R_upstream, parent_entry.congestion_upstream, false);
-
-        if (has_interposer_cuts) {
-            // If child node crosses an interposer cut, ignore its costs
-            // Interposer crossing delay is added later using the InterposerLookahead class
-            t_physical_tile_loc child_side_a = {rr_graph.node_xhigh(child_node),
-                                                rr_graph.node_yhigh(child_node),
-                                                rr_graph.node_layer_high(child_node)};
-            t_physical_tile_loc child_side_b = {rr_graph.node_xlow(child_node),
-                                                rr_graph.node_ylow(child_node),
-                                                rr_graph.node_layer_low(child_node)};
-
-            if (!device_ctx.grid.are_locs_on_same_die(child_side_a, child_side_b)
-                && rr_graph.node_layer_high(child_node) == rr_graph.node_layer_low(child_node)) {
-                child_entry.delay = parent_entry.delay;
-                child_entry.cost = parent_entry.cost;
-                child_entry.congestion_upstream = parent_entry.congestion_upstream;
-            }
-        }
-        //VTR_ASSERT(child_entry.cost >= 0); //Assertion fails in practise. TODO: debug
-
-        /* skip this child if it has been visited with smaller cost */
-        if (node_visited_costs[child_node] >= 0 && node_visited_costs[child_node] < child_entry.cost) {
-            continue;
-        }
-
-        /* finally, record the cost with which the child was visited and put the child entry on the queue */
-        node_visited_costs[child_node] = child_entry.cost;
-        pq.push(child_entry);
-    }
+    touched_nodes.clear();
 }
 
 static std::pair<int, int> get_adjusted_rr_pin_position(const RRNodeId rr) {

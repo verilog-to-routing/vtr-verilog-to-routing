@@ -2,6 +2,7 @@
 #include "rr_graph_opin_chan_edges.h"
 
 #include "rr_graph2.h"
+#include "rr_graph_chan_seg_details.h"
 #include "rr_graph_sg.h"
 #include "rr_graph_builder.h"
 #include "rr_graph_view.h"
@@ -340,6 +341,8 @@ int get_bidir_opin_connections(RRGraphBuilder& rr_graph_builder,
         bool is_connected_track = false;
 
         const t_chan_seg_details* seg_details = (vert ? chan_details_y[chan][seg] : chan_details_x[seg][chan]).data();
+        // Get interposer cuts along the channel.
+        const std::vector<int>& chan_interposer_cuts = get_chan_interposer_cuts(to_type);
 
         // Iterate of the opin to track connections
         for (int to_track : opin_to_track_map[type->index][ipin][width_offset][height_offset][side]) {
@@ -353,8 +356,8 @@ int get_bidir_opin_connections(RRGraphBuilder& rr_graph_builder,
             int max_len = (e_rr_type::CHANX == to_type ? device_ctx.grid.width() : device_ctx.grid.height()) - 2;
 
             // Only connect to full-length wires with connection blocks.
-            if (is_full_length_wire(seg_details, to_track, chan, seg, max_len)
-                && is_cblock(chan, seg, to_track, seg_details)) {
+            if (is_full_length_wire(seg_details, to_track, chan, seg, max_len, chan_interposer_cuts)
+                && is_cblock(chan, seg, to_track, seg_details, chan_interposer_cuts)) {
                 RRNodeId to_node = rr_graph_builder.node_lookup().find_node(layer, tr_i, tr_j, to_type, to_track);
 
                 if (!to_node) {
@@ -403,10 +406,14 @@ int get_unidir_opin_connections(RRGraphBuilder& rr_graph_builder,
     // Determine the channel width instead of using max channels to not create hanging nodes
     int max_chan_width = (e_rr_type::CHANX == chan_type) ? nodes_per_chan.x_list[y] : nodes_per_chan.y_list[x];
 
+    // Get interposer cuts along the channel.
+    const std::vector<int>& chan_interposer_cuts = get_chan_interposer_cuts(chan_type);
     label_wire_muxes(chan, seg, seg_details, seg_type_index, max_len,
-                     Direction::INC, max_chan_width, true, inc_muxes, &num_inc_muxes, &dummy);
+                     Direction::INC, max_chan_width, true, inc_muxes, &num_inc_muxes, &dummy,
+                     chan_interposer_cuts);
     label_wire_muxes(chan, seg, seg_details, seg_type_index, max_len,
-                     Direction::DEC, max_chan_width, true, dec_muxes, &num_dec_muxes, &dummy);
+                     Direction::DEC, max_chan_width, true, dec_muxes, &num_dec_muxes, &dummy,
+                     chan_interposer_cuts);
 
     // Clip Fc to the number of muxes.
     if ((Fc / 2 > num_inc_muxes) || (Fc / 2 > num_dec_muxes)) {
@@ -494,6 +501,18 @@ static int get_opin_direct_connections(RRGraphBuilder& rr_graph_builder,
                 if (clb_to_clb_directs[i].to_clb_type == target_type
                     && z + directs[i].sub_tile_offset < int(target_type->capacity)
                     && z + directs[i].sub_tile_offset >= 0) {
+                    // Skip links removed by a <direct_cut>. The cut is checked between the root
+                    // locations of the driving and receiving tiles (cuts never pass through a tile).
+                    if (device_ctx.grid.has_direct_cuts()) {
+                        t_physical_tile_loc from_root = device_ctx.grid.get_root_location({x, y, layer});
+                        t_physical_tile_loc to_root = device_ctx.grid.get_root_location({x + directs[i].x_offset,
+                                                                                         y + directs[i].y_offset,
+                                                                                         layer});
+                        if (device_ctx.grid.is_direct_link_cut(i, from_root, to_root)) {
+                            continue;
+                        }
+                    }
+
                     // Compute index of opin with regards to given pins
                     int max_index, min_index;
                     bool swap = false;
@@ -537,7 +556,8 @@ static int get_opin_direct_connections(RRGraphBuilder& rr_graph_builder,
                                 break;
                             }
                         }
-                        VTR_ASSERT(target_sub_tile != nullptr);
+                        if (target_sub_tile == nullptr)
+                            VPR_FATAL_ERROR(VPR_ERROR_ROUTE, "Could not find the sub-tile instance for the target capacity.");
                         if (relative_ipin >= target_sub_tile->num_phy_pins) continue;
 
                         // If this block has capacity > 1 then the pins of z position > 0 are offset
@@ -714,7 +734,8 @@ void add_opin_chan_edges(RRGraphBuilder& rr_graph_builder,
                                                       num_seg_types,
                                                       Fc_zofs,
                                                       rr_edges_to_create,
-                                                      interdie_3d_links);
+                                                      interdie_3d_links,
+                                                      device_model_warnings);
                     }
                 }
 

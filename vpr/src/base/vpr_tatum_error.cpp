@@ -1,5 +1,6 @@
 #include "vpr_tatum_error.h"
 #include "globals.h"
+#include "tatum/TimingGraph.hpp"
 
 std::string format_tatum_error(const tatum::Error& error) {
     std::string msg;
@@ -32,7 +33,7 @@ std::string format_tatum_error(const tatum::Error& error) {
                 if (clb_idx) {
                     const t_pb* pb = cluster_ctx.clb_nlist.block_pb(clb_idx);
                     if (pb) {
-                        msg += "Cluster: '" + std::string(pb->name) + "', ";
+                        msg += "Cluster: '" + pb->name + "', ";
                     }
                 }
             }

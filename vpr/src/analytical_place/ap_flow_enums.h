@@ -20,6 +20,16 @@ enum class e_ap_analytical_solver {
 };
 
 /**
+ * @brief How the analytical solver uses its threads when solving the per
+ *        dimension linear systems (x, y, and z on multi-layer devices).
+ */
+enum class e_ap_solver_threading {
+    Auto,       ///< Solve the systems concurrently when there are at least two threads per system, otherwise sequentially.
+    Sequential, ///< Solve the systems one after the other, each using every thread.
+    Concurrent  ///< Solve all systems at the same time, splitting the threads evenly between them. Needs at least one thread per system.
+};
+
+/**
  * @brief The type of a Partial Legalizer.
  *
  * The Analytical Placement flow may implement different Partial Legalizer as
@@ -51,6 +61,7 @@ enum class e_ap_full_legalizer {
  * enum can select between these different Detailed Placers.
  */
 enum class e_ap_detailed_placer {
-    Identity, ///< The Identity Detailed Placer, which does not perform any optimizations on the legalized placement. Needed as a placeholder.
-    Annealer  ///< The Annealer Detailed Placer, which runs the annealer found in the Place part of the VPR flow (using the same options as the Placement stage).
+    Identity,          ///< The Identity Detailed Placer, which does not perform any optimizations on the legalized placement. Needed as a placeholder.
+    Annealer,          ///< The Annealer Detailed Placer, which runs the annealer found in the Place part of the VPR flow (using the same options as the Placement stage).
+    WindowedBiMatching ///< The Windowed Bipartite Matching Detailed Placer, which aims to optimize placements within local windows using bipartite matching.
 };

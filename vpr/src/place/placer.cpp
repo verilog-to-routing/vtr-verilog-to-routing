@@ -8,6 +8,7 @@
 #include "echo_files.h"
 #include "flat_placement_types.h"
 #include "blk_loc_registry.h"
+#include "interposer_cost_handler.h"
 #include "place_macro.h"
 #include "vtr_time.h"
 #include "draw.h"
@@ -21,38 +22,38 @@
 #include "RL_agent_util.h"
 #include "place_checkpoint.h"
 #include "tatum/echo_writer.hpp"
+#include "vtr_math.h"
+#include "timing_util.h"
 
 #ifndef NO_GRAPHICS
 #include "draw_global.h"
 #endif // NO_GRAPHICS
 
-Placer::Placer(const Netlist<>& net_list,
+Placer::Placer(const ClusteredNetlist& net_list,
                std::optional<std::reference_wrapper<const BlkLocRegistry>> init_place,
                const t_placer_opts& placer_opts,
                const t_analysis_opts& analysis_opts,
                const t_noc_opts& noc_opts,
-               const IntraLbPbPinLookup& pb_gpin_lookup,
                const ClusteredPinAtomPinsLookup& netlist_pin_lookup,
                const FlatPlacementInfo& flat_placement_info,
                std::shared_ptr<PlaceDelayModel> place_delay_model,
                float anneal_auto_init_t_scale,
-               bool cube_bb,
-               bool is_flat,
                bool quiet)
     : placer_opts_(placer_opts)
     , analysis_opts_(analysis_opts)
     , noc_opts_(noc_opts)
-    , pb_gpin_lookup_(pb_gpin_lookup)
     , netlist_pin_lookup_(netlist_pin_lookup)
     , costs_(placer_opts.place_algorithm, noc_opts.noc)
-    , placer_state_(placer_opts.place_algorithm.is_timing_driven())
+    , placer_state_(placer_opts.place_algorithm.is_timing_driven(), placer_opts.uses_setup_slacks())
     , rng_(placer_opts.seed)
-    , net_cost_handler_(placer_opts, placer_state_, cube_bb)
+    , net_cost_handler_(placer_state_,
+                        placer_opts.place_algorithm,
+                        placer_opts.congestion_chan_util_threshold)
     , place_delay_model_(std::move(place_delay_model))
     , log_printer_(*this, quiet)
-    , quench_only_(placer_opts.place_quench_only)
-    , is_flat_(is_flat) {
+    , quench_only_(placer_opts.place_quench_only) {
     const auto& cluster_ctx = g_vpr_ctx.clustering();
+    const auto& device_ctx = g_vpr_ctx.device();
 
     pre_place_timing_stats_ = g_vpr_ctx.timing().stats;
 
@@ -61,6 +62,13 @@ Placer::Placer(const Netlist<>& net_list,
     // create a NoC cost handler if NoC optimization is enabled
     if (noc_opts.noc) {
         noc_cost_handler_.emplace(placer_state_.block_locs());
+    }
+
+    if (device_ctx.grid.has_interposer_cuts()) {
+        interposer_cost_handler_.emplace(placer_opts.interposer_cost_params,
+                                         [this](ClusterNetId net_id, bool use_ts) -> const t_bb& {
+                                             return net_cost_handler_.bb_coords(net_id, use_ts);
+                                         });
     }
 
     // Initialize the placement for the Simulated Annealer.
@@ -123,7 +131,16 @@ Placer::Placer(const Netlist<>& net_list,
     }
 
     // Gets initial cost and loads bounding boxes.
-    std::tie(costs_.bb_cost, std::ignore, costs_.congestion_cost) = net_cost_handler_.comp_bb_cong_cost(e_cost_methods::NORMAL);
+    auto [initial_cost_terms, expected_wirelength] = net_cost_handler_.comp_bb_cong_cost(e_cost_methods::NORMAL);
+    if (interposer_cost_handler_.has_value()) {
+        const auto [interposer_cost, interposer_cong_cost] = interposer_cost_handler_->recompute_costs();
+        initial_cost_terms.interposer_cost = interposer_cost;
+        initial_cost_terms.interposer_cong_cost = interposer_cong_cost;
+    }
+    costs_.bb_cost = initial_cost_terms.bb_cost;
+    costs_.congestion_cost = initial_cost_terms.cong_cost;
+    costs_.interposer_cost = initial_cost_terms.interposer_cost;
+    costs_.interposer_cong_cost = initial_cost_terms.interposer_cong_cost;
 
     if (placer_opts.place_algorithm.is_timing_driven()) {
         alloc_and_init_timing_objects_(net_list, analysis_opts);
@@ -155,36 +172,40 @@ Placer::Placer(const Netlist<>& net_list,
 
     log_printer_.print_initial_placement_stats();
 
-    annealer_ = std::make_unique<PlacementAnnealer>(placer_opts_, placer_state_, place_macros, costs_, net_cost_handler_, noc_cost_handler_,
+    annealer_ = std::make_unique<PlacementAnnealer>(placer_opts_, placer_state_, place_macros, costs_, net_cost_handler_, interposer_cost_handler_, noc_cost_handler_,
                                                     noc_opts_, rng_, std::move(move_generator), std::move(move_generator2), place_delay_model_.get(),
-                                                    placer_criticalities_.get(), placer_setup_slacks_.get(), timing_info_.get(), pin_timing_invalidator_.get(),
+                                                    placer_criticalities_.get(), placer_setup_slacks_, timing_info_.get(), pin_timing_invalidator_.get(),
                                                     anneal_auto_init_t_scale,
                                                     move_lim);
 }
 
-void Placer::alloc_and_init_timing_objects_(const Netlist<>& net_list,
+void Placer::alloc_and_init_timing_objects_(const ClusteredNetlist& net_list,
                                             const t_analysis_opts& analysis_opts) {
-    const auto& atom_ctx = g_vpr_ctx.atom();
-    const auto& cluster_ctx = g_vpr_ctx.clustering();
-    const auto& timing_ctx = g_vpr_ctx.timing();
-    const auto& p_timing_ctx = placer_state_.timing();
+    const AtomContext& atom_ctx = g_vpr_ctx.atom();
+    const ClusteringContext& cluster_ctx = g_vpr_ctx.clustering();
+    const TimingContext& timing_ctx = g_vpr_ctx.timing();
+    const PlacerTimingContext& p_timing_ctx = placer_state_.timing();
 
     // Update the point-to-point delays from the initial placement
     comp_td_connection_delays(place_delay_model_.get(), placer_state_);
 
-    // Initialize timing analysis
+    // Initialize timing analysis. The placement delay model only estimates one delay per
+    // connection, so it is used as both the min and max delay.
     placement_delay_calc_ = std::make_shared<PlacementDelayCalculator>(atom_ctx.netlist(),
                                                                        atom_ctx.lookup(),
                                                                        p_timing_ctx.connection_delay,
-                                                                       is_flat_);
+                                                                       p_timing_ctx.connection_delay);
     placement_delay_calc_->set_tsu_margin_relative(placer_opts_.tsu_rel_margin);
     placement_delay_calc_->set_tsu_margin_absolute(placer_opts_.tsu_abs_margin);
 
     timing_info_ = make_setup_timing_info(placement_delay_calc_, placer_opts_.timing_update_type);
 
-    placer_setup_slacks_ = std::make_unique<PlacerSetupSlacks>(cluster_ctx.clb_nlist,
-                                                               netlist_pin_lookup_,
-                                                               timing_info_);
+    // Setup slacks are only read by the slack-driven placement algorithm.
+    if (placer_opts_.uses_setup_slacks()) {
+        placer_setup_slacks_.emplace(cluster_ctx.clb_nlist,
+                                     netlist_pin_lookup_,
+                                     timing_info_);
+    }
 
     placer_criticalities_ = std::make_unique<PlacerCriticalities>(cluster_ctx.clb_nlist,
                                                                   netlist_pin_lookup_,
@@ -195,8 +216,7 @@ void Placer::alloc_and_init_timing_objects_(const Netlist<>& net_list,
                                                               netlist_pin_lookup_,
                                                               atom_ctx.netlist(),
                                                               atom_ctx.lookup(),
-                                                              timing_info_,
-                                                              is_flat_);
+                                                              timing_info_);
 
     // First time compute timing and costs, compute from scratch
     PlaceCritParams crit_params;
@@ -204,7 +224,7 @@ void Placer::alloc_and_init_timing_objects_(const Netlist<>& net_list,
     crit_params.crit_limit = placer_opts_.place_crit_limit;
 
     initialize_timing_info(crit_params, place_delay_model_.get(), placer_criticalities_.get(),
-                           placer_setup_slacks_.get(), pin_timing_invalidator_.get(),
+                           placer_setup_slacks_, pin_timing_invalidator_.get(),
                            timing_info_.get(), &costs_, placer_state_);
 
     critical_path_ = timing_info_->least_slack_critical_path();
@@ -261,19 +281,63 @@ void Placer::check_place_() {
 int Placer::check_placement_costs_() {
     int error = 0;
 
-    const auto [bb_cost_check, expected_wirelength, _] = net_cost_handler_.comp_bb_cong_cost(e_cost_methods::CHECK);
+    // The interposer and congestion cost could potentially be zero, so we need to use
+    // an absolute tolerance when comparing these costs to handle potential floating-point
+    // round-off issues. For other cost terms, we can use a relative tolerance since these
+    // costs should never be zero.
+    constexpr double PLACE_CONGESTION_COST_ABS_TOLERANCE = 1.e-6;
+    constexpr double PLACE_INTERPOSER_COST_ABS_TOLERANCE = 1.e-6;
 
-    if (fabs(bb_cost_check - costs_.bb_cost) > costs_.bb_cost * PL_INCREMENTAL_COST_TOLERANCE) {
+    auto [cost_terms_check, expected_wirelength] = net_cost_handler_.comp_bb_cong_cost(e_cost_methods::CHECK);
+    if (interposer_cost_handler_.has_value()) {
+        const auto [interposer_cost, interposer_cong_cost] = interposer_cost_handler_->recompute_costs();
+        cost_terms_check.interposer_cost = interposer_cost;
+        cost_terms_check.interposer_cong_cost = interposer_cong_cost;
+    }
+
+    if (!vtr::isclose(cost_terms_check.bb_cost, costs_.bb_cost, PL_INCREMENTAL_COST_TOLERANCE, 0.)) {
         VTR_LOG_ERROR(
             "bb_cost_check: %g and bb_cost: %g differ in check_place.\n",
-            bb_cost_check, costs_.bb_cost);
+            cost_terms_check.bb_cost, costs_.bb_cost);
+        error++;
+    }
+
+    // Ignore tiny congestion costs due to floating-point round-off.
+    // For very small congestion costs. Floating point round-off error
+    // may result in tiny numerical differences (e.g. 0 vs. -1e-15) between
+    // the incrementally maintained cost and the cost recomputed from scratch
+    // We treat both values as equivalent whenthey are below this threshold.
+    // We only apply this to congestion cost and interposer congestion cost because
+    // other cost terms are never zero.
+    if (!vtr::isclose(cost_terms_check.cong_cost, costs_.congestion_cost, PL_INCREMENTAL_COST_TOLERANCE, PLACE_CONGESTION_COST_ABS_TOLERANCE)) {
+        VTR_LOG_ERROR(
+            "cong_cost_check: %g and congestion_cost: %g differ in check_place.\n",
+            cost_terms_check.cong_cost, costs_.congestion_cost);
+        error++;
+    }
+
+    // Similar logic to congestion cost. In case of a small circuit on a large device,
+    // it's possible to have zero interposer cost so we need to handle
+    // tiny numerical differences.
+    if (!vtr::isclose(cost_terms_check.interposer_cost, costs_.interposer_cost, PL_INCREMENTAL_COST_TOLERANCE, PLACE_INTERPOSER_COST_ABS_TOLERANCE)) {
+        VTR_LOG_ERROR(
+            "interposer_cost_check: %g and interposer_cost: %g differ in check_place.\n",
+            cost_terms_check.interposer_cost, costs_.interposer_cost);
+        error++;
+    }
+
+    // Similar logic to congestion cost.
+    if (!vtr::isclose(cost_terms_check.interposer_cong_cost, costs_.interposer_cong_cost, PL_INCREMENTAL_COST_TOLERANCE, PLACE_CONGESTION_COST_ABS_TOLERANCE)) {
+        VTR_LOG_ERROR(
+            "interposer_cong_cost_check: %g and interposer_cong_cost: %g differ in check_place.\n",
+            cost_terms_check.interposer_cong_cost, costs_.interposer_cong_cost);
         error++;
     }
 
     if (placer_opts_.place_algorithm.is_timing_driven()) {
         double timing_cost_check;
         comp_td_costs(place_delay_model_.get(), *placer_criticalities_, placer_state_, &timing_cost_check);
-        if (fabs(timing_cost_check - costs_.timing_cost) > costs_.timing_cost * PL_INCREMENTAL_COST_TOLERANCE) {
+        if (!vtr::isclose(timing_cost_check, costs_.timing_cost, PL_INCREMENTAL_COST_TOLERANCE, 0.)) {
             VTR_LOG_ERROR(
                 "timing_cost_check: %g and timing_cost: %g differ in check_place.\n",
                 timing_cost_check, costs_.timing_cost);
@@ -296,16 +360,24 @@ void Placer::place() {
         do {
             vtr::Timer temperature_timer;
 
-            annealer_->outer_loop_update_timing_info();
+            annealer_->outer_loop_update_timing_info_and_cost_terms();
 
             if (placer_opts_.place_algorithm.is_timing_driven()) {
                 critical_path_ = timing_info_->least_slack_critical_path();
 
                 // see if we should save the current placement solution as a checkpoint
                 if (placer_opts_.place_checkpointing && annealer_->get_agent_state() == e_agent_state::LATE_IN_THE_ANNEAL) {
+
+                    // Must record the current cost stage in 2.5D devices when two stage interposer cost is active
+                    std::optional<e_interposer_cost_stage> interposer_cost_stage;
+                    if (interposer_cost_handler_) {
+                        interposer_cost_stage = interposer_cost_handler_->get_net_cost_stage();
+                    }
+
                     save_placement_checkpoint_if_needed(placer_state_.mutable_block_locs(),
                                                         placement_checkpoint_,
-                                                        timing_info_, costs_, critical_path_.delay());
+                                                        timing_info_, costs_, critical_path_.delay(),
+                                                        interposer_cost_stage);
                 }
             }
 
@@ -325,7 +397,7 @@ void Placer::place() {
     { // Quench
         vtr::ScopedFinishTimer temperature_timer("Placement Quench");
 
-        annealer_->outer_loop_update_timing_info();
+        annealer_->outer_loop_update_timing_info_and_cost_terms();
 
         /* Run inner loop again with temperature = 0 so as to accept only swaps
          * which reduce the cost of the placement */
@@ -347,7 +419,7 @@ void Placer::place() {
 
     if (placer_opts_.place_algorithm.is_timing_driven()) {
         perform_full_timing_update(crit_params, place_delay_model_.get(), placer_criticalities_.get(),
-                                   placer_setup_slacks_.get(), pin_timing_invalidator_.get(),
+                                   placer_setup_slacks_, pin_timing_invalidator_.get(),
                                    timing_info_.get(), &costs_, placer_state_);
 
         critical_path_ = timing_info_->least_slack_critical_path();
@@ -359,9 +431,9 @@ void Placer::place() {
     // See if our latest checkpoint is better than the current placement solution
     if (placer_opts_.place_checkpointing) {
         restore_best_placement(placer_state_,
-                               placement_checkpoint_, timing_info_, costs_,
+                               placement_checkpoint_, net_cost_handler_, timing_info_, costs_,
                                placer_criticalities_, placer_setup_slacks_, place_delay_model_,
-                               pin_timing_invalidator_, crit_params, noc_cost_handler_);
+                               pin_timing_invalidator_, crit_params, noc_cost_handler_, interposer_cost_handler_);
     }
 
     if (placer_opts_.placement_saves_per_temperature >= 1) {
@@ -382,13 +454,13 @@ void Placer::place() {
 }
 
 void Placer::update_global_state() {
-    auto& mutable_palce_ctx = g_vpr_ctx.mutable_placement();
+    PlacementContext& mutable_place_ctx = g_vpr_ctx.mutable_placement();
 
     // the placement location variables should be unlocked before being accessed
-    mutable_palce_ctx.unlock_loc_vars();
+    mutable_place_ctx.unlock_loc_vars();
 
     // copy the local location variables into the global state
-    auto& global_blk_loc_registry = mutable_palce_ctx.mutable_blk_loc_registry();
+    BlkLocRegistry& global_blk_loc_registry = mutable_place_ctx.mutable_blk_loc_registry();
     global_blk_loc_registry = placer_state_.blk_loc_registry();
 
 #ifndef NO_GRAPHICS

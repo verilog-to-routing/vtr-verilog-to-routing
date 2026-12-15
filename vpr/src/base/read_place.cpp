@@ -1,5 +1,4 @@
 #include <cstdio>
-#include <cstring>
 #include <fstream>
 
 #include "vtr_util.h"
@@ -14,6 +13,7 @@
 #include "read_place.h"
 #include "read_xml_arch_file.h"
 #include "place_util.h"
+#include "blk_loc_registry.h"
 
 static void read_place_header(std::ifstream& placement_file,
                               const char* net_file,
@@ -382,8 +382,8 @@ std::string print_place(const char* net_file,
             if (!is_place_file && (block_locs[blk_id].loc.x == INVALID_X)) {
                 continue;
             }
-            fprintf(fp, "%s\t", cluster_ctx.clb_nlist.block_pb(blk_id)->name);
-            if (strlen(cluster_ctx.clb_nlist.block_pb(blk_id)->name) < 8)
+            fprintf(fp, "%s\t", cluster_ctx.clb_nlist.block_pb(blk_id)->name.c_str());
+            if (cluster_ctx.clb_nlist.block_pb(blk_id)->name.size() < 8)
                 fprintf(fp, "\t");
 
             fprintf(fp, "%d\t%d\t%d\t%d",

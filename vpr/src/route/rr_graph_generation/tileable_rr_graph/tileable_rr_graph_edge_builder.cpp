@@ -25,10 +25,10 @@ void build_rr_graph_edges_for_source_nodes(const RRGraphView& rr_graph,
                                            RRGraphBuilder& rr_graph_builder,
                                            const vtr::vector<RRNodeId, RRSwitchId>& rr_node_driver_switches,
                                            const DeviceGrid& grids,
-                                           const size_t& layer,
+                                           size_t layer,
                                            size_t& num_edges_to_create) {
     size_t edge_count = 0;
-    for (const RRNodeId& node : rr_graph.nodes()) {
+    for (RRNodeId node : rr_graph.nodes()) {
         /* Bypass all the non OPIN nodes */
         if (e_rr_type::OPIN != rr_graph.node_type(node)) {
             continue;
@@ -63,10 +63,10 @@ void build_rr_graph_edges_for_sink_nodes(const RRGraphView& rr_graph,
                                          RRGraphBuilder& rr_graph_builder,
                                          const vtr::vector<RRNodeId, RRSwitchId>& rr_node_driver_switches,
                                          const DeviceGrid& grids,
-                                         const size_t& layer,
+                                         size_t layer,
                                          size_t& num_edges_to_create) {
     size_t edge_count = 0;
-    for (const RRNodeId& node : rr_graph.nodes()) {
+    for (RRNodeId node : rr_graph.nodes()) {
         /* Bypass all the non IPIN nodes */
         if (e_rr_type::IPIN != rr_graph.node_type(node)) {
             continue;
@@ -109,22 +109,22 @@ void build_rr_graph_edges(const RRGraphView& rr_graph,
                           const t_crr_opts& crr_opts,
                           const DeviceGrid& grids,
                           const VibDeviceGrid& vib_grid,
-                          const size_t& layer,
+                          size_t layer,
                           const vtr::Point<size_t>& device_chan_width,
                           const std::vector<t_segment_inf>& segment_inf,
                           const std::vector<t_segment_inf>& segment_inf_x,
                           const std::vector<t_segment_inf>& segment_inf_y,
                           const std::vector<vtr::Matrix<int>>& Fc_in,
                           const std::vector<vtr::Matrix<int>>& Fc_out,
-                          const e_switch_block_type& sb_type,
-                          const int& Fs,
-                          const e_switch_block_type& sb_subtype,
-                          const int& sub_fs,
-                          const bool& perimeter_cb,
-                          const bool& opin2all_sides,
-                          const bool& concat_wire,
-                          const bool& wire_opposite_side,
-                          const RRSwitchId& delayless_switch,
+                          e_switch_block_type sb_type,
+                          int Fs,
+                          e_switch_block_type sb_subtype,
+                          int sub_fs,
+                          bool perimeter_cb,
+                          bool opin2all_sides,
+                          bool concat_wire,
+                          bool wire_opposite_side,
+                          RRSwitchId delayless_switch,
                           const int route_verbosity) {
 
     if (!vib_grid.is_empty()) {
@@ -139,7 +139,8 @@ void build_rr_graph_edges(const RRGraphView& rr_graph,
                                  segment_inf_x,
                                  segment_inf_y,
                                  perimeter_cb,
-                                 delayless_switch);
+                                 delayless_switch,
+                                 crr_opts.gsb_version);
     } else {
         build_rr_graph_regular_edges(rr_graph,
                                      rr_graph_builder,
@@ -171,7 +172,7 @@ void build_rr_graph_edges(const RRGraphView& rr_graph,
 void build_rr_graph_direct_connections(const RRGraphView& rr_graph,
                                        RRGraphBuilder& rr_graph_builder,
                                        const DeviceGrid& grids,
-                                       const size_t& layer,
+                                       size_t layer,
                                        const std::vector<t_direct_inf>& directs,
                                        const std::vector<t_clb_to_clb_directs>& clb_to_clb_directs) {
     for (size_t ix = 0; ix < grids.width(); ++ix) {
@@ -201,13 +202,14 @@ void build_rr_graph_vib_edges(const RRGraphView& rr_graph,
                               vtr::vector<RRNodeId, RRSwitchId>& rr_node_driver_switches,
                               const DeviceGrid& grids,
                               const VibDeviceGrid& vib_grid,
-                              const size_t& layer,
+                              size_t layer,
                               const vtr::Point<size_t>& device_chan_width,
                               const std::vector<t_segment_inf>& segment_inf,
                               const std::vector<t_segment_inf>& segment_inf_x,
                               const std::vector<t_segment_inf>& segment_inf_y,
-                              const bool& perimeter_cb,
-                              const RRSwitchId& delayless_switch) {
+                              bool perimeter_cb,
+                              RRSwitchId delayless_switch,
+                              e_gsb_version gsb_version) {
     /* Create map from mux name to index */
 
     size_t num_edges_to_create = 0;
@@ -233,7 +235,7 @@ void build_rr_graph_vib_edges(const RRGraphView& rr_graph,
             /* Create a GSB object */
             const RRGSB& rr_gsb = build_one_tileable_rr_gsb(grids, rr_graph,
                                                             device_chan_width, segment_inf_x, segment_inf_y,
-                                                            layer, gsb_coord, perimeter_cb);
+                                                            layer, gsb_coord, perimeter_cb, gsb_version);
 
             t_vib_map vib_map;
             vib_map = build_vib_map(rr_graph, grids, vib_grid, rr_gsb, segment_inf, layer, gsb_coord, gsb_coord);
@@ -255,7 +257,7 @@ void build_rr_graph_vib_edges(const RRGraphView& rr_graph,
         /* Create a GSB object */
         const RRGSB& rr_gsb = build_one_tileable_rr_gsb(grids, rr_graph,
                                                         device_chan_width, segment_inf_x, segment_inf_y,
-                                                        layer, gsb_coord, perimeter_cb);
+                                                        layer, gsb_coord, perimeter_cb, gsb_version);
 
         t_vib_map vib_map;
         vib_map = build_vib_map(rr_graph, grids, vib_grid, rr_gsb, segment_inf, layer, gsb_coord, actual_coord);
@@ -280,7 +282,7 @@ void build_rr_graph_vib_edges(const RRGraphView& rr_graph,
         /* Create a GSB object */
         const RRGSB& rr_gsb = build_one_tileable_rr_gsb(grids, rr_graph,
                                                         device_chan_width, segment_inf_x, segment_inf_y,
-                                                        layer, gsb_coord, perimeter_cb);
+                                                        layer, gsb_coord, perimeter_cb, gsb_version);
 
         t_vib_map vib_map;
         vib_map = build_vib_map(rr_graph, grids, vib_grid, rr_gsb, segment_inf, layer, gsb_coord, actual_coord);
@@ -303,21 +305,21 @@ void build_rr_graph_regular_edges(const RRGraphView& rr_graph,
                                   const vtr::vector<RRNodeId, RRSwitchId>& rr_node_driver_switches,
                                   const t_crr_opts& crr_opts,
                                   const DeviceGrid& grids,
-                                  const size_t& layer,
+                                  size_t layer,
                                   const vtr::Point<size_t>& device_chan_width,
                                   const std::vector<t_segment_inf>& segment_inf,
                                   const std::vector<t_segment_inf>& segment_inf_x,
                                   const std::vector<t_segment_inf>& segment_inf_y,
                                   const std::vector<vtr::Matrix<int>>& Fc_in,
                                   const std::vector<vtr::Matrix<int>>& Fc_out,
-                                  const e_switch_block_type& sb_type,
-                                  const int& Fs,
-                                  const e_switch_block_type& sb_subtype,
-                                  const int& sub_fs,
-                                  const bool& perimeter_cb,
-                                  const bool& opin2all_sides,
-                                  const bool& concat_wire,
-                                  const bool& wire_opposite_side,
+                                  e_switch_block_type sb_type,
+                                  int Fs,
+                                  e_switch_block_type sb_subtype,
+                                  int sub_fs,
+                                  bool perimeter_cb,
+                                  bool opin2all_sides,
+                                  bool concat_wire,
+                                  bool wire_opposite_side,
                                   const int route_verbosity) {
     vtr::ScopedStartFinishTimer timer("Build RR Graph Edges");
     bool build_crr_edges = !crr_opts.sb_templates.empty();
@@ -331,23 +333,18 @@ void build_rr_graph_regular_edges(const RRGraphView& rr_graph,
     // Building CRR Graph
     std::unique_ptr<crrgenerator::CRRConnectionBuilder> crr_connection_builder;
     std::unique_ptr<crrgenerator::SwitchBlockManager> sb_manager;
-    std::unique_ptr<crrgenerator::NodeLookupManager> node_lookup;
     if (build_crr_edges) {
         sb_manager = std::make_unique<crrgenerator::SwitchBlockManager>(crr_opts.sb_maps,
                                                                         crr_opts.sb_templates,
                                                                         crr_opts.annotated_rr_graph,
                                                                         route_verbosity);
-        node_lookup = std::make_unique<crrgenerator::NodeLookupManager>(rr_graph,
-                                                                        grids.width(),
-                                                                        grids.height());
+
         crr_connection_builder = std::make_unique<crrgenerator::CRRConnectionBuilder>(rr_graph,
-                                                                                      *node_lookup,
                                                                                       *sb_manager,
-                                                                                      route_verbosity);
+                                                                                      route_verbosity,
+                                                                                      crr_opts.gsb_version);
         crr_connection_builder->initialize(grids.width(),
                                            grids.height(),
-                                           crr_opts.preserve_input_pin_connections,
-                                           crr_opts.preserve_output_pin_connections,
                                            crr_opts.annotated_rr_graph);
     }
 
@@ -366,54 +363,50 @@ void build_rr_graph_regular_edges(const RRGraphView& rr_graph,
             VTR_LOGV(route_verbosity > 1, "Building edges for GSB[%lu][%lu]\n", ix, iy);
 
             vtr::Point<size_t> gsb_coord(ix, iy);
-            /* Create a GSB object */
-            const RRGSB& rr_gsb = build_one_tileable_rr_gsb(grids, rr_graph,
-                                                            device_chan_width, segment_inf_x, segment_inf_y,
-                                                            layer, gsb_coord, perimeter_cb);
 
-            t_track2pin_map track2ipin_map; /* [0..track_gsb_side][0..num_tracks][ipin_indices] */
-            t_pin2track_map opin2track_map; /* [0..gsb_side][0..num_opin_node][track_indices] */
-
-            /* adapt the track_to_ipin_lookup for the GSB nodes */
-            if (!build_crr_edges || crr_opts.preserve_input_pin_connections) {
-                track2ipin_map = build_gsb_track_to_ipin_map(rr_graph, rr_gsb, grids, segment_inf, Fc_in);
-            }
-
-            /* adapt the opin_to_track_map for the GSB nodes */
-            if (!build_crr_edges || crr_opts.preserve_output_pin_connections) {
-                opin2track_map = build_gsb_opin_to_track_map(rr_graph, rr_gsb, grids, segment_inf, Fc_out, opin2all_sides);
-            }
-
-            /* adapt the switch_block_conn for the GSB nodes */
-            t_track2track_map sb_conn; /* [0..from_gsb_side][0..chan_width-1][track_indices] */
             if (build_crr_edges) {
+                /* When CRR edges are built, all GSB connections (including input
+                 * and output pin connections) come from the CRR template. */
                 build_crr_gsb_edges(rr_graph_builder,
                                     num_edges_to_create,
                                     rr_node_driver_switches,
-                                    rr_gsb,
+                                    gsb_coord,
                                     *crr_connection_builder,
                                     delay_to_switch_id,
                                     route_verbosity);
             } else {
-                sb_conn = build_gsb_track_to_track_map(rr_graph,
-                                                       rr_gsb,
-                                                       sb_type,
-                                                       Fs,
-                                                       sb_subtype,
-                                                       sub_fs,
-                                                       concat_wire,
-                                                       wire_opposite_side,
-                                                       segment_inf);
-            }
+                /* Create a GSB object */
+                const RRGSB& rr_gsb = build_one_tileable_rr_gsb(grids, rr_graph,
+                                                                device_chan_width, segment_inf_x, segment_inf_y,
+                                                                layer, gsb_coord, perimeter_cb,
+                                                                crr_opts.gsb_version);
 
-            /* Build edges for a GSB */
-            build_edges_for_one_tileable_rr_gsb(rr_graph_builder,
-                                                rr_gsb,
-                                                track2ipin_map,
-                                                opin2track_map,
-                                                sb_conn,
-                                                rr_node_driver_switches,
-                                                num_edges_to_create);
+                /* adapt the track_to_ipin_lookup for the GSB nodes */
+                t_track2pin_map track2ipin_map = build_gsb_track_to_ipin_map(rr_graph, rr_gsb, grids, segment_inf, Fc_in);
+
+                /* adapt the opin_to_track_map for the GSB nodes */
+                t_pin2track_map opin2track_map = build_gsb_opin_to_track_map(rr_graph, rr_gsb, grids, segment_inf, Fc_out, opin2all_sides);
+
+                /* adapt the switch_block_conn for the GSB nodes */
+                t_track2track_map sb_conn = build_gsb_track_to_track_map(rr_graph,
+                                                                         rr_gsb,
+                                                                         sb_type,
+                                                                         Fs,
+                                                                         sb_subtype,
+                                                                         sub_fs,
+                                                                         concat_wire,
+                                                                         wire_opposite_side,
+                                                                         segment_inf);
+
+                /* Build edges for a GSB */
+                build_edges_for_one_tileable_rr_gsb(rr_graph_builder,
+                                                    rr_gsb,
+                                                    track2ipin_map,
+                                                    opin2track_map,
+                                                    sb_conn,
+                                                    rr_node_driver_switches,
+                                                    num_edges_to_create);
+            }
 
             /* Finish this GSB, go to the next*/
             rr_graph_builder.build_edges(true);

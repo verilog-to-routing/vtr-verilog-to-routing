@@ -118,7 +118,11 @@ class t_chan_seg_details {
         , seg_detail_(init_seg_details) {}
 
   public:
+    /// Length of the wire at this location: 0 if there is no wire, and less than
+    /// arch_length() if the wire was clipped at a device edge or an interposer cut.
     int length() const { return length_; }
+    /// Length of the wire's segment type.
+    int arch_length() const { return seg_detail_->length; }
     int seg_start() const { return seg_start_; }
     int seg_end() const { return seg_end_; }
 

@@ -5,10 +5,19 @@
  * The main drawing file. Contains the setup for ezgl application, ui setup, and graphics functions
  *
  * This is VPR's main graphics application program. The program interacts with ezgl/graphics.hpp,
- * which provides an API for displaying graphics on both X11 and Win32. The most important
- * subroutine in this file is draw_main_canvas(), which is a callback function that will be called
- * whenever the screen needs to be updated. Then, draw_main_canvas() will decide what
- * drawing subroutines to call depending on whether PLACEMENT or ROUTING is shown on screen.
+ * which provides an API for displaying graphics on both X11 and Win32.
+ * draw_main_canvas_persistent() builds the main scene, including the device
+ * layout and routed connections, for the graphics stage shown on screen.
+ * draw_main_canvas_immediate() handles small drawing updates that are cheap
+ * to compute and may need to be (independently) refreshed more often than the main scene.
+ *
+ * ezgl runs the persistent callback first and the immediate callback second
+ * on a full redraw. After a pan or zoom, ezgl's GPU-backed RHI renderer can
+ * reuse the cached scene geometry if VPR confirms it is still valid. In that
+ * case, RHI reruns the immediate callback to paint an overlay above the scene
+ * and saves the work of rebuilding the main geometry. The immediate and deferred backends
+ * always perform a full redraw on view changes.
+ *
  * The initial_setup_X() functions link the menu button signals to the corresponding drawing functions.
  * As a note, looks into draw_global.c for understanding the data structures associated with drawing->
  *
@@ -18,6 +27,7 @@
  * Last updated: August 2022
  */
 
+#include "routing_netlist_fwd.h"
 #include "blk_loc_registry.h"
 #include "physical_types.h"
 #include "rr_graph_type.h"
@@ -34,9 +44,10 @@
 #include "rr_graph_fwd.h"
 #include "vtr_color_map.h"
 #include "vtr_ndoffsetmatrix.h"
+#include "route_tree.h"
 
 extern ezgl::application::settings settings;
-extern ezgl::application application;
+extern ezgl::application* application;
 
 #endif /* NO_GRAPHICS */
 
@@ -44,6 +55,21 @@ void update_screen(ScreenUpdatePriority priority,
                    const char* msg,
                    e_pic_type pic_on_screen_val,
                    std::shared_ptr<const SetupTimingInfo> timing_info);
+
+/**
+ * @brief Mark a stage as fully complete.
+ *
+ * Records that the given stage (PLACEMENT, ROUTING, ANALYTICAL_PLACEMENT, …)
+ * has finished. The `wait_for_stage <stage>_done` graphics-command barrier
+ * advances only when both the current pic_on_screen matches the requested
+ * stage AND that stage has been marked complete here. This lets scripted
+ * commands defer past per-iteration update_screen() checkpoints and run
+ * only on the post-stage update_screen() where the underlying contexts
+ * (route_ctx, place_ctx, …) are fully settled.
+ *
+ * Call once per stage immediately before that stage's final update_screen.
+ */
+void notify_stage_complete(e_pic_type stage);
 
 //FIXME: Currently broken if no rr-graph is loaded
 /**
@@ -69,15 +95,15 @@ void set_initial_world_ap();
  */
 void set_initial_world();
 
-/* Sets the static show_graphics and gr_automode variables to the    *
- * desired values.  They control if graphics are enabled and, if so, *
- * how often the user is prompted for input.                         */
-void init_graphics_state(bool show_graphics_val,
-                         int gr_automode_val,
-                         enum e_route_type route_type,
-                         bool save_graphics,
-                         std::string graphics_commands,
-                         bool is_flat);
+/**
+ * @brief Initializes graphics for the current device: sets the draw state from
+ * the command-line options, creates the application, allocates the draw
+ * structures and draw coordinates and, under --disp on, builds the GUI without
+ * showing it so its widgets exist before the first update_screen() pause.
+ *
+ * Call once the device grid is valid.
+ */
+void init_graphics(const t_vpr_setup& vpr_setup, const t_arch& arch);
 
 /* Allocates the structures needed to draw the placement and routing.*/
 void alloc_draw_structs(const t_arch* arch);
@@ -93,6 +119,18 @@ const ezgl::color DRIVEN_BY_IT_COLOR = ezgl::LIGHT_MEDIUM_BLUE;
 
 const float WIRE_DRAWING_WIDTH = 0.5;
 
+// Helps determine when routing resources should be decluttered. Channel nodes in the same region are placed parallel to each other by one world unit.
+// However, they are always drawn as one pixel wide regardless of the zoom level. Therefore, we want to keep the world to pixel ratio below 1
+// so that the channel nodes do not blend into a cluster, and 0.8 is a good threshold for this reason.
+constexpr double DRAW_RR_MAX_WORLD_UNITS_PER_PIXEL = 0.8;
+
+/**
+ * @brief Calculate the ratio between pixels and world units spanning the screen width.
+ * 
+ * @return Returns the ratio described above, which is usually used to determine when decluttering should occur.
+ */
+double get_pixels_per_world_unit(ezgl::renderer* g);
+
 /* Find the edge between two rr nodes */
 t_edge_size find_edge(RRNodeId prev_inode, RRNodeId inode);
 
@@ -102,18 +140,15 @@ int get_track_num(int inode, const vtr::OffsetMatrix<int>& chanx_track, const vt
 //Returns the drawing coordinates of the specified pin
 ezgl::point2d atom_pin_draw_coord(AtomPinId pin);
 
-//Returns the drawing coordinates of the specified tnode
-ezgl::point2d tnode_draw_coord(tatum::NodeId node);
-
 /* Converts a vtr Color to a ezgl Color. */
 ezgl::color to_ezgl_color(vtr::Color<float> color);
 
 /* This helper function determines whether a net has been highlighted. The highlighting
  * could be caused by the user clicking on a routing resource, toggled, or
  * fan-in/fan-out of a highlighted node. */
-bool draw_if_net_highlighted(ParentNetId inet);
+bool draw_if_net_highlighted(RoutingNetId inet);
 std::vector<RRNodeId> trace_routed_connection_rr_nodes(
-    ClusterNetId net_id,
+    RoutingNetId net_id,
     int driver_pin,
     int sink_pin);
 
@@ -156,7 +191,7 @@ ezgl::color get_block_type_color(t_physical_tile_type_ptr type);
 /* Lightens a color's luminance [0, 1] by an absolute 'amount' */
 ezgl::color lighten_color(ezgl::color color, float amount);
 
-void toggle_window_mode(GtkWidget* /*widget*/, ezgl::application* /*app*/);
+void toggle_window_mode(QWidget* /*widget*/, ezgl::application* /*app*/);
 
 size_t get_max_fanout();
 

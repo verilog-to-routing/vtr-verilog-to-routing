@@ -43,9 +43,73 @@ where:
 
     is the technology mapped netlist in :ref:`BLIF format <vpr_blif_file>` to be implemented
 
-VPR will then pack, place, and route the circuit onto the specified architecture.
+By default, VPR will run the analytical placement flow, performing integrated packing and placement, followed by routing and analysis.
+To use the traditional sequential flow (pack, place, route, analysis), pass all four stage flags explicitly (see :ref:`stage_options`).
 
 By default VPR will perform a binary search routing to find the minimum channel width required to route the circuit.
+
+.. _vpr_options_file:
+
+Options File
+------------
+
+Instead of passing every option on the command-line, options can be read from a YAML file.
+
+.. option:: --options_file <file>
+
+    Reads additional command-line options from the YAML file ``<file>``.
+
+    The file is a map from option name to value.
+    For example, the file ``my_options.yaml``:
+
+    .. code-block:: yaml
+
+        # Comments may be on their own line...
+        architecture: my_arch.xml   # ...or at the end of a line.
+        circuit: my_circuit.blif    # Positional arguments: give both or neither.
+        route_chan_width: 100
+        --seed: 7                   # The leading "--" is optional.
+
+        # Flags: true sets the flag, false leaves it out.
+        pack: true
+        place: true
+        analytical_place: false
+
+        timing_analysis: on         # Passed as "on", not as the YAML boolean true.
+        timing_report_detail: "detailed"  # Quotes are optional.
+
+        # Options which take multiple values are given as a list,
+        # either as [in2reg, reg2reg] or as one "- item" per line:
+        timing_report_path_categories:
+          - in2reg
+          - reg2reg
+
+    can be used as::
+
+        vpr --options_file my_options.yaml
+
+    which is equivalent to::
+
+        vpr my_arch.xml my_circuit.blif --route_chan_width 100 --seed 7 --pack --place --timing_analysis on --timing_report_detail detailed --timing_report_path_categories in2reg reg2reg
+
+    The options in the file are used exactly as if they were written on the command-line in place of ``--options_file <file>``, and follow the usual rules:
+
+    * An option which takes a single value may only be given once, so it can not be given both in the file and on the command-line.
+    * Flags (options which take no value, such as ``--pack``) are given as ``true`` (set the flag) or ``false`` (do not set it).
+      YAML's other boolean words (``yes``/``no``, ``on``/``off``) are also accepted.
+    * Options which take multiple values are given as a YAML list, either on one line (``[a, b]``) or with one ``- item`` per line.
+      Values given both in the file and on the command-line are combined, in the order they appear.
+    * Values are passed to VPR as the text written in the file (without any quotes), so they take the same values as on the command-line.
+      For example, ``--timing_analysis`` takes ``on`` or ``off``, not ``true`` or ``false``.
+    * Relative file paths are relative to the directory VPR is run from, not to the location of the options file.
+    * The positional arguments (``architecture`` and ``circuit``) may be given in the file.
+      If either is given in the file, both must be, and neither may then be given on the command-line.
+    * Only one options file may be given, and it may not contain ``options_file``.
+    * Comments (``# ...``) may be used, on their own line or at the end of a line.
+    * The leading ``--`` of an option name is optional (``seed`` and ``--seed`` are equivalent).
+      Positional arguments have no leading ``--`` (``architecture``, not ``--architecture``).
+
+    The VPR log shows both the command-line VPR was run with and an equivalent command-line with the options file replaced by its options, which can be re-run without the file.
 
 Detailed Command-line Options
 -----------------------------
@@ -70,43 +134,77 @@ Values in curly braces separated by vertical bars, e.g. ``{on | off}``, indicate
 
 Stage Options
 ^^^^^^^^^^^^^
-VPR runs all stages of (pack, place, route, and analysis) if none of :option:`--pack`, :option:`--place`, :option:`--route` or :option:`--analysis` are specified.
+When none of the stage flags below are specified, VPR runs the **default flow**: analytical
+placement (integrated packing + placement), routing, and analysis.
+
+When one or more stage flags are specified, **only those stages** are run.
+
+To run the **traditional sequential flow** (separate pack, place, route, and analysis stages)
+instead of the default analytical placement flow, pass all four stage flags explicitly:
+
+.. code-block:: shell
+
+    vpr <architecture> <circuit> --pack --place --route --analysis
+
+.. note::
+
+    The traditional sequential flow was the previous default. Scripts or flows that previously ran
+    ``vpr <architecture> <circuit>`` without stage flags and relied on the pack → place → route
+    behavior must now add ``--pack --place --route --analysis`` explicitly.
 
 .. option:: --pack
 
-    Run packing stage
+    Run packing stage (part of the traditional flow; not used with :option:`--analytical_place`).
 
     **Default:** ``off``
 
 .. option:: --place
 
-    Run placement stage
+    Run placement stage (part of the traditional flow; not used with :option:`--analytical_place`).
 
     **Default:** ``off``
 
 .. option:: --analytical_place
 
     Run the analytical placement flow.
-    This flows uses an integrated packing and placement algorithm which uses information from the primitive level to improve clustering and placement;
-    as such, the :option:`--pack` and :option:`--place` options should not be set when this option is set.
-    This flow requires that the device has a fixed size and some of the primitive blocks are fixed somewhere on the device grid.
+    This flow uses an integrated packing and placement algorithm which uses information from the primitive level to improve clustering and placement;
+    as such, the :option:`--pack` and :option:`--place` options are not used when this option is set.
+    This flow supports both automatic device sizing (via :option:`--device` ``auto``) and fixed device sizes (via :option:`--device` with a ``<fixed_layout>`` name, or via :option:`--device_width` with :option:`--device` ``auto``).
+    Placement constraints can optionally be used to fix primitive blocks to specific locations on the device grid.
+
+    .. note::
+
+        This is the first stage of the **default flow**: when no stage flags are specified, VPR
+        runs analytical placement, routing, and analysis automatically.
 
     .. seealso:: See :ref:`analytical_placement_options` for the options for this flow.
 
-    .. seealso:: See :ref:`Fixed FPGA Grid Layout <fixed_arch_grid_layout>` and :option:`--device` for how to fix the device size.
+    .. seealso:: See :ref:`Fixed FPGA Grid Layout <fixed_arch_grid_layout>`, :option:`--device`, and :option:`--device_width` for how to fix the device size.
 
     .. seealso:: See :ref:`VPR Placement Constraints <placement_constraints>` for how to fix primitive blocks in a design to the device grid.
 
-    .. warning::
+    **Default:** ``off``
 
-        This analytical placement flow is experimental and under active development.
+.. option:: --global_place
+
+    Run only the Global Placement stage of the analytical placement flow (see :option:`--analytical_place`).
+    The flow stops right after global placement; full legalization and detailed placement are skipped, so no
+    clustered netlist or placement is produced.
+    After global placement, post-global placement quality metrics are reported.
+
+    If a flat placement is provided with :option:`--read_flat_place`, the global placer is not run; instead,
+    the flat placement is read and used as the global placement solution.
+
+    The global placement solution can be written to a file using :option:`--write_post_gp_flat_place`.
+
+    This option cannot be combined with :option:`--route` or :option:`--analysis`.
+    If :option:`--analytical_place` is also specified, the full analytical placement flow is run.
 
     **Default:** ``off``
 
 .. option:: --route
 
-    Run routing stage
-    This also implies --analysis if routing was successful.
+    Run routing stage.
 
     **Default:** ``off``
 
@@ -128,13 +226,17 @@ Graphics Options
 
     **Default:** ``off``
 
-.. option:: --auto <int>
+.. option:: --graphics_pause {every_update | major | final_stage | never}
 
-    Can be 0, 1, or 2.
     This sets how often you must click Proceed to continue execution after viewing the graphics.
-    The higher the number, the more infrequently the program will pause.
 
-    **Default:** ``1``
+    * ``every_update``: pause at every step (e.g. each temperature or router iteration).
+    * ``major``: pause at major checkpoints, such as the end of each stage.
+    * ``final_stage``: skip graphics at intermediate stages and pause once the last requested stage completes: routing if it is run or loaded (e.g. with :option:`--route` or :option:`--analysis`), otherwise placement.
+      This applies to the interactive window, :option:`--save_graphics` and :option:`--graphics_commands` alike, and a ``wait_for_stage`` command for any other stage is an error.
+    * ``never``: never pause.
+
+    **Default:** ``major``
 
 .. option:: --save_graphics {on | off}
 
@@ -155,9 +257,24 @@ Graphics Options
     * set_macros <int>
          Sets the placement macro drawing state
     * set_nets <int>
-         Sets the net drawing state
+         Sets the net drawing state.
+         ``0`` = nets off,
+         ``1`` = flylines (direct source-to-sink lines),
+         ``2`` = routed nets (actual routed wire paths).
     * set_cpd <int>
-         Sets the criticla path delay drawing state
+         Sets the critical path delay drawing state.
+         Bitmask: ``0`` = off,
+         bit 0 (``1``) = flylines along the critical path,
+         bit 1 (``2``) = per-edge delay labels,
+         bit 2 (``4``) = routed-wire highlight along the critical path.
+         Useful values: ``1`` = flylines, ``3`` = flylines + delays,
+         ``4`` = routing only, ``5`` = flylines + routing,
+         ``7`` = flylines + delays + routing.
+         Values ``2`` and ``6`` are degenerate (no-ops): delay labels are
+         drawn alongside flylines, so the delay bit on its own renders
+         nothing.
+         Bit 2 (routing) only renders at the routing stage; gate with
+         ``wait_for_stage routing_done``.
     * set_routing_util <int>
          Sets the routing utilization drawing state
     * set_clip_routing_util <int>
@@ -171,7 +288,31 @@ Graphics Options
     * set_draw_net_max_fanout <int>
          Sets the maximum fanout for nets to be drawn (if fanout is beyond this value the net will not be drawn)
     * set_congestion <int>
-         Sets the routing congestion drawing state
+         Sets the routing congestion drawing state.
+         ``0`` = off, ``1`` = congested nodes, ``2`` = congested nodes + nets.
+         Only renders when invoked at the routing stage.
+    * wait_for_stage <stage>_<initial|done>
+         Pauses script execution until VPR reaches the named stage at the
+         requested checkpoint. Stages: ``placement``, ``routing``.
+
+         - ``<stage>_initial`` resumes on the *first* ``update_screen()``
+           call at that stage. Per-iteration state is mid-flight, but
+           anything that only needs already-settled inputs to that stage
+           (e.g. flylines based on netlist topology, route trees from the
+           first routing iteration) is available.
+         - ``<stage>_done`` resumes on the *post*-stage ``update_screen()``
+           checkpoint, where the underlying contexts (``place_ctx``,
+           ``route_ctx``) are fully settled. Required for any renderer that
+           depends on final per-stage output — e.g. ``set_congestion`` /
+           ``set_routing_util`` (need final occupancy data) or visual
+           regression goldens.
+
+         Commands placed after the barrier run on the matching checkpoint.
+         Examples::
+
+             wait_for_stage placement_done; save_graphics place.png;
+             wait_for_stage routing_initial; set_nets 2; save_graphics nets.png;
+             wait_for_stage routing_done; set_congestion 1; save_graphics cong.png;
     * exit <int>
          Exits VPR with specified exit code
 
@@ -192,7 +333,7 @@ Graphics Options
 
     Note that drawing state is reset to its previous state after these commands are invoked.
 
-    Like the interactive graphics :option`<--disp>` option, the :option:`--auto` option controls how often the commands specified with this option are invoked.
+    Like the interactive graphics :option`<--disp>` option, the :option:`--graphics_pause` option controls how often the commands specified with this option are invoked.
 
 .. _general_options:
 
@@ -206,7 +347,7 @@ General Options
 
     Specifies which device layout/floorplan to use from the architecture file.  Valid values are:
 
-    * ``auto`` VPR uses the smallest device satisfying the circuit's resource requirements.  This option will use the ``<auto_layout>`` tag if it is present in the architecture file in order to construct the smallest FPGA that has sufficient resources to fit the design. If the ``<auto_layout>`` tag is not present, the ``auto`` option chooses the smallest device amongst all the architecture file's ``<fixed_layout>`` specifications into which the design can be packed.
+    * ``auto`` VPR uses the smallest device satisfying the circuit's resource requirements.  This option will use the ``<auto_layout>`` tag if it is present in the architecture file in order to construct the smallest FPGA that has sufficient resources to fit the design. If the ``<auto_layout>`` tag is not present, the ``auto`` option chooses the smallest device amongst all the architecture file's ``<fixed_layout>`` specifications into which the design can be packed. When :option:`--device_width` is set, VPR instead uses the specified grid width and derives the height from the ``<auto_layout>`` aspect ratio.
     * Any string matching ``name`` attribute of a device layout defined with a ``<fixed_layout>`` tag in the :ref:`arch_grid_layout` section of the architecture file.
 
     If the value specified is neither ``auto`` nor matches the ``name`` attribute value of a ``<fixed_layout>`` tag, VPR issues an error.
@@ -214,6 +355,15 @@ General Options
     .. note:: If the only layout in the architecture file is a single device specified using ``<fixed_layout>``, it is recommended to always specify the ``--device`` option; this prevents the value ``--device auto`` from interfering with operations supported only for ``<fixed_layout>`` grids.
 
     **Default:** ``auto``
+
+.. option:: --device_width <int>
+
+    When :option:`--device` is ``auto``, use a fixed grid width instead of auto-sizing the device to fit the circuit.
+    Grid height is derived from the ``<auto_layout>`` aspect ratio in the architecture file.
+
+    .. note:: This option is only valid when :option:`--device` is ``auto``. The architecture file must define an ``<auto_layout>`` tag so that the grid height can be computed from the specified width.
+
+    **Default:** ``0`` (disabled; device width is auto-sized)
 
 .. option:: -j, --num_workers <int>
 
@@ -229,7 +379,7 @@ General Options
 
     * Timing Analysis
     * Routing (If routing algorithm is set to parallel or parallel_decomp; See :option:`--router_algorithm`)
-    * Portions of analytical placement (If using the analytical placement flow and compiled VPR with Eigen enabled; See :option:`--analytical_place`)
+    * Portions of analytical placement (If using the analytical placement flow; See :option:`--analytical_place`)
 
     .. note:: To compile VPR to allow the usage of parallel workers, ``libtbb-dev`` must be installed in the system.
 
@@ -242,10 +392,21 @@ General Options
 
     **Default:**  ``on``
 
-.. option:: --echo_file {on | off}
+.. option:: --echo_file {on | off | <echo_file_name> [<echo_file_name> ...]}
 
     Generates echo files of key internal data structures.
     These files are generally used for debugging vpr, and typically end in ``.echo``
+
+    * ``off``: No echo files are generated.
+    * ``on``: All echo files are generated.
+    * ``<echo_file_name> [<echo_file_name> ...]``: Only the listed echo files are generated, identified by their default file names.
+      This is useful when only a few echo files are needed, since some echo files can be very large.
+
+    For example, the following generates only the timing graph analysis and clusters echo files:
+
+    .. code-block:: none
+
+        --echo_file timing_graph.analysis.echo clusters.echo
 
     **Default:** ``off``
 
@@ -279,10 +440,12 @@ General Options
 
 .. option:: --constant_net_method {global | route}
 
-    Specifies how constant nets (i.e. those driven to a constant value) are handled:
+    Specifies how constant nets (i.e. those driven by a constant generator such as vcc/gnd) are handled:
 
-     * ``global``: Treat constant nets as globals (not routed)
+     * ``global``: Treat constant nets as ignored (not routed)
      * ``route``: Treat constant nets as normal nets (routed)
+
+    Nets which are only inferred to be constant (e.g. the output of a primitive whose inputs are all constant, see :option:`--const_gen_inference`) are always routed, since the primitive driving them is still implemented.
 
      **Default:** ``global``
 
@@ -400,6 +563,7 @@ Use the options below to override this default naming behaviour.
 .. option:: --read_rr_edge_override <file>
 
     Reads a file that overrides the intrinsic delay of specific edges in RR graph.
+    See the :ref:`file format <rr_edge_override_file_format>`.
 
     This option should be used with both :option:`--read_rr_graph` and :option:`--write_rr_graph`. When used this way,
     VPR reads the RR graph, updates the delays of selected edges using :option:`--read_rr_edge_override`,
@@ -427,7 +591,7 @@ Use the options below to override this default naming behaviour.
 
 .. option:: --write_placement_delay_lookup <file>
 
-    Writes the placement delay lookup to the specified file. Expects a file extension of either ``.capnp`` or ``.bin``.
+    Writes the placement delay lookup to the specified file. Expects a file extension of either ``.capnp`` or ``.bin``. Not supported for the simple place delay model.
 
 .. option:: --read_initial_place_file <file>
 
@@ -501,6 +665,35 @@ Use the options below to override this default naming behaviour.
 
     * The x, y, and sub_tile location of the cluster that contains this atom.
 
+.. option:: --write_post_gp_flat_place <file>
+
+    Writes the flat placement produced by Global Placement in the analytical
+    placement flow (see :option:`--analytical_place` and :option:`--global_place`)
+    into a flat placement file (see :ref:`flat placement file format <vpr_flat_place_file>`).
+
+    For each atom in the netlist, the (x, y, layer) position and sub_tile chosen by
+    the global placer are stored. Since the global placement has not been legalized
+    yet, these positions may be fractional (off-grid). This file can be read back in
+    using :option:`--read_flat_place`.
+
+.. option:: --flat_place_verbosity <int>
+
+    Controls how much annotation is written into flat placement files
+    (see :ref:`flat placement file format <vpr_flat_place_file>`). Annotations are
+    written as a ``#`` comment after the ``<atom_sub_tile>`` column and are
+    informational only: :option:`vpr --read_flat_place` does not parse them. Each
+    level includes what the levels below it print.
+
+    * ``0``: No annotation and no header comments, i.e. only the columns the reader
+      parses. The output is then exactly the input format documented above, and
+      carries no build timestamp, so it is reproducible across runs.
+    * ``1``: Header comments, plus the cluster block number and the primitive type
+      of each atom.
+    * ``2``: Additionally each atom's ``site_path``, the hierarchical path of the
+      primitive it was placed on within its cluster.
+
+    **Default:** ``1``
+
 .. _netlist_options:
 
 Netlist Options
@@ -516,6 +709,21 @@ By default VPR will remove buffer LUTs, and iteratively sweep the netlist to rem
 
     Occasionally buffer LUTs are inserted for other purposes, and this option can be used to preserve them.
     Disabling buffer absorption can also improve the matching between the input and post-synthesis netlist/SDF.
+
+    **Default**: ``on``
+
+.. option:: --merge_constant_generators {on | off}
+
+    Controls whether constant generators of the same value are merged into a single constant generator.
+
+    Synthesis tools may create a separate constant generator (a LUT with no inputs) for each signal tied to a constant (e.g. each constant primary output, or each constant input of a hard block).
+    When enabled, all constant-zero generators are merged into a single constant-zero generator, and all constant-one generators are merged into a single constant-one generator.
+    The generator with the highest fanout of each value (e.g. ``gnd`` / ``vcc``) is kept, and the names of the removed nets are kept as aliases of the merged net.
+
+    Since constant nets are not routed by default (see :option:`--constant_net_method`), the constant generators are assumed to be available within each tile and do not need to be duplicated.
+    However, each constant generator is still implemented as a physical block and uses tile pin resources, so merging them avoids wasting these resources.
+
+    Disabling merging can improve the matching between the input and post-synthesis netlist.
 
     **Default**: ``on``
 
@@ -548,6 +756,10 @@ By default VPR will remove buffer LUTs, and iteratively sweep the netlist to rem
 
     Controls whether dangling nets (i.e. those who do not drive, or are not driven by anything) are swept and removed from the netlist.
 
+    .. note:: VPR cannot implement nets which have sinks but no driver.
+              If such undriven nets are found when this option is ``off``, VPR reports them as an error.
+              Undriven nets usually indicate a problem in the design or in synthesis.
+
     **Default**: ``on``
 
 .. option:: --sweep_dangling_blocks {on | off}
@@ -558,7 +770,8 @@ By default VPR will remove buffer LUTs, and iteratively sweep the netlist to rem
 
 .. option:: --sweep_constant_primary_outputs {on | off}
 
-    Controls whether primary outputs driven by constant values are swept and removed from the netlist.
+    Controls whether primary outputs driven by constant generators (e.g. vcc/gnd) are swept and removed from the netlist.
+    Primary outputs driven by nets which are only inferred to be constant (see :option:`--const_gen_inference`) are not swept.
 
     .. seealso:: :option:`--sweep_dangling_primary_ios`
 
@@ -568,6 +781,9 @@ By default VPR will remove buffer LUTs, and iteratively sweep the netlist to rem
 
     Controls the verbosity of netlist processing (constant generator detection, swept netlist components).
     High values produce more detailed output.
+
+    At ``1`` (the default) only summary counts are printed.
+    At ``2`` or higher the individual netlist components are also listed by name (e.g. every constant generator found while loading the circuit).
 
     **Default**: ``1``
 
@@ -774,14 +990,41 @@ For people not working on CAD, you can probably leave all the options to their d
     Architectures with simple logic block interconnects (i.e. those with full or regular crossbars) are likely to only see a marginal improvement, if any.
     Enabling this option does not affect circuit quality metrics like routed wirelength or critical path delay.
 
-    Note: Use of this feature with ``--analytical_place`` is experimental. For now, ``--memoize_cluster_packings`` is unsupported if ``--ap_full_legalizer`` is set to ``flat-recon``, and will be ignored.
+    Note: ``--memoize_cluster_packings`` is unsupported if ``--ap_full_legalizer`` is set to ``flat-recon``, and will be ignored.
 
     **Default:** ``off``
+
+.. option:: --cluster_router_hot_start {on | off}
+
+    Enables hot-starting of the intra-cluster router during packing.
+
+    When enabled, each call to the intra-cluster router seeds unchanged nets from the previous successful route before running pathfinder.
+    Nets whose terminals are unchanged and whose route trees are still valid under the current mode assignments are committed upfront, allowing pathfinder to skip them on its first iteration.
+    This can reduce router runtime when many candidate molecules are tried and rejected: after a failed molecule is removed, the cluster returns to a known-good state without re-routing nets that did not change.
+    Enabling this option should not significantly affect circuit quality metrics like routed wirelength or critical path delay, though minor variations are possible.
+
+    **Default:** ``off``
+
+.. option:: --cluster_router_lookahead {none | hops}
+
+    Controls the estimate of the remaining cost to the sink that orders the intra-cluster router search during packing.
+
+    * ``none``: The search is ordered by the cost of the path so far only.
+    * ``hops``: A lower bound computed from the fewest edges between each node and the sink is added to the path cost, and nodes with no path to the sink are skipped.
+
+    The estimate never exceeds the real cost, so the router still finds a lowest cost path.
+    Which of several equal cost paths it finds first can change, so circuit quality metrics may vary slightly.
+
+    ``hops`` reduces packing runtime but uses more memory.
+
+    **Default:** ``hops``
 
 .. option:: --pack_verbosity <int>
 
     Controls the verbosity of clustering output.
     Larger values produce more detailed output, which may be useful for debugging architecture packing problems.
+    At ``2`` (the default) the clustered-netlist check prints only aggregate counts of unusual blocks (e.g. single-output blocks that may be constant generators).
+    At ``3`` or higher these blocks are also listed individually.
 
     **Default:** ``2``
 
@@ -938,19 +1181,6 @@ If any of init_t, exit_t or alpha_t is specified, the user schedule, with a fixe
 
     **Default:**  ``criticality_timing``
 
-.. option:: --place_bounding_box_mode {auto_bb | cube_bb | per_layer_bb}
-
-    Specifies the type of the wirelength estimator used during placement. For single layer architectures, cube_bb (a 3D bounding box) is always used (and is the same as per_layer_bb).
-    For 3D architectures, cube_bb is appropriate if you can cross between layers at switch blocks, while if you can only cross between layers at output pins per_layer_bb (one bounding box per layer) is more accurate and appropriate.
-
-    ``auto_bb``: The bounding box type is determined automatically based on the cross-layer connections.
-
-    ``cube_bb``: ``cube_bb`` bounding box is used to estimate the wirelength.
-
-    ``per_layer_bb``: ``per_layer_bb`` bounding box is used to estimate the wirelength
-
-    **Default:** ``auto_bb``
-
 .. option:: --place_frequency {once | always}
 
     Specifies how often placement is performed during the minimum channel width search.
@@ -1032,6 +1262,29 @@ If any of init_t, exit_t or alpha_t is specified, the user schedule, with a fixe
     annealing phase.
 
     **Default:** ``off``
+
+.. option:: --place_swap_eval_num_workers <int>
+
+    Controls the number of workers used to speculatively evaluate placement swaps in parallel during simulated annealing.
+    Each batch proposes one swap per worker against the current placement, evaluates them concurrently, and commits at most one accepted swap.
+    Since most swaps are rejected, this reduces placement run-time, most noticeably when annealing starts from a good initial placement (e.g. an analytical placement).
+
+    The annealing thread itself acts as one of the workers.
+
+    * ``1`` uses the sequential annealer.
+    * ``>1`` sets the number of workers.
+    * ``0`` uses the maximum concurrency supported by the host machine.
+
+    Results are deterministic for a fixed seed and number of workers, but differ between different numbers of workers.
+
+    .. note:: The placer warns and falls back to the sequential annealer if any of the following apply:
+
+        * :option:`--place_algorithm` is not ``criticality_timing`` or ``bounding_box``,
+        * congestion modeling, interposer cost terms, or NoC optimization is enabled,
+        * per-temperature placement saving or per-move statistics logging is enabled, or
+        * graphics are enabled.
+
+    **Default:** ``1``
 
 
 .. option:: --placer_debug_block <int>
@@ -1275,8 +1528,8 @@ The following options are only used when FPGA device and netlist contain a NoC r
 .. _analytical_placement_options:
 
 Analytical Placement Options
-^^^^^^^^^^^^^^^
-Instead of Packing atoms into clusters and placing the clusters into valid tile
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Instead of packing atoms into clusters and placing the clusters into valid tile
 sites on the FPGA, Analytical Placement uses analytical techniques to place atoms
 on the FPGA device by relaxing the constraints on where they can be placed. This
 atom-level placement is then legalized into a clustered placement and passed into
@@ -1290,9 +1543,25 @@ Analytical Placement is generally split into three stages:
 
 * Detailed Placement: While keeping the clusters legal, performs optimizations on the clustered placement.
 
-.. warning::
+**Typical Usage**
 
-    Analytical Placement is experimental and under active development.
+A typical invocation that runs the full AP flow followed by routing and timing analysis:
+
+.. code-block:: none
+
+    vpr <arch>.xml <circuit>.blif --analytical_place --route --analysis
+
+When using a pre-computed flat placement file with the ``flat-recon`` full legalizer:
+
+.. code-block:: none
+
+    vpr <arch>.xml <circuit>.blif --analytical_place --read_flat_place <circuit>.fplace \
+        --ap_full_legalizer flat-recon --route --analysis
+
+.. note::
+
+    ``--analysis`` must be specified explicitly to run post-route timing analysis.
+    It is not implied by ``--route``.
 
 .. option:: --ap_analytical_solver {identity | qp-hybrid | lp-b2b}
 
@@ -1318,7 +1587,33 @@ Analytical Placement is generally split into three stages:
       Uses the legalized solution as anchor-points to pull the solution to a
       more legal solution (similar to the approach from SimPL :cite:`Kim2013_SimPL`).
 
+    .. note::
+
+        When :option:`--num_workers` is set to more than one,
+        the solver step of the analytical solver can be parallelized across multiple threads.
+        This reduces solver runtime while producing the identical placement result.
+
     **Default:** ``lp-b2b``
+
+.. option:: --ap_solver_threading {auto | sequential | concurrent}
+
+    Controls how the analytical solver uses the threads given by
+    :option:`--num_workers` when solving the linear systems of the global
+    placement. There is one linear system per dimension: x, y, and z on
+    multi-layer devices.
+
+    * ``auto`` Solve the systems concurrently when there are at least two
+      threads per system, otherwise sequentially. That is, at least 4 threads on
+      single-layer devices and 6 threads on multi-layer devices.
+
+    * ``sequential`` Solve the systems one after the other, each using every
+      thread. Eigen parallelizes the work inside each solve.
+
+    * ``concurrent`` Solve all systems at the same time, splitting the threads
+      evenly between them. This needs at least one thread per system. VPR
+      errors out when there are fewer threads than systems.
+
+    **Default:** ``auto``
 
 .. option:: --ap_partial_legalizer {none | bipartitioning | flow-based}
 
@@ -1332,12 +1627,14 @@ Analytical Placement is generally split into three stages:
       used for testing and debugging and should not be part of any real AP flow.
 
     * ``bipartitioning`` Creates minimum windows around over-dense regions of
-      the device bi-partitions the atoms in these windows such that the region
+      the device and bi-partitions the atoms in these windows such that the region
       is no longer over-dense and the atoms are in tiles that they can be placed
-      into.
+      into. This is the recommended partial legalizer: it has better time complexity
+      and produces better legalization quality than ``flow-based``.
 
     * ``flow-based`` Flows atoms from regions that are overfilled to regions that
-      are underfilled.
+      are underfilled. This is a legacy legalizer that predates ``bipartitioning``
+      and is retained for comparison purposes; ``bipartitioning`` should be preferred.
 
     **Default:** ``bipartitioning``
 
@@ -1350,8 +1647,9 @@ Analytical Placement is generally split into three stages:
     * ``appack`` Use APPack, which takes the Packer in VPR and uses the flat atom placement to create better clusters.
 
     * ``flat-recon`` Use the Flat Placement Reconstruction Full Legalizer which tries to reconstruct a clustered placement that is
-      as close to the incoming flat placement as possible. It can be used to read a flat placement from a :ref:`.fplace <vpr_flat_place_file>` file
-      or on the (in memory) output of VTR's integrated Global Placement algorithm. In both cases, it expects the given solution to be close to legal.
+      as close to the incoming flat placement as possible. It can operate on the in-memory output of the Global Placement stage,
+      or it can reconstruct a placement from an external :ref:`.fplace <vpr_flat_place_file>` file supplied via :option:`--read_flat_place`.
+      In both cases, it expects the given solution to be close to legal.
       If used with a :ref:`.fplace <vpr_flat_place_file>` file, each atom in a molecule should have compatible location information. It is legal to
       leave some molecules unconstrained; the reconstruction phase will choose where to place them but does not attempt to optimize these locations.
 
@@ -1373,6 +1671,12 @@ Analytical Placement is generally split into three stages:
 
     A value of 0.0 makes the AP flow focus completely on wirelength minimization,
     while a value of 1.0 makes the AP flow focus completely on timing optimization.
+    The default of 0.5 balances both objectives equally.
+
+    .. note::
+
+        This option has no effect when :option:`--timing_analysis` is set to ``off``,
+        in which case the AP flow optimizes only for wirelength.
 
     **Default:** ``0.5``
 
@@ -1480,13 +1784,38 @@ Analytical Placement is generally split into three stages:
 
      .. code-block:: none
 
-        --appack_max_dist_th "clb|LAB:10,5"
+        --appack_unrelated_clustering_args "clb|LAB:10,5"
 
    This will set all of the logical block types to their "auto" parameters, except
    for logical blocks with the name clb/LAB which will have a max search distance of
    10 tiles and a maximum of 5 unrelated clustering attempts.
 
     **Default:** ``auto``
+
+.. option:: --appack_inter_die_gain_multiplier <float>
+
+   Multiplier applied to APPack candidate gains when the candidate's flat
+   placement location is on a different die than the current cluster location
+   in an interposer-based architecture. This option only applies when the
+   device grid has interposer cuts; it does not apply to candidates on a
+   different layer in a 3D architecture without interposer cuts.
+
+    **Default:** ``0.1``
+
+.. option:: --appack_gain_attenuation_fn {none | quad_sqrt_knee | gaussian}
+
+    Controls the function APPack uses to attenuate a candidate molecule's gain
+    based on its distance from the cluster being formed.
+
+    * ``none`` No attenuation is applied (the multiplier is always 1.0). Useful
+      as a baseline to measure the contribution of gain attenuation.
+
+    * ``quad_sqrt_knee`` Piecewise function which decays quadratically near the
+      cluster and transitions to an inverted sqrt decay farther away.
+
+    * ``gaussian`` Smooth Gaussian decay.
+
+    **Default:** ``quad_sqrt_knee``
 
 .. option:: --ap_high_fanout_threshold <int>
 
@@ -1495,6 +1824,19 @@ Analytical Placement is generally split into three stages:
     Ignores the nets that have higher fanouts than the threshold for the analytical solver.
 
     **Default:** ``256``
+
+.. option:: --ap_ram_group_density {on | off}
+
+    Controls how global placement in the AP flow measures the density of RAMs.
+
+    When on, each physical RAM group created by the RAM pre-mapper (see
+    :option:`--use_ram_premapper`) takes one instance of its pre-assigned RAM
+    type, and only tiles of that type can hold it. When off, RAMs are measured
+    by the number of memory bits they use.
+
+    Has no effect unless :option:`--use_ram_premapper` is on.
+
+    **Default:** ``off``
 
 .. option:: --ap_verbosity <int>
 
@@ -1541,6 +1883,16 @@ VPR uses a negotiated congestion algorithm (based on Pathfinder) to perform rout
 
     **Default:** ``off``
 
+.. option:: --router_opt_choke_points {on | off}
+
+    Some FPGA architectures with limited fan-out options within a cluster (e.g. fracturable LUTs with shared pins) do not converge well in routing unless fan-out choke points are discovered and optimized for during net routing.
+    Enabling this option improves router convergence for such architectures.
+
+    .. note::
+        This option only affects routing when the flat router (:option:`--flat_routing` on) is used.
+
+    **Default:** ``on``
+
 .. option:: --max_router_iterations <int>
 
     The number of iterations of a Pathfinder-based router that will be executed before a circuit is declared unrouteable (if it hasn’t routed successfully yet) at a given channel width.
@@ -1563,10 +1915,9 @@ VPR uses a negotiated congestion algorithm (based on Pathfinder) to perform rout
 
 .. option:: --initial_pres_fac <float>
 
-    Sets the starting value of the present overuse penalty factor.
+    Sets the present overuse factor for the second routing iteration.
 
     *Speed-quality trade-off:* increasing this number speeds up the router, at the cost of some increase in final track count.
-    Values of 1000 or so are perfectly reasonable.
 
     **Default:** ``0.5``
 
@@ -1907,6 +2258,14 @@ The following options are only valid when the router is in timing-driven mode (t
 
     **Default:** ``safe``
 
+.. option:: --routing_predictor_min_history <int>
+
+    Number of routing iterations of overuse history the routing failure predictor must accumulate before it starts estimating the iteration at which a successful route will be found.
+
+    .. seealso:: :option:`--routing_failure_predictor`
+
+    **Default:** ``8``
+
 .. option:: --routing_budgets_algorithm { disable | minimax | yoyo | scale_delay }
 
     .. warning:: Experimental
@@ -1953,7 +2312,7 @@ The following options are only valid when the router is in timing-driven mode (t
 
     **Default:** ``64``
 
-.. option:: --router_lookahead {classic | map | compressed_map | extended_map | simple}
+.. option:: --router_lookahead {classic | map | compressed_map | extended_map | separable | simple}
 
     Controls what lookahead the router uses to calculate cost of completing a connection.
 
@@ -1961,6 +2320,7 @@ The following options are only valid when the router is in timing-driven mode (t
      * ``map``: A more advanced lookahead which accounts for diverse wire types and their connectivity
      * ``compressed_map``: The algorithm is similar to map lookahead with the exception of sparse sampling of the chip to reduce the run-time to build the router lookahead and also its memory footprint.
      * ``extended_map``: A more advanced and extended lookahead which accounts for a more exhaustive node sampling method.
+     * ``separable``: An experimental lookahead which estimates delay and congestion by combining independently profiled costs along the x and y axes. It uses the map lookahead for SOURCE/OPIN estimates and as a fallback for unsampled wire costs. Flat routing and reading or writing lookahead files are currently unsupported.
      * ``simple``: A purely distance-based lookahead loaded from an external file using :option:`--read_router_lookahead`. This lookahead returns a cost estimate for channel nodes by querying a lookup table, while for any other node type it returns zero.
 
      **Default:** ``map``
@@ -2054,7 +2414,7 @@ The following options are only valid when the router is in timing-driven mode (t
 
 .. option:: --router_lookahead_interposer_base_cut_multiplier
     .. note:: This option only works affects the map router lookahead and devices that have interposer cuts
-    
+
     A multiplier that's applied to the base cost of interposer wires for the router lookahead.
 
     **Default:** ``2``
@@ -2398,6 +2758,37 @@ Analysis Options
     Controls whether clock skew timing reports are generated.
 
     **Default:** ``off``
+
+.. option:: --timing_report_path_categories {all | <category> [<category> ...]}
+
+    Controls which categories of timing paths are included in the timing reports (``report_timing.setup.rpt`` and ``report_timing.hold.rpt``) and the clock skew reports (see :option:`--timing_report_skew`).
+
+    A timing path is categorized by its startpoint and endpoint, where a register is any clocked primitive (e.g. a flip-flop or the clocked ports of a RAM):
+
+    * ``in2reg``: From a primary input to a register.
+    * ``reg2reg``: From a register to a register.
+    * ``reg2out``: From a register to a primary output.
+    * ``in2out``: From a primary input to a primary output (i.e. purely combinational).
+
+    The values can be:
+
+    * ``all``: All timing paths are reported.
+    * ``<category> [<category> ...]``: Only the timing paths in the listed categories are reported.
+
+    The paths are filtered before choosing the worst :option:`--timing_report_npaths` paths, and filtered reports state which categories they contain.
+    This option only filters the reported paths; it does not affect the slack or criticality calculations (and hence the optimization), or the timing summary printed to the log.
+
+    For example, the following reports only the register to register paths, which is useful when looking at the clock skew between registers:
+
+    .. code-block:: none
+
+        --timing_report_skew on --timing_report_path_categories reg2reg
+
+    .. note:: Only the worst path into each endpoint (for each pair of launch and capture clock domains) is considered, so each endpoint is categorized by its worst path.
+              For example, a register whose worst incoming path starts at a primary input is not included in a ``reg2reg`` report, even if it is also reached from other registers.
+              Constraining the primary inputs and outputs on their own (virtual) clock in the SDC file separates these paths, so that both are reported.
+
+    **Default:** ``all``
 
 
 .. _power_estimation_options:

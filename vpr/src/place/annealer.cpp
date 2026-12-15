@@ -6,6 +6,7 @@
 #include <limits>
 
 #include "globals.h"
+#include "parallel_anneal_engine.h"
 #include "place_macro.h"
 #include "vpr_context.h"
 #include "vpr_error.h"
@@ -13,8 +14,8 @@
 #include "place_util.h"
 #include "placer_state.h"
 #include "move_utils.h"
+#include "interposer_cost_handler.h"
 #include "noc_place_utils.h"
-#include "NetPinTimingInvalidator.h"
 #include "place_timing_update.h"
 #include "read_place.h"
 #include "placer_breakpoint.h"
@@ -49,14 +50,14 @@
  * value suddenly got very good due to the block move, while a good slack value
  * got very bad, perhaps even worse than the original worse slack value.
  */
-static float analyze_setup_slack_cost(const PlacerSetupSlacks* setup_slacks,
+static float analyze_setup_slack_cost(const PlacerSetupSlacks& setup_slacks,
                                       const PlacerState& placer_state);
 
 /*************************************************************************/
 /*************** Static Function Definitions *****************************/
 /*************************************************************************/
 
-static float analyze_setup_slack_cost(const PlacerSetupSlacks* setup_slacks,
+static float analyze_setup_slack_cost(const PlacerSetupSlacks& setup_slacks,
                                       const PlacerState& placer_state) {
     const auto& cluster_ctx = g_vpr_ctx.clustering();
     const auto& clb_nlist = cluster_ctx.clb_nlist;
@@ -67,13 +68,13 @@ static float analyze_setup_slack_cost(const PlacerSetupSlacks* setup_slacks,
     //Find the original/proposed setup slacks of pins with modified values
     std::vector<float> original_setup_slacks, proposed_setup_slacks;
 
-    auto clb_pins_modified = setup_slacks->pins_with_modified_setup_slack();
+    auto clb_pins_modified = setup_slacks.pins_with_modified_setup_slack();
     for (ClusterPinId clb_pin : clb_pins_modified) {
         ClusterNetId net_id = clb_nlist.pin_net(clb_pin);
         size_t ipin = clb_nlist.pin_net_index(clb_pin);
 
         original_setup_slacks.push_back(connection_setup_slack[net_id][ipin]);
-        proposed_setup_slacks.push_back(setup_slacks->setup_slack(net_id, ipin));
+        proposed_setup_slacks.push_back(setup_slacks.setup_slack(net_id, ipin));
     }
 
     // Sort in ascending order, from the worse slack value to the best
@@ -121,7 +122,6 @@ t_annealing_state::t_annealing_state(float first_t,
 }
 
 bool t_annealing_state::outer_loop_update(float success_rate,
-                                          bool congestion_modeling_enabled,
                                           const t_placer_costs& costs,
                                           const t_placer_opts& placer_opts) {
 #ifndef NO_GRAPHICS
@@ -143,9 +143,20 @@ bool t_annealing_state::outer_loop_update(float success_rate,
     }
 
     // Automatically determine exit temperature.
+    //
+    // This heuristic assumes the total placement cost mainly reflects the
+    // (normalized) bbox and timing terms, which typically makes costs.cost close to ~1.0
+    // after cost normalization and timing_tradeoff are applied.
+    //
+    // When additional cost terms are enabled (e.g. congestion, interposer costs),
+    // the total cost magnitude increases, so we scale t_exit to keep a comparable
+    // effective annealing temperature scale; interposer-related factors are only
+    // included if the device has an interposer.
     const ClusteringContext& cluster_ctx = g_vpr_ctx.clustering();
     float t_exit = 0.005 * costs.cost / cluster_ctx.clb_nlist.nets().size();
-    if (congestion_modeling_enabled) {
+    if (g_vpr_ctx.device().grid.has_interposer_cuts()) {
+        t_exit *= (1. + placer_opts.congestion_factor + placer_opts.interposer_cost_params.net_cost_factor + placer_opts.interposer_cost_params.cong_cost_factor);
+    } else {
         t_exit *= (1. + placer_opts.congestion_factor);
     }
 
@@ -203,6 +214,7 @@ PlacementAnnealer::PlacementAnnealer(const t_placer_opts& placer_opts,
                                      const PlaceMacros& place_macros,
                                      t_placer_costs& costs,
                                      NetCostHandler& net_cost_handler,
+                                     std::optional<InterposerCostHandler>& interposer_cost_handler,
                                      std::optional<NocCostHandler>& noc_cost_handler,
                                      const t_noc_opts& noc_opts,
                                      vtr::RngContainer& rng,
@@ -210,9 +222,9 @@ PlacementAnnealer::PlacementAnnealer(const t_placer_opts& placer_opts,
                                      std::unique_ptr<MoveGenerator>&& move_generator_2,
                                      const PlaceDelayModel* delay_model,
                                      PlacerCriticalities* criticalities,
-                                     PlacerSetupSlacks* setup_slacks,
+                                     std::optional<PlacerSetupSlacks>& setup_slacks,
                                      SetupTimingInfo* timing_info,
-                                     NetPinTimingInvalidator* pin_timing_invalidator,
+                                     ClusterPinTimingInvalidator* pin_timing_invalidator,
                                      float auto_init_t_scale,
                                      int move_lim)
     : placer_opts_(placer_opts)
@@ -220,6 +232,7 @@ PlacementAnnealer::PlacementAnnealer(const t_placer_opts& placer_opts,
     , place_macros_(place_macros)
     , costs_(costs)
     , net_cost_handler_(net_cost_handler)
+    , interposer_cost_handler_(interposer_cost_handler)
     , noc_cost_handler_(noc_cost_handler)
     , noc_opts_(noc_opts)
     , rng_(rng)
@@ -235,9 +248,16 @@ PlacementAnnealer::PlacementAnnealer(const t_placer_opts& placer_opts,
     , move_stats_file_(nullptr, vtr::fclose)
     , outer_crit_iter_count_(1)
     , blocks_affected_(placer_state.block_locs().size())
+    , swap_evaluator_(placer_opts, costs, placer_state, net_cost_handler, interposer_cost_handler, delay_model, criticalities)
     , quench_started_(false)
-    , congestion_modeling_started_(false) {
-    const auto& device_ctx = g_vpr_ctx.device();
+    , congestion_modeling_started_(false)
+    , interposer_cong_modeling_started_(false) {
+    const DeviceContext& device_ctx = g_vpr_ctx.device();
+
+    VTR_ASSERT_MSG((placer_opts.place_algorithm != e_place_algorithm::SLACK_TIMING_PLACE
+                    && placer_opts.place_quench_algorithm != e_place_algorithm::SLACK_TIMING_PLACE)
+                       || setup_slacks_.has_value(),
+                   "Slack-driven placement requires PlacerSetupSlacks");
 
     float first_crit_exponent;
     if (placer_opts.place_algorithm.is_timing_driven()) {
@@ -297,6 +317,9 @@ PlacementAnnealer::PlacementAnnealer(const t_placer_opts& placer_opts,
     VTR_ASSERT_SAFE_MSG(auto_init_t_scale >= 0, "Initial temperature scale cannot be negative.");
     annealing_state_.t = estimate_starting_temperature_() * auto_init_t_scale;
 }
+
+// The destructor of ParallelAnnealEngine must be visible here to delete parallel_engine_.
+PlacementAnnealer::~PlacementAnnealer() = default;
 
 float PlacementAnnealer::estimate_starting_temperature_() {
 
@@ -511,10 +534,9 @@ t_swap_result PlacementAnnealer::try_swap_(MoveGenerator& move_generator,
 
     MoveOutcomeStats move_outcome_stats;
 
-    double delta_c = 0.;            // Change in cost due to this swap.
-    double bb_delta_c = 0.;         // Change in the bounding box (wiring) cost.
-    double timing_delta_c = 0.;     // Change in the timing cost (delay * criticality).
-    double congestion_delta_c = 0.; // Change in the congestion cost
+    double delta_c = 0.;               // Change in cost due to this swap.
+    t_net_cost_terms cost_terms_delta; // Per-net cost term deltas due to this swap.
+    double timing_delta_c = 0.;        // Change in the timing cost (delay * criticality).
 
     // Allow some fraction of moves to not be restricted by rlim,
     // in the hopes of better escaping local minima.
@@ -572,46 +594,20 @@ t_swap_result PlacementAnnealer::try_swap_(MoveGenerator& move_generator,
     } else {
         VTR_ASSERT(create_move_outcome == e_create_move::VALID);
 
-        /* To make evaluating the move simpler (e.g. calculating changed bounding box),
-         * we first move the blocks to their new locations (apply the move to
-         * blk_loc_registry.block_locs) and then compute the change in cost. If the move
-         * is accepted, the inverse look-up in blk_loc_registry.grid_blocks is updated
-         * (committing the move). If the move is rejected, the blocks are returned to
-         * their original positions (reverting blk_loc_registry.block_locs to its original state).
-         *
-         * Note that the inverse look-up blk_loc_registry.grid_blocks is only updated after
-         * move acceptance is determined, so it should not be used when evaluating a move.
-         */
+        // Apply the move to block_locs and compute the resulting cost deltas.
+        t_swap_cost_deltas deltas = swap_evaluator_.apply_and_evaluate(blocks_affected_, place_algorithm);
+        cost_terms_delta = deltas.cost_terms_delta;
+        timing_delta_c = deltas.timing_delta_c;
+        delta_c = deltas.delta_c;
+        const bool update_interposer_costs = deltas.update_interposer_costs;
 
-        // Update the block positions
-        blk_loc_registry.apply_move_blocks(blocks_affected_);
+        // Proposed connection delays and timing costs are computed whenever the anneal is
+        // timing driven, including bounding box moves in the quench. The slack-driven path
+        // commits them itself before its timing analysis.
+        const bool update_td = placer_opts_.place_algorithm.is_timing_driven()
+                               && place_algorithm != e_place_algorithm::SLACK_TIMING_PLACE;
 
-        /* Find all the nets affected by this swap and update the wiring costs.
-         * This cost value doesn't depend on the timing info.
-         * Also find all the pins affected by the swap, and calculates new connection
-         * delays and timing costs and store them in proposed_* data structures.
-         */
-        net_cost_handler_.find_affected_nets_and_update_costs(delay_model_, criticalities_, blocks_affected_,
-                                                              bb_delta_c, timing_delta_c, congestion_delta_c);
-
-        if (place_algorithm == e_place_algorithm::CRITICALITY_TIMING_PLACE) {
-            /* Take delta_c as a combination of timing and wiring cost. In
-             * addition to `timing_tradeoff`, we normalize the cost values.
-             * CRITICALITY_TIMING_PLACE algorithm works with somewhat stale
-             * timing information to save CPU time.
-             */
-            VTR_LOGV_DEBUG(g_vpr_ctx.placement().f_placer_debug,
-                           "\t\tMove bb_delta_c %e, bb_cost_norm %e, timing_tradeoff %f, "
-                           "timing_delta_c %e, timing_cost_norm %e\n",
-                           bb_delta_c,
-                           costs_.bb_cost_norm,
-                           placer_opts_.timing_tradeoff,
-                           timing_delta_c,
-                           costs_.timing_cost_norm);
-            delta_c = (1 - placer_opts_.timing_tradeoff) * bb_delta_c * costs_.bb_cost_norm
-                      + placer_opts_.timing_tradeoff * timing_delta_c * costs_.timing_cost_norm
-                      + placer_opts_.congestion_factor * congestion_delta_c * costs_.congestion_cost_norm;
-        } else if (place_algorithm == e_place_algorithm::SLACK_TIMING_PLACE) {
+        if (place_algorithm == e_place_algorithm::SLACK_TIMING_PLACE) {
             /* For setup slack analysis, we first do a timing analysis to get the newest
              * slack values resulted from the proposed block moves. If the move turns out
              * to be accepted, we keep the updated slack values and commit the block moves.
@@ -623,11 +619,11 @@ t_swap_result PlacementAnnealer::try_swap_(MoveGenerator& move_generator,
              */
 
             // Invalidates timing of modified connections for incremental timing updates.
-            pin_timing_invalidator_->invalidate_affected_connections(blocks_affected_);
+            invalidate_affected_connections(blocks_affected_, pin_timing_invalidator_);
 
-            /* Update the connection_timing_cost and connection_delay
-             * values from the temporary values. */
-            placer_state_.mutable_timing().commit_td_cost(blocks_affected_);
+            // Update the connection_timing_cost and connection_delay
+            // values from the temporary values.
+            placer_state_.mutable_timing().commit_td_cost();
 
             /* Update timing information. Since we are analyzing setup slacks,
              * we only update those values and keep the criticalities stale
@@ -644,14 +640,7 @@ t_swap_result PlacementAnnealer::try_swap_(MoveGenerator& move_generator,
 
             /* Get the setup slack analysis cost */
             //TODO: calculate a weighted average of the slack cost and wiring cost
-            delta_c = analyze_setup_slack_cost(setup_slacks_, placer_state_) * costs_.timing_cost_norm;
-        } else {
-            VTR_ASSERT_SAFE(place_algorithm == e_place_algorithm::BOUNDING_BOX_PLACE);
-            VTR_LOGV_DEBUG(g_vpr_ctx.placement().f_placer_debug,
-                           "\t\tMove bb_delta_c %e, bb_cost_norm %e\n",
-                           bb_delta_c,
-                           costs_.bb_cost_norm);
-            delta_c = bb_delta_c * costs_.bb_cost_norm;
+            delta_c = analyze_setup_slack_cost(*setup_slacks_, placer_state_) * costs_.timing_cost_norm;
         }
 
         NocCostTerms noc_delta_c; // change in NoC cost
@@ -665,46 +654,44 @@ t_swap_result PlacementAnnealer::try_swap_(MoveGenerator& move_generator,
         }
 
         // determine whether the move is accepted or rejected
-        move_outcome = assess_swap_(delta_c, annealing_state_.t);
+        move_outcome = assess_swap(delta_c, annealing_state_.t, [this]() { return rng_.frand(); });
+        VTR_LOGV_DEBUG(g_vpr_ctx.placement().f_placer_debug, "\tTemperature is: %e delta_c is %e, move is %s\n",
+                       annealing_state_.t, delta_c, move_outcome == e_move_result::ACCEPTED ? "accepted" : "rejected");
 
         //Updates the manual_move_state members and displays costs to the user to decide whether to ACCEPT/REJECT manual move.
 #ifndef NO_GRAPHICS
         if (manual_move_enabled) {
-            move_outcome = pl_do_manual_move(delta_c, timing_delta_c, bb_delta_c, move_outcome);
+            move_outcome = pl_do_manual_move(delta_c, timing_delta_c, cost_terms_delta.bb_cost, move_outcome);
         }
 #endif //NO_GRAPHICS
 
         if (move_outcome == e_move_result::ACCEPTED) {
             costs_.cost += delta_c;
-            costs_.bb_cost += bb_delta_c;
-            costs_.congestion_cost += congestion_delta_c;
-
-            if (place_algorithm == e_place_algorithm::CRITICALITY_TIMING_PLACE) {
+            costs_.bb_cost += cost_terms_delta.bb_cost;
+            costs_.congestion_cost += cost_terms_delta.cong_cost;
+            if (update_interposer_costs) {
+                costs_.interposer_cost += cost_terms_delta.interposer_cost;
+                costs_.interposer_cong_cost += cost_terms_delta.interposer_cong_cost;
+            }
+            if (update_td) {
                 costs_.timing_cost += timing_delta_c;
 
                 /* Invalidates timing of modified connections for incremental
                  * timing updates. These invalidations are accumulated for a
                  * big timing update in the outer loop. */
-                pin_timing_invalidator_->invalidate_affected_connections(blocks_affected_);
-
-                /* Update the connection_timing_cost and connection_delay
-                 * values from the temporary values. */
-                placer_state_.mutable_timing().commit_td_cost(blocks_affected_);
-
+                invalidate_affected_connections(blocks_affected_, pin_timing_invalidator_);
             } else if (place_algorithm == e_place_algorithm::SLACK_TIMING_PLACE) {
                 // Update the timing driven cost as usual
                 costs_.timing_cost += timing_delta_c;
 
                 // Commit the setup slack information
                 // The timing delay and cost values should be committed already
-                commit_setup_slacks(setup_slacks_, placer_state_);
+                commit_setup_slacks(*setup_slacks_, placer_state_);
             }
 
-            // Update net cost functions and reset flags.
-            net_cost_handler_.update_move_nets();
-
-            // Update clb data structures since we kept the move.
-            blk_loc_registry.commit_move_blocks(blocks_affected_);
+            // Make the move permanent. SLACK_TIMING_PLACE already committed connection
+            // delays and timing costs before its timing analysis.
+            swap_evaluator_.commit(blocks_affected_, update_interposer_costs, /*commit_td=*/update_td);
 
             if (noc_opts_.noc) {
                 noc_cost_handler_->commit_noc_costs();
@@ -721,16 +708,10 @@ t_swap_result PlacementAnnealer::try_swap_(MoveGenerator& move_generator,
         } else {
             VTR_ASSERT_SAFE(move_outcome == e_move_result::REJECTED);
 
-            // Reset the net cost function flags first.
-            net_cost_handler_.reset_move_nets();
+            // Restore block_locs and reset the scratch/proposed state.
+            swap_evaluator_.revert(blocks_affected_, /*revert_td=*/update_td);
 
-            // Restore the blk_loc_registry.block_locs data structures to their state before the move.
-            blk_loc_registry.revert_move_blocks(blocks_affected_);
-
-            if (place_algorithm == e_place_algorithm::CRITICALITY_TIMING_PLACE) {
-                // Un-stage the values stored in proposed_* data structures
-                placer_state_.mutable_timing().revert_td_cost(blocks_affected_);
-            } else if (place_algorithm == e_place_algorithm::SLACK_TIMING_PLACE) {
+            if (place_algorithm == e_place_algorithm::SLACK_TIMING_PLACE) {
                 /* Revert the timing delays and costs to pre-update values.
                  * These routines must be called after reverting the block moves.
                  */
@@ -741,14 +722,14 @@ t_swap_result PlacementAnnealer::try_swap_(MoveGenerator& move_generator,
                 /* Re-invalidate the affected sink pins since the proposed
                  * move is rejected, and the same blocks are reverted to
                  * their original positions. */
-                pin_timing_invalidator_->invalidate_affected_connections(blocks_affected_);
+                invalidate_affected_connections(blocks_affected_, pin_timing_invalidator_);
 
                 // Revert the timing update
                 update_timing_classes(crit_params, timing_info_, criticalities_,
                                       setup_slacks_, pin_timing_invalidator_);
 
                 VTR_ASSERT_SAFE_MSG(
-                    verify_connection_setup_slacks(setup_slacks_, placer_state_),
+                    verify_connection_setup_slacks(*setup_slacks_, placer_state_),
                     "The current setup slacks should be identical to the values before the try swap timing info update.");
             }
 
@@ -761,14 +742,14 @@ t_swap_result PlacementAnnealer::try_swap_(MoveGenerator& move_generator,
         move_type_stats_.incr_accept_reject(proposed_action, move_outcome);
 
         move_outcome_stats.delta_cost_norm = delta_c;
-        move_outcome_stats.delta_bb_cost_norm = bb_delta_c * costs_.bb_cost_norm;
+        move_outcome_stats.delta_bb_cost_norm = cost_terms_delta.bb_cost * costs_.bb_cost_norm;
         move_outcome_stats.delta_timing_cost_norm = timing_delta_c * costs_.timing_cost_norm;
 
-        move_outcome_stats.delta_bb_cost_abs = bb_delta_c;
+        move_outcome_stats.delta_bb_cost_abs = cost_terms_delta.bb_cost;
         move_outcome_stats.delta_timing_cost_abs = timing_delta_c;
 
         if constexpr (VTR_ENABLE_DEBUG_LOGGING_CONST_EXPR) {
-            LOG_MOVE_STATS_OUTCOME(delta_c, bb_delta_c, timing_delta_c, (move_outcome == e_move_result::ACCEPTED ? "ACCEPTED" : "REJECTED"), "");
+            LOG_MOVE_STATS_OUTCOME(delta_c, cost_terms_delta.bb_cost, timing_delta_c, (move_outcome == e_move_result::ACCEPTED ? "ACCEPTED" : "REJECTED"), "");
         }
     }
     move_outcome_stats.outcome = move_outcome;
@@ -782,7 +763,7 @@ t_swap_result PlacementAnnealer::try_swap_(MoveGenerator& move_generator,
     }
 
 #ifndef NO_GRAPHICS
-    stop_placement_and_check_breakpoints(blocks_affected_, move_outcome, delta_c, bb_delta_c, timing_delta_c);
+    stop_placement_and_check_breakpoints(blocks_affected_, move_outcome, delta_c, cost_terms_delta.bb_cost, timing_delta_c);
 #endif
 
     // Clear the data structure containing block move info
@@ -798,7 +779,7 @@ t_swap_result PlacementAnnealer::try_swap_(MoveGenerator& move_generator,
     return swap_result;
 }
 
-void PlacementAnnealer::outer_loop_update_timing_info() {
+void PlacementAnnealer::outer_loop_update_timing_info_and_cost_terms() {
     if (placer_opts_.place_algorithm.is_timing_driven()) {
         /* At each temperature change we update these values to be used
          * for normalizing the tradeoff between timing and wirelength (bb) */
@@ -826,13 +807,38 @@ void PlacementAnnealer::outer_loop_update_timing_info() {
     // as early placements are typically highly congested and unstable. So, we delay congestion modeling
     // until the placement is more settled and wirelength has been reasonably optimized.
     if ((annealing_state_.rlim / MoveGenerator::first_rlim < placer_opts_.congestion_rlim_trigger_ratio
-         && placer_opts_.congestion_factor != 0.)
+         && placer_opts_.congestion_factor > 0.)
         || congestion_modeling_started_) {
         costs_.congestion_cost = net_cost_handler_.estimate_routing_chan_util();
 
         if (!congestion_modeling_started_) {
             VTR_LOG("Congestion modeling started.\n");
             congestion_modeling_started_ = true;
+        }
+    }
+
+    // Similar to congestion modeling: trigger interposer congestion estimation once rlim shrinks enough (or once started, keep updating).
+    if ((placer_opts_.interposer_cost_params.cong_cost_factor > 0.
+         && g_vpr_ctx.device().grid.has_interposer_cuts()
+         && annealing_state_.rlim / MoveGenerator::first_rlim < placer_opts_.congestion_rlim_trigger_ratio)
+        || interposer_cong_modeling_started_) {
+        VTR_ASSERT_SAFE(interposer_cost_handler_.has_value());
+        costs_.interposer_cong_cost = interposer_cost_handler_->compute_interposer_est_cong(/*compute_congestion_cost=*/true);
+        if (!interposer_cong_modeling_started_) {
+            VTR_LOG("Interposer congestion modeling started.\n");
+            interposer_cong_modeling_started_ = true;
+        }
+    }
+
+    // Interposer net cost has a two stage mode
+    // If interposer cost is active, try going to the second stage if case we're in the two stage mode.
+    if (interposer_cost_handler_ && interposer_cost_handler_->has_active_cost_terms()) {
+        if (interposer_cost_handler_->try_change_interposer_cost_model(costs_.interposer_cost)) {
+            VTR_LOG("Changed interposer net cost model.\n");
+            // Must recompute costs from scratch since cost formula has changed
+            const auto [interposer_cost, interposer_cong_cost] = interposer_cost_handler_->recompute_costs();
+            costs_.interposer_cost = interposer_cost;
+            costs_.interposer_cong_cost = interposer_cong_cost;
         }
     }
 
@@ -843,7 +849,197 @@ void PlacementAnnealer::outer_loop_update_timing_info() {
     costs_.cost = costs_.get_total_cost(placer_opts_, noc_opts_);
 }
 
+bool PlacementAnnealer::should_use_parallel_inner_loop_() {
+    if (placer_opts_.swap_eval_num_workers <= 1) {
+        return false;
+    }
+
+    // Find the first unsupported feature, if any, so the fallback can be
+    // reported to the user once.
+    const char* fallback_reason = nullptr;
+
+    if (placer_opts_.place_algorithm != e_place_algorithm::CRITICALITY_TIMING_PLACE
+        && placer_opts_.place_algorithm != e_place_algorithm::BOUNDING_BOX_PLACE) {
+        fallback_reason = "the placement algorithm is not criticality-timing or bounding-box";
+    } else if (placer_opts_.congestion_factor > 0.) {
+        fallback_reason = "congestion modeling is enabled";
+    } else if (interposer_cost_handler_.has_value()
+               && (interposer_cost_handler_->has_active_cost_terms()
+                   || placer_opts_.interposer_cost_params.cong_cost_factor > 0.)) {
+        fallback_reason = "interposer cost terms are enabled";
+    } else if (noc_opts_.noc) {
+        fallback_reason = "NoC optimization is enabled";
+    } else if (placer_opts_.placement_saves_per_temperature >= 1) {
+        fallback_reason = "per-temperature placement saving is enabled";
+    } else if (move_stats_file_) {
+        fallback_reason = "per-move statistics logging is enabled";
+    }
+#ifndef NO_GRAPHICS
+    if (fallback_reason == nullptr && get_draw_state_vars()->show_graphics) {
+        fallback_reason = "graphics are enabled";
+    }
+#endif
+
+    if (fallback_reason != nullptr) {
+        if (!parallel_fallback_warned_) {
+            VTR_LOG_WARN("Parallel swap evaluation disabled because %s; using the sequential annealer.\n",
+                         fallback_reason);
+            parallel_fallback_warned_ = true;
+        }
+        return false;
+    }
+
+    return true;
+}
+
+void PlacementAnnealer::placement_inner_loop_parallel_() {
+    // The engine and its worker threads are created lazily on the first inner loop.
+    if (!parallel_engine_) {
+        const int num_workers = placer_opts_.swap_eval_num_workers;
+        VTR_LOG("Parallel swap evaluation enabled: %d workers\n", num_workers);
+
+        parallel_engine_ = std::make_unique<ParallelAnnealEngine>(num_workers,
+                                                                  placer_opts_,
+                                                                  place_macros_,
+                                                                  costs_,
+                                                                  placer_state_,
+                                                                  net_cost_handler_,
+                                                                  annealing_state_.move_lim,
+                                                                  noc_opts_.noc_centroid_weight,
+                                                                  delay_model_,
+                                                                  criticalities_,
+                                                                  pin_timing_invalidator_,
+                                                                  swap_evaluator_,
+                                                                  blocks_affected_);
+    }
+
+    placer_stats_.reset();
+
+    MoveGenerator& move_generator = select_move_generator(move_generator_1_, move_generator_2_, agent_state_,
+                                                          placer_opts_, quench_started_);
+    // Tell the engine which of the two generators this inner loop uses.
+    const bool use_second_generator = (&move_generator == move_generator_2_.get());
+
+    // Copy the outer loop's timing updates into the replicas.
+    parallel_engine_->sync_replicas();
+
+    const int recompute_limit = quench_started_ ? quench_recompute_limit_ : inner_recompute_limit_;
+    const bool timing_driven = placer_opts_.place_algorithm.is_timing_driven();
+
+    int inner_iter = 0;
+    // Retired attempts since the last timing update.
+    int inner_crit_iter_count = 0;
+
+    while (inner_iter < annealing_state_.move_lim) {
+        // Each batch issues one attempt per worker, so inner_iter and the
+        // recompute counters below can overshoot their limits by up to one batch.
+        t_batch_outcome batch_outcome = parallel_engine_->run_batch(placer_opts_.swap_eval_num_workers,
+                                                                    move_generator, use_second_generator,
+                                                                    annealing_state_.t, annealing_state_.rlim);
+
+        // Update statistics and the RL agent for each retired attempt, in id order.
+        // This mirrors what the sequential loop does after each try_swap_() call.
+        const std::vector<t_speculative_swap>& attempts = parallel_engine_->attempts();
+        for (int k = 0; k < batch_outcome.num_retired_attempts; ++k) {
+            const t_speculative_swap& attempt = attempts[k];
+
+            swap_stats_.num_ts_called++;
+            move_type_stats_.incr_blk_type_moves(attempt.proposed_action);
+
+            MoveOutcomeStats move_outcome_stats;
+            if (attempt.create_outcome == e_create_move::ABORT) {
+                swap_stats_.num_swap_aborted++;
+                move_outcome_stats.outcome = e_move_result::ABORTED;
+            } else {
+                move_outcome_stats.outcome = attempt.move_result;
+                move_type_stats_.incr_accept_reject(attempt.proposed_action, attempt.move_result);
+                if (attempt.move_result == e_move_result::ACCEPTED) {
+                    swap_stats_.num_swap_accepted++;
+                } else {
+                    swap_stats_.num_swap_rejected++;
+                }
+            }
+
+            move_outcome_stats.delta_cost_norm = attempt.deltas.delta_c;
+            move_outcome_stats.delta_bb_cost_norm = attempt.deltas.cost_terms_delta.bb_cost * costs_.bb_cost_norm;
+            move_outcome_stats.delta_timing_cost_norm = attempt.deltas.timing_delta_c * costs_.timing_cost_norm;
+            move_outcome_stats.delta_bb_cost_abs = attempt.deltas.cost_terms_delta.bb_cost;
+            move_outcome_stats.delta_timing_cost_abs = attempt.deltas.timing_delta_c;
+
+            // Restore the action chosen at proposal time so the reward goes to
+            // the arm that proposed this attempt.
+            move_generator.restore_proposal_state(attempt.agent_action);
+            move_generator.calculate_reward_and_process_outcome(move_outcome_stats, attempt.deltas.delta_c,
+                                                                REWARD_BB_TIMING_RELATIVE_WEIGHT);
+        }
+
+        if (batch_outcome.committed) {
+            // Update statistics used by the annealing schedule.
+            placer_stats_.single_swap_update(costs_);
+        }
+
+        inner_iter += batch_outcome.num_retired_attempts;
+        inner_crit_iter_count += batch_outcome.num_retired_attempts;
+        moves_since_cost_recompute_ += batch_outcome.num_retired_attempts;
+
+        // Periodic timing update. Skipped once the loop is about to end.
+        if (timing_driven && inner_crit_iter_count >= recompute_limit
+            && inner_iter < annealing_state_.move_lim) {
+            inner_crit_iter_count = 0;
+
+            PlaceCritParams crit_params{annealing_state_.crit_exponent,
+                                        placer_opts_.place_crit_limit};
+
+            perform_full_timing_update(crit_params, delay_model_, criticalities_,
+                                       setup_slacks_, pin_timing_invalidator_,
+                                       timing_info_, &costs_, placer_state_);
+
+            // The timing update rewrote the master's timing data.
+            parallel_engine_->sync_replicas_timing();
+        }
+
+        // Recompute costs from scratch periodically to limit accumulated round-off.
+        if (moves_since_cost_recompute_ > MAX_MOVES_BEFORE_RECOMPUTE) {
+            net_cost_handler_.recompute_costs_from_scratch(delay_model_, criticalities_, costs_);
+
+            if (interposer_cost_handler_.has_value()) {
+                const auto [interposer_cost, interposer_cong_cost] = interposer_cost_handler_->total_committed_cost();
+                costs_.interposer_cost = interposer_cost;
+                costs_.interposer_cong_cost = interposer_cong_cost;
+            }
+
+            moves_since_cost_recompute_ = 0;
+
+            // The recompute rewrote the master's timing costs.
+            if (timing_driven) {
+                parallel_engine_->sync_replicas_timing();
+            }
+        }
+    }
+
+    // Calculate the success_rate and std_dev of the costs.
+    placer_stats_.calc_iteration_stats(costs_, annealing_state_.move_lim);
+
+    // update the RL agent's state
+    if (!quench_started_) {
+        if (placer_opts_.place_algorithm.is_timing_driven() && placer_opts_.place_agent_multistate && agent_state_ == e_agent_state::EARLY_IN_THE_ANNEAL) {
+            if (annealing_state_.alpha < 0.85 && annealing_state_.alpha > 0.6) {
+                agent_state_ = e_agent_state::LATE_IN_THE_ANNEAL;
+                VTR_LOG("Agent's 2nd state: \n");
+            }
+        }
+    }
+
+    tot_iter_ += annealing_state_.move_lim;
+    ++annealing_state_.num_temps;
+}
+
 void PlacementAnnealer::placement_inner_loop() {
+    if (should_use_parallel_inner_loop_()) {
+        placement_inner_loop_parallel_();
+        return;
+    }
+
     // How many times have we dumped placement to a file this temperature?
     int inner_placement_save_count = 0;
 
@@ -853,6 +1049,9 @@ void PlacementAnnealer::placement_inner_loop() {
 
     MoveGenerator& move_generator = select_move_generator(move_generator_1_, move_generator_2_, agent_state_,
                                                           placer_opts_, quench_started_);
+
+    // The quench may use a different algorithm than the anneal.
+    const t_place_algorithm& place_algorithm = quench_started_ ? placer_opts_.place_quench_algorithm : placer_opts_.place_algorithm;
 
     // Inner loop begins
     for (int inner_iter = 0, inner_crit_iter_count = 1; inner_iter < annealing_state_.move_lim; inner_iter++) {
@@ -864,7 +1063,7 @@ void PlacementAnnealer::placement_inner_loop() {
         }
 #endif /*NO_GRAPHICS*/
 
-        t_swap_result swap_result = try_swap_(move_generator, placer_opts_.place_algorithm, manual_move_enabled);
+        t_swap_result swap_result = try_swap_(move_generator, place_algorithm, manual_move_enabled);
 
         if (swap_result.move_result == e_move_result::ACCEPTED) {
             // Move was accepted.  Update statistics that are useful for the annealing schedule.
@@ -876,7 +1075,7 @@ void PlacementAnnealer::placement_inner_loop() {
             swap_stats_.num_swap_rejected++;
         }
 
-        if (placer_opts_.place_algorithm.is_timing_driven()) {
+        if (place_algorithm.is_timing_driven()) {
             /* Do we want to re-timing analyze the circuit to get updated slack and criticality values?
              * We do this only once in a while, since it is expensive.
              */
@@ -905,6 +1104,12 @@ void PlacementAnnealer::placement_inner_loop() {
         moves_since_cost_recompute_++;
         if (moves_since_cost_recompute_ > MAX_MOVES_BEFORE_RECOMPUTE) {
             net_cost_handler_.recompute_costs_from_scratch(delay_model_, criticalities_, costs_);
+
+            if (interposer_cost_handler_.has_value()) {
+                const auto [interposer_cost, interposer_cong_cost] = interposer_cost_handler_->total_committed_cost();
+                costs_.interposer_cost = interposer_cost;
+                costs_.interposer_cong_cost = interposer_cong_cost;
+            }
 
             if (noc_cost_handler_.has_value()) {
                 noc_cost_handler_->recompute_costs_from_scratch(noc_opts_, costs_);
@@ -959,7 +1164,7 @@ const t_annealing_state& PlacementAnnealer::get_annealing_state() const {
 }
 
 bool PlacementAnnealer::outer_loop_update_state() {
-    return annealing_state_.outer_loop_update(placer_stats_.success_rate, congestion_modeling_started_, costs_, placer_opts_);
+    return annealing_state_.outer_loop_update(placer_stats_.success_rate, costs_, placer_opts_);
 }
 
 void PlacementAnnealer::start_quench() {
@@ -1035,27 +1240,4 @@ void PlacementAnnealer::LOG_MOVE_STATS_OUTCOME(double delta_cost, double delta_b
                 delta_cost, delta_bb_cost, delta_td_cost,
                 outcome, reason);
     }
-}
-
-e_move_result PlacementAnnealer::assess_swap_(double delta_c, double t) {
-    /* Returns: 1 -> move accepted, 0 -> rejected. */
-    VTR_LOGV_DEBUG(g_vpr_ctx.placement().f_placer_debug, "\tTemperature is: %e delta_c is %e\n", t, delta_c);
-    if (delta_c <= 0) {
-        VTR_LOGV_DEBUG(g_vpr_ctx.placement().f_placer_debug, "\t\tMove is accepted(delta_c < 0)\n");
-        return e_move_result::ACCEPTED;
-    }
-
-    if (t == 0.) {
-        VTR_LOGV_DEBUG(g_vpr_ctx.placement().f_placer_debug, "\t\tMove is rejected(t == 0)\n");
-        return e_move_result::REJECTED;
-    }
-
-    float fnum = rng_.frand();
-    float prob_fac = std::exp(-delta_c / t);
-    if (prob_fac > fnum) {
-        VTR_LOGV_DEBUG(g_vpr_ctx.placement().f_placer_debug, "\t\tMove is accepted(hill climbing)\n");
-        return e_move_result::ACCEPTED;
-    }
-    VTR_LOGV_DEBUG(g_vpr_ctx.placement().f_placer_debug, "\t\tMove is rejected(hill climbing)\n");
-    return e_move_result::REJECTED;
 }

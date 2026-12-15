@@ -78,6 +78,12 @@ class t_placer_costs {
     /// The congestion cost, which estimates how much routing channels are over-utilized.
     double congestion_cost = 0.;
 
+    /// The interposer cost, which estimates how often net bounding boxes cross interposer cut-lines.
+    double interposer_cost = 0.;
+
+    /// The interposer congestion cost, which estimates how much interposer cut-lines are over-utilized.
+    double interposer_cong_cost = 0.;
+
     /// The normalization factor for the wiring cost.
     double bb_cost_norm = 0.;
 
@@ -86,6 +92,12 @@ class t_placer_costs {
 
     /// The normalization factor for the congestion cost.
     double congestion_cost_norm = 0.;
+
+    /// The normalization factor for the interposer cost.
+    double interposer_cost_norm = 0.;
+
+    /// The normalization factor for the interposer congestion cost.
+    double interposer_cong_cost_norm = 0.;
 
     /// NoC-related cost terms.
     NocCostTerms noc_cost_terms;
@@ -166,6 +178,10 @@ class t_placer_statistics {
     double av_timing_cost;
     /// Average congestion cost.
     double av_cong_cost;
+    /// Average interposer cost.
+    double av_interposer_cost;
+    /// Average interposer congestion cost.
+    double av_interposer_cong_cost;
     /// Sum of squares of the total cost.
     double sum_of_squares;
     /// Number of accepted block swaps for the current iteration.
@@ -182,10 +198,10 @@ class t_placer_statistics {
     ///@brief Clear all data fields.
     void reset();
 
-    ///@brief Update stats when a single swap move has been accepted.
+    ///@brief Calculate placer success rate and cost std_dev for this iteration.
     void calc_iteration_stats(const t_placer_costs& costs, int move_lim);
 
-    ///@brief Calculate placer success rate and cost std_dev for this iteration.
+    ///@brief Update stats when a single swap move has been accepted.
     void single_swap_update(const t_placer_costs& costs);
 };
 

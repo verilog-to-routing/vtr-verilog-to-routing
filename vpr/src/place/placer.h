@@ -26,6 +26,7 @@
 #include "placer_state.h"
 #include "noc_place_utils.h"
 #include "net_cost_handler.h"
+#include "interposer_cost_handler.h"
 #include "placement_log_printer.h"
 #include "PlacerSetupSlacks.h"
 #include "PlacerCriticalities.h"
@@ -40,18 +41,15 @@ class ScopedStartFinishTimer;
 
 class Placer {
   public:
-    Placer(const Netlist<>& net_list,
+    Placer(const ClusteredNetlist& net_list,
            std::optional<std::reference_wrapper<const BlkLocRegistry>> init_place,
            const t_placer_opts& placer_opts,
            const t_analysis_opts& analysis_opts,
            const t_noc_opts& noc_opts,
-           const IntraLbPbPinLookup& pb_gpin_lookup,
            const ClusteredPinAtomPinsLookup& netlist_pin_lookup,
            const FlatPlacementInfo& flat_placement_info,
            std::shared_ptr<PlaceDelayModel> place_delay_model,
            float anneal_auto_init_t_scale,
-           bool cube_bb,
-           bool is_flat,
            bool quiet);
 
     /**
@@ -80,8 +78,6 @@ class Placer {
     const t_analysis_opts& analysis_opts_;
     /// Holds NoC-related parameters
     const t_noc_opts& noc_opts_;
-    /// Enables fast look-up pb graph pins from block pin indices
-    const IntraLbPbPinLookup& pb_gpin_lookup_;
     /// Enables fast look-up of atom pins connect to CLB pins
     const ClusteredPinAtomPinsLookup& netlist_pin_lookup_;
     /// Placement cost terms with their normalization factors and total cost
@@ -92,6 +88,8 @@ class Placer {
     vtr::RngContainer rng_;
     /// Computes and updates net bounding box cost
     NetCostHandler net_cost_handler_;
+    /// Computes and updates interposer cost terms when the device has interposer cuts
+    std::optional<InterposerCostHandler> interposer_cost_handler_;
     /// Compute and updates NoC-related cost terms if NoC optimization is enabled
     std::optional<NocCostHandler> noc_cost_handler_;
     /// A delay model shared between multiple instances of this class.
@@ -100,25 +98,24 @@ class Placer {
     const PlacementLogPrinter log_printer_;
     /// Indicates if the placement quench phase should be skipped.
     const bool quench_only_;
-    /// Indicates if flat routing resource graph and delay model is used. It should be false.
-    const bool is_flat_;
 
     /// Stores a placement state as a retrievable checkpoint in case the placement quality deteriorates later.
     t_placement_checkpoint placement_checkpoint_;
     /**
      * @brief Holds a setup timing analysis engine.
-     * Other placement timing objects like PlacerSetupSlacks, PlacerCriticalities, and NetPinTimingInvalidator
+     * Other placement timing objects like PlacerSetupSlacks, PlacerCriticalities, and ClusterPinTimingInvalidator
      * have a pointer to timing_info. A shared pointer is used to manage the lifetime of the object.
      */
     std::shared_ptr<SetupTimingInfo> timing_info_;
     /// Post-clustering delay calculator. Its API allows extraction of delay for each timing edge.
     std::shared_ptr<PlacementDelayCalculator> placement_delay_calc_;
     /// Stores setup slack of the clustered netlist connections.
-    std::unique_ptr<PlacerSetupSlacks> placer_setup_slacks_;
+    /// Empty unless the anneal or quench algorithm is slack-driven.
+    std::optional<PlacerSetupSlacks> placer_setup_slacks_;
     /// Stores criticalities of the clustered netlist connections.
     std::unique_ptr<PlacerCriticalities> placer_criticalities_;
     /// Used to invalidate timing edges corresponding to the pins of moved blocks.
-    std::unique_ptr<NetPinTimingInvalidator> pin_timing_invalidator_;
+    std::unique_ptr<ClusterPinTimingInvalidator> pin_timing_invalidator_;
     /// Stores information about the critical path. This is usually updated after that timing info is updated.
     tatum::TimingPathInfo critical_path_;
 
@@ -156,17 +153,18 @@ class Placer {
      * 3. Constructs `PlacerSetupSlacks` and `PlacerCriticalities` objects,
      *    which translate arrival and required times into slacks and criticalities,
      *    respectively. These objects hold pointers to timing_info_.
+     *    `PlacerSetupSlacks` is only constructed for slack-driven placement.
      *
-     * 4. Creates a `NetPinTimingInvalidator` object to mark timing edges
+     * 4. Creates a `ClusterPinTimingInvalidator` object to mark timing edges
      *    corresponding to the pins of moved blocks as invalid. This object
      *    holds a pointer to timing_info_.
      *
      * 5. Performs a full timing analysis by marking all pins as invalid.
      *
-     * @param net_list The netlist used for iterating over pins.
+     * @param net_list The clustered netlist used for iterating over pins.
      * @param analysis_opts Analysis options, including whether to echo the timing graph.
      */
-    void alloc_and_init_timing_objects_(const Netlist<>& net_list,
+    void alloc_and_init_timing_objects_(const ClusteredNetlist& net_list,
                                         const t_analysis_opts& analysis_opts);
 
     /**
@@ -179,8 +177,10 @@ class Placer {
     void check_place_();
 
     /**
-     * Computes bounding box and timing cost to ensure it is
-     * within a small error margin what we thing the cost is.
+     * Computes placement costs from scratch to ensure they are
+     * within a small error margin of what the incrementally computed
+     * costs are.
+     *
      * @return Number cost elements, i.e. BB and timing, that falls
      * outside the acceptable round-off error margin.
      */

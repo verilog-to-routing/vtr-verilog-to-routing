@@ -2,6 +2,7 @@
 #include "move_generator.h"
 
 #include "vpr_error.h"
+#include "globals.h"
 
 float MoveGenerator::first_rlim;
 

@@ -146,7 +146,10 @@
         <input name="datain" num_pins="74"/>
         <output name="dataout" num_pins="74"/>
         <fc in_type="frac" in_val="0.15" out_type="frac" out_val="0.10"/>
-        <pinlocations pattern="spread"/>
+        <!-- The tileable RR graph only connects pin sides that face a routing channel, so a tile
+             taller than one row must keep its pins on the perimeter: with "spread", the pins on the
+             interior top/bottom sides get no fanin and the tile cannot be used. -->
+        <pinlocations pattern="perimeter"/>
       </sub_tile>
     </tile>
     <tile name="memory" height="4">
@@ -162,7 +165,8 @@
         <output name="out" num_pins="40"/>
         <clock name="clk" num_pins="1"/>
         <fc in_type="frac" in_val="0.15" out_type="frac" out_val="0.10"/>
-        <pinlocations pattern="spread"/>
+        <!-- Perimeter for the same reason as mult_27 above. -->
+        <pinlocations pattern="perimeter"/>
       </sub_tile>
     </tile>
   </tiles>
@@ -726,8 +730,8 @@
             <delay_constant max="1.848e-9" in_port="mult_27x27.b" out_port="mult_27x27.out"/>
           </pb_type>
           <interconnect>
-            <mux name="a2a" input="one_mult_27x27.a one_mult_27x27.b" output="mult_27x27.a"/>
-            <mux name="b2b" input="one_mult_27x27.a one_mult_27x27.b" output="mult_27x27.b"/>
+            <mux name="a2a" input="one_mult_27x27.a one_mult_27x27.b" output="mult_27x27.a" bus="true"/>
+            <mux name="b2b" input="one_mult_27x27.a one_mult_27x27.b" output="mult_27x27.b" bus="true"/>
             <direct name="out2out" input="mult_27x27.out" output="one_mult_27x27.out"/>
           </interconnect>
           <power method="pin-toggle">
@@ -741,11 +745,11 @@
               Subtract 72.5 ps delay, which is already in the connection block input mux, leading
               to a 134 ps delay.
                  -->
-          <mux name="datain2a" input="mult_27.datain[26:0] mult_27.datain[53:27]" output="one_mult_27x27.a">
+          <mux name="datain2a" input="mult_27.datain[26:0] mult_27.datain[53:27]" output="one_mult_27x27.a" bus="true">
             <delay_constant max="134e-12" in_port="mult_27.datain[26:0]" out_port="one_mult_27x27.a"/>
             <delay_constant max="134e-12" in_port="mult_27.datain[53:27]" out_port="one_mult_27x27.a"/>
           </mux>
-          <mux name="datain2b" input="mult_27.datain[26:0] mult_27.datain[53:27]" output="one_mult_27x27.b">
+          <mux name="datain2b" input="mult_27.datain[26:0] mult_27.datain[53:27]" output="one_mult_27x27.b" bus="true">
             <delay_constant max="134e-12" in_port="mult_27.datain[26:0]" out_port="one_mult_27x27.b"/>
             <delay_constant max="134e-12" in_port="mult_27.datain[53:27]" out_port="one_mult_27x27.b"/>
           </mux>

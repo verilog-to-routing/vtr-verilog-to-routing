@@ -2,6 +2,8 @@
 
 #include "route_common.h"
 
+#include "bus_mux_routing.h"
+
 #include "atom_netlist_utils.h"
 #include "connection_router_interface.h"
 #include "describe_rr_node.h"
@@ -9,6 +11,7 @@
 #include "physical_types.h"
 #include "physical_types_util.h"
 #include "route_export.h"
+#include "route_utils.h"
 #include "rr_graph_fwd.h"
 #include "rr_switch.h"
 #include "vpr_utils.h"
@@ -16,6 +19,7 @@
 #include "vtr_vector.h"
 
 #include <ranges>
+#include <utility>
 
 #if defined(VPR_USE_TBB)
 #include <tbb/parallel_for_each.h>
@@ -52,31 +56,43 @@
  *                                                                          */
 
 /******************** Subroutines local to route_common.cpp *******************/
-static vtr::vector<ParentNetId, std::vector<RRNodeId>> load_net_rr_terminals(const RRGraphView& rr_graph,
-                                                                             const DeviceGrid& grid,
-                                                                             const Netlist<>& net_list,
-                                                                             bool is_flat);
+static vtr::vector<RoutingNetId, std::vector<RRNodeId>> load_net_rr_terminals(const RRGraphView& rr_graph,
+                                                                              const DeviceGrid& grid,
+                                                                              const RoutingNetlist& net_list);
 
-static std::tuple<vtr::vector<ParentNetId, std::vector<std::vector<int>>>,
-                  vtr::vector<ParentNetId, std::vector<int>>>
-load_net_terminal_groups(const RRGraphView& rr_graph,
-                         const Netlist<>& net_list,
-                         const vtr::vector<ParentNetId, std::vector<RRNodeId>>& net_rr_terminals,
-                         bool is_flat);
-
-static vtr::vector<ParentBlockId, std::vector<RRNodeId>> load_rr_clb_sources(const RRGraphView& rr_graph,
-                                                                             const Netlist<>& net_list,
-                                                                             bool is_flat);
+static vtr::vector<RoutingBlockId, std::vector<RRNodeId>> load_rr_clb_sources(const RRGraphView& rr_graph,
+                                                                              const RoutingNetlist& net_list);
 
 static t_clb_opins_used alloc_and_load_clb_opins_used_locally();
 
 static void adjust_one_rr_occ_and_acc_cost(RRNodeId inode, int add_or_sub, float acc_fac);
 
-static vtr::vector<ParentNetId, uint8_t> load_is_clock_net(const Netlist<>& net_list,
-                                                           const LogicalModels& models,
-                                                           bool is_flat);
+static vtr::vector<RoutingNetId, uint8_t> load_is_clock_net(const RoutingNetlist& net_list,
+                                                            const LogicalModels& models);
 
-static bool classes_in_same_block(ParentBlockId blk_id, int first_class_ptc_num, int second_class_ptc_num, bool is_flat);
+/**
+ * @brief Determines whether a net with both ignored and non-ignored sinks
+ * should be treated as a clock net by the router.
+ *
+ * Returns true if the net is driven by a clock-generator port or if
+ * any of its non-ignored sinks drives a clock pin on a non-I/O primitive.
+ *
+ * In flat routing, the sink pins are atom pins. In clustered routing,
+ * we examine the atom pins connected to each non-ignored cluster sink pin.
+ *
+ * @param net_id The ID of a non-ignored net with at least one ignored sink.
+ */
+static bool is_connected_to_clock_pin(const RoutingNetlist& net_list,
+                                      RoutingNetId net_id);
+
+/**
+ * @brief If a bounding box crosses an interposer cut, expand it to
+ * at minimum span the bounds defined in device_ctx.[horz/vert]_interposer_cut_bounds_.
+ * Doing this ensures that die crossing nets can be succcesfully routed in the
+ * bounding box (in valid architectures).
+ */
+static void expand_route_bb_to_interposer_cut_bounds(const DeviceContext& device_ctx,
+                                                     t_bb& bb);
 
 /**
  * @brief Computes the initial `acc_cost` for the given RR node by checking
@@ -95,7 +111,7 @@ static float comp_initial_acc_cost(RRNodeId node_id,
 
 /************************** Subroutine definitions ***************************/
 
-void save_routing(vtr::vector<ParentNetId, vtr::optional<RouteTree>>& best_routing,
+void save_routing(vtr::vector<RoutingNetId, vtr::optional<RouteTree>>& best_routing,
                   const t_clb_opins_used& clb_opins_used_locally,
                   t_clb_opins_used& saved_clb_opins_used_locally) {
     auto& route_ctx = g_vpr_ctx.routing();
@@ -108,7 +124,7 @@ void save_routing(vtr::vector<ParentNetId, vtr::optional<RouteTree>>& best_routi
 
 /* Empties route_ctx.route_trees and copies over best_routing onto it.
  * Also restores the locally used opin data. */
-void restore_routing(const vtr::vector<ParentNetId, vtr::optional<RouteTree>>& best_routing,
+void restore_routing(const vtr::vector<RoutingNetId, vtr::optional<RouteTree>>& best_routing,
                      t_clb_opins_used& clb_opins_used_locally,
                      const t_clb_opins_used& saved_clb_opins_used_locally) {
     auto& route_ctx = g_vpr_ctx.mutable_routing();
@@ -122,7 +138,7 @@ void restore_routing(const vtr::vector<ParentNetId, vtr::optional<RouteTree>>& b
 /* This routine finds a "magic cookie" for the routing and prints it.    *
  * Use this number as a routing serial number to ensure that programming *
  * changes do not break the router.                                      */
-void get_serial_num(const Netlist<>& net_list) {
+void get_serial_num(const RoutingNetlist& net_list) {
     const auto& route_ctx = g_vpr_ctx.routing();
     const auto& device_ctx = g_vpr_ctx.device();
     const auto& rr_graph = device_ctx.rr_graph;
@@ -152,10 +168,15 @@ bool feasible_routing() {
     const auto& rr_graph = device_ctx.rr_graph;
     auto& route_ctx = g_vpr_ctx.routing();
 
-    for (const RRNodeId& rr_id : rr_graph.nodes()) {
+    for (RRNodeId rr_id : rr_graph.nodes()) {
         if (route_ctx.rr_node_route_inf[rr_id].occ() > rr_graph.node_capacity(rr_id)) {
             return (false);
         }
+    }
+
+    // All routed bits of a bus mux must use the same input set.
+    if (count_control_congested_bus_muxes(route_ctx.bus_mux_route_inf) > 0) {
+        return (false);
     }
 
     return (true);
@@ -184,14 +205,14 @@ std::vector<RRNodeId> collect_congested_rr_nodes() {
  * of nets using each RR node */
 vtr::vector<RRNodeId, std::set<ClusterNetId>> collect_rr_node_nets() {
     auto& device_ctx = g_vpr_ctx.device();
-    auto& route_ctx = g_vpr_ctx.routing();
     auto& cluster_ctx = g_vpr_ctx.clustering();
 
     vtr::vector<RRNodeId, std::set<ClusterNetId>> rr_node_nets(device_ctx.rr_graph.num_nodes());
     for (ClusterNetId inet : cluster_ctx.clb_nlist.nets()) {
-        if (!route_ctx.route_trees[inet])
+        const vtr::optional<RouteTree>& tree = get_route_tree_from_cluster_net_id(inet);
+        if (!tree)
             continue;
-        for (auto& rt_node : route_ctx.route_trees[inet].value().all_nodes()) {
+        for (auto& rt_node : tree.value().all_nodes()) {
             rr_node_nets[rt_node.inode].insert(inet);
         }
     }
@@ -243,7 +264,7 @@ void pathfinder_update_acc_cost_and_overuse_info(float acc_fac, OveruseInfo& ove
 #else
     size_t overused_nodes = 0, total_overuse = 0, worst_overuse = 0;
 
-    for (const RRNodeId& rr_id : rr_graph.nodes()) {
+    for (RRNodeId rr_id : rr_graph.nodes()) {
         int overuse = route_ctx.rr_node_route_inf[rr_id].occ() - rr_graph.node_capacity(rr_id);
 
         // If overused, update the acc_cost and add this node to the overuse info
@@ -262,22 +283,34 @@ void pathfinder_update_acc_cost_and_overuse_info(float acc_fac, OveruseInfo& ove
     overuse_info.total_overuse = total_overuse;
     overuse_info.worst_overuse = worst_overuse;
 #endif
+
+    // A legal routing has no bus muxes using multiple input sets.
+    overuse_info.control_congested_bus_muxes = count_control_congested_bus_muxes(route_ctx.bus_mux_route_inf);
 }
 
 /** Update pathfinder cost of all nodes rooted at rt_node, including rt_node itself */
 void pathfinder_update_cost_from_route_tree(const RouteTreeNode& root, int add_or_sub) {
+    RoutingContext& route_ctx = g_vpr_ctx.mutable_routing();
+    // Skip the per-node bus mux lookups on architectures without bus muxes.
+    const bool has_bus_muxes = !g_vpr_ctx.device().rr_bus_muxes.empty();
+
     pathfinder_update_single_node_occupancy(root.inode, add_or_sub);
+    if (has_bus_muxes) {
+        // all_nodes() skips root, so count the edge into root here.
+        pathfinder_update_bus_mux_occupancy(route_ctx.bus_mux_route_inf, root, add_or_sub);
+    }
     for (auto& node : root.all_nodes()) {
         pathfinder_update_single_node_occupancy(node.inode, add_or_sub);
+        if (has_bus_muxes) {
+            pathfinder_update_bus_mux_occupancy(route_ctx.bus_mux_route_inf, node, add_or_sub);
+        }
     }
 }
 
 /* Call this before you route any nets. It frees any old route trees and
  * sets the list of rr_nodes touched to empty. */
-void init_route_structs(const Netlist<>& net_list,
-                        int bb_factor,
-                        bool has_choking_point,
-                        bool is_flat) {
+void init_route_structs(const RoutingNetlist& net_list,
+                        int bb_factor) {
     auto& device_ctx = g_vpr_ctx.device();
     auto& route_ctx = g_vpr_ctx.mutable_routing();
 
@@ -288,25 +321,16 @@ void init_route_structs(const Netlist<>& net_list,
     //Various look-ups
     route_ctx.net_rr_terminals = load_net_rr_terminals(device_ctx.rr_graph,
                                                        device_ctx.grid,
-                                                       net_list,
-                                                       is_flat);
+                                                       net_list);
 
-    route_ctx.is_clock_net = load_is_clock_net(net_list, device_ctx.arch->models, is_flat);
+    route_ctx.is_clock_net = load_is_clock_net(net_list, device_ctx.arch->models);
     route_ctx.route_bb = load_route_bb(net_list, bb_factor);
     route_ctx.rr_blk_source = load_rr_clb_sources(device_ctx.rr_graph,
-                                                  net_list,
-                                                  is_flat);
+                                                  net_list);
     route_ctx.clb_opins_used_locally = alloc_and_load_clb_opins_used_locally();
     route_ctx.net_status.resize(net_list.nets().size());
 
-    route_ctx.is_flat = is_flat;
-
-    if (has_choking_point && is_flat) {
-        std::tie(route_ctx.net_terminal_groups, route_ctx.net_terminal_group_num) = load_net_terminal_groups(device_ctx.rr_graph,
-                                                                                                             net_list,
-                                                                                                             route_ctx.net_rr_terminals,
-                                                                                                             is_flat);
-    }
+    route_ctx.is_flat = net_list.is_flat();
 }
 
 /* The routine sets the path_cost to HUGE_POSITIVE_FLOAT for  *
@@ -499,16 +523,17 @@ void reset_rr_node_route_structs(const t_router_opts& route_opts) {
         node_inf.backward_path_cost = std::numeric_limits<float>::infinity();
         node_inf.set_occ(0);
     }
+
+    reset_bus_mux_route_inf(device_ctx.rr_bus_muxes, route_ctx.bus_mux_route_inf);
 }
 
 /* Allocates and loads the route_ctx.net_rr_terminals data structure. For each net it stores the rr_node   *
  * index of the SOURCE of the net and all the SINKs of the net [clb_nlist.nets()][clb_nlist.net_pins()].    *
  * Entry [inet][pnum] stores the rr index corresponding to the SOURCE (opin) or SINK (ipin) of the pin.     */
-static vtr::vector<ParentNetId, std::vector<RRNodeId>> load_net_rr_terminals(const RRGraphView& rr_graph,
-                                                                             const DeviceGrid& grid,
-                                                                             const Netlist<>& net_list,
-                                                                             bool is_flat) {
-    vtr::vector<ParentNetId, std::vector<RRNodeId>> net_rr_terminals;
+static vtr::vector<RoutingNetId, std::vector<RRNodeId>> load_net_rr_terminals(const RRGraphView& rr_graph,
+                                                                              const DeviceGrid& grid,
+                                                                              const RoutingNetlist& net_list) {
+    vtr::vector<RoutingNetId, std::vector<RRNodeId>> net_rr_terminals;
 
     net_rr_terminals.resize(net_list.nets().size());
 
@@ -519,8 +544,8 @@ static vtr::vector<ParentNetId, std::vector<RRNodeId>> load_net_rr_terminals(con
         for (auto pin_id : net_list.net_pins(net_id)) {
             auto block_id = net_list.pin_block(pin_id);
 
-            t_block_loc blk_loc = get_block_loc(block_id, is_flat);
-            int iclass = get_block_pin_class_num(block_id, pin_id, is_flat);
+            t_block_loc blk_loc = get_block_loc(net_list, block_id);
+            int iclass = get_block_pin_class_num(net_list, block_id, pin_id);
             RRNodeId inode;
             if (pin_count == 0) { /* First pin is driver */
                 inode = rr_graph.node_lookup().find_node(blk_loc.loc.layer,
@@ -553,94 +578,27 @@ static vtr::vector<ParentNetId, std::vector<RRNodeId>> load_net_rr_terminals(con
     return net_rr_terminals;
 }
 
-static std::tuple<vtr::vector<ParentNetId, std::vector<std::vector<int>>>,
-                  vtr::vector<ParentNetId, std::vector<int>>>
-load_net_terminal_groups(const RRGraphView& rr_graph,
-                         const Netlist<>& net_list,
-                         const vtr::vector<ParentNetId, std::vector<RRNodeId>>& net_rr_terminals,
-                         bool is_flat) {
-    vtr::vector<ParentNetId, std::vector<std::vector<int>>> net_terminal_groups;
-    vtr::vector<ParentNetId, std::vector<int>> net_terminal_group_num;
-
-    net_terminal_groups.resize(net_list.nets().size());
-    net_terminal_group_num.resize(net_list.nets().size());
-
-    for (auto net_id : net_list.nets()) {
-        net_terminal_groups[net_id].reserve(net_list.net_pins(net_id).size());
-        net_terminal_group_num[net_id].resize(net_list.net_pins(net_id).size(), -1);
-        std::vector<ParentBlockId> net_pin_blk_id(net_list.net_pins(net_id).size(), ParentBlockId::INVALID());
-        std::unordered_map<RRNodeId, int> rr_node_pin_num;
-        int pin_count = 0;
-        for (auto pin_id : net_list.net_pins(net_id)) {
-            if (pin_count == 0) {
-                pin_count++;
-                continue;
-            }
-            RRNodeId rr_node_num = net_rr_terminals[net_id][pin_count];
-            auto block_id = net_list.pin_block(pin_id);
-            net_pin_blk_id[pin_count] = block_id;
-            rr_node_pin_num[rr_node_num] = pin_count;
-
-            t_block_loc blk_loc;
-            blk_loc = get_block_loc(block_id, is_flat);
-            int group_num = -1;
-            for (int curr_grp_num = 0; curr_grp_num < (int)net_terminal_groups[net_id].size(); curr_grp_num++) {
-                const auto& curr_grp = net_terminal_groups[net_id][curr_grp_num];
-                auto group_loc = get_block_loc(net_pin_blk_id[rr_node_pin_num.at(RRNodeId(curr_grp[0]))], is_flat);
-                if (blk_loc.loc == group_loc.loc) {
-                    if (classes_in_same_block(block_id,
-                                              rr_graph.node_ptc_num(RRNodeId(curr_grp[0])),
-                                              rr_graph.node_ptc_num(net_rr_terminals[net_id][pin_count]),
-                                              is_flat)) {
-                        group_num = curr_grp_num;
-                        break;
-                    }
-                }
-            }
-
-            if (group_num == -1) {
-                /* TODO: net_terminal_groups cannot be fully RRNodeId - ified, because this code calls libarchfpga which
-                 * I think should not be aware of RRNodeIds. Fixing this requires some refactoring to lift the offending functions
-                 * into VPR. */
-                std::vector<int> new_group = {int(rr_node_num)};
-                int new_group_num = net_terminal_groups[net_id].size();
-                net_terminal_groups[net_id].push_back(new_group);
-                net_terminal_group_num[net_id][pin_count] = new_group_num;
-            } else {
-                net_terminal_groups[net_id][group_num].push_back(size_t(rr_node_num));
-                net_terminal_group_num[net_id][pin_count] = group_num;
-            }
-
-            pin_count++;
-        }
-        net_terminal_groups[net_id].shrink_to_fit();
-    }
-
-    return std::make_tuple(net_terminal_groups, net_terminal_group_num);
-}
-
 /* Saves the rr_node corresponding to each SOURCE and SINK in each CLB      *
  * in the FPGA.  Currently only the SOURCE rr_node values are used, and     *
  * they are used only to reserve pins for locally used OPINs in the router. *
  * [0..cluster_ctx.clb_nlist.blocks().size()-1][0..num_class-1].            *
  * The values for blocks that are pads are NOT valid.                        */
-static vtr::vector<ParentBlockId, std::vector<RRNodeId>> load_rr_clb_sources(const RRGraphView& rr_graph,
-                                                                             const Netlist<>& net_list,
-                                                                             bool is_flat) {
-    vtr::vector<ParentBlockId, std::vector<RRNodeId>> rr_blk_source;
+static vtr::vector<RoutingBlockId, std::vector<RRNodeId>> load_rr_clb_sources(const RRGraphView& rr_graph,
+                                                                              const RoutingNetlist& net_list) {
+    vtr::vector<RoutingBlockId, std::vector<RRNodeId>> rr_blk_source;
 
     e_rr_type rr_type;
 
     rr_blk_source.resize(net_list.blocks().size());
 
     for (auto blk_id : net_list.blocks()) {
-        auto type = physical_tile_type(blk_id, is_flat);
-        auto class_range = get_class_range_for_block(blk_id, is_flat);
-        int num_tile_class = get_tile_class_max_ptc(type, is_flat);
+        auto type = physical_tile_type(net_list, blk_id);
+        auto class_range = get_class_range_for_block(net_list, blk_id);
+        int num_tile_class = get_tile_class_max_ptc(type, net_list.is_flat());
         rr_blk_source[blk_id].resize(num_tile_class);
         for (int iclass = 0; iclass < num_tile_class; iclass++) {
             if (iclass >= class_range.low && iclass <= class_range.high) {
-                t_block_loc blk_loc = get_block_loc(blk_id, is_flat);
+                t_block_loc blk_loc = get_block_loc(net_list, blk_id);
                 auto class_type = get_class_type_from_class_physical_num(type, iclass);
                 if (class_type == e_pin_type::DRIVER) {
                     rr_type = e_rr_type::SOURCE;
@@ -664,36 +622,104 @@ static vtr::vector<ParentBlockId, std::vector<RRNodeId>> load_rr_clb_sources(con
     return rr_blk_source;
 }
 
-static vtr::vector<ParentNetId, uint8_t> load_is_clock_net(const Netlist<>& net_list,
-                                                           const LogicalModels& models,
-                                                           bool is_flat) {
-    vtr::vector<ParentNetId, uint8_t> is_clock_net(net_list.nets().size());
+static vtr::vector<RoutingNetId, uint8_t> load_is_clock_net(const RoutingNetlist& net_list,
+                                                            const LogicalModels& models) {
+    vtr::vector<RoutingNetId, uint8_t> is_clock_net(net_list.nets().size());
 
     auto& atom_ctx = g_vpr_ctx.atom();
     std::set<AtomNetId> clock_nets = find_netlist_physical_clock_nets(atom_ctx.netlist(), models);
 
-    for (auto net_id : net_list.nets()) {
-        std::size_t net_id_num = std::size_t(net_id);
-        if (is_flat) {
-            AtomNetId atom_net_id = AtomNetId(net_id_num);
-            is_clock_net[net_id] = clock_nets.contains(atom_net_id);
+    for (RoutingNetId net_id : net_list.nets()) {
+        if (net_list.net_is_ignored(net_id) || net_list.net_num_non_ignored_sinks(net_id) == net_list.net_sinks(net_id).size()) {
+            is_clock_net[net_id] = clock_nets.contains(net_list.atom_net(net_id));
         } else {
-            ClusterNetId cluster_net_id = ClusterNetId(net_id_num);
-            is_clock_net[net_id] = clock_nets.contains(atom_ctx.lookup().atom_net(cluster_net_id));
+            // The ignored sinks of a net which is routed do not make it a clock net
+            is_clock_net[net_id] = is_connected_to_clock_pin(net_list, net_id);
         }
     }
 
     return is_clock_net;
 }
 
-static bool classes_in_same_block(ParentBlockId blk_id, int first_class_ptc_num, int second_class_ptc_num, bool is_flat) {
-    t_physical_tile_type_ptr physical_tile = physical_tile_type(blk_id, is_flat);
-    return classes_in_same_block(physical_tile, first_class_ptc_num, second_class_ptc_num, is_flat);
+static bool is_connected_to_clock_pin(const RoutingNetlist& net_list,
+                                      RoutingNetId net_id) {
+    const AtomNetlist& atom_nlist = g_vpr_ctx.atom().netlist();
+
+    // The driver is on a clock-generator port
+    AtomPinId driver_pin = atom_nlist.net_driver(net_list.atom_net(net_id));
+    if (driver_pin.is_valid() && atom_nlist.block_type(atom_nlist.pin_block(driver_pin)) == AtomBlockType::BLOCK) {
+        const t_model_ports* driver_port_model = atom_nlist.port_model(atom_nlist.pin_port(driver_pin));
+        if (driver_port_model != nullptr && driver_port_model->is_clock) {
+            return true;
+        }
+    }
+
+    // A non-ignored sink reaches a clock pin
+    for (RoutingPinId pin_id : net_list.net_non_ignored_sinks(net_id)) {
+        std::vector<AtomPinId> sink_atom_pins;
+        if (net_list.is_flat()) {
+            sink_atom_pins.push_back(net_list.atom_pin(pin_id));
+        } else {
+            const ClusteredNetlist& clb_nlist = g_vpr_ctx.clustering().clb_nlist;
+            ClusterPinId clb_pin = net_list.cluster_pin(pin_id);
+            sink_atom_pins = find_clb_pin_sink_atom_pins(clb_nlist.pin_block(clb_pin), clb_nlist.pin_logical_index(clb_pin));
+        }
+
+        for (AtomPinId atom_pin : sink_atom_pins) {
+            if (atom_nlist.block_type(atom_nlist.pin_block(atom_pin)) == AtomBlockType::BLOCK
+                && atom_nlist.pin_port_type(atom_pin) == PortType::CLOCK) {
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
-vtr::vector<ParentNetId, t_bb> load_route_bb(const Netlist<>& net_list,
-                                             int bb_factor) {
-    vtr::vector<ParentNetId, t_bb> route_bb;
+static void expand_route_bb_to_interposer_cut_bounds(const DeviceContext& device_ctx,
+                                                     t_bb& bb) {
+    const DeviceGrid& grid = device_ctx.grid;
+    if (!grid.has_interposer_cuts()) {
+        return;
+    }
+
+    const std::vector<std::vector<int>>& horizontal_cuts = grid.get_horizontal_interposer_cuts();
+    const std::vector<std::vector<int>>& vertical_cuts = grid.get_vertical_interposer_cuts();
+    const vtr::NdMatrix<std::pair<int, int>, 2>& horizontal_cut_bounds = device_ctx.horz_interposer_cut_bounds_;
+    const vtr::NdMatrix<std::pair<int, int>, 2>& vertical_cut_bounds = device_ctx.vert_interposer_cut_bounds_;
+
+    VTR_ASSERT_SAFE(horizontal_cut_bounds.dim_size(0) == horizontal_cuts.size());
+    VTR_ASSERT_SAFE(vertical_cut_bounds.dim_size(0) == vertical_cuts.size());
+
+    const t_bb original_bb = bb;
+    for (int layer = original_bb.layer_min; layer <= original_bb.layer_max; layer++) {
+        VTR_ASSERT(horizontal_cut_bounds.dim_size(1) >= horizontal_cuts[layer].size());
+        for (size_t cut_idx = 0; cut_idx < horizontal_cuts[layer].size(); cut_idx++) {
+            int cut_y = horizontal_cuts[layer][cut_idx];
+            // bounding box crosses horizontal_cuts[layer][cut_idx] at y = cut_y
+            if (cut_y >= original_bb.ymin && cut_y < original_bb.ymax) {
+                const std::pair<int, int>& cut_bounds = horizontal_cut_bounds[layer][cut_idx];
+                bb.ymin = std::min(bb.ymin, cut_bounds.first);
+                bb.ymax = std::max(bb.ymax, cut_bounds.second);
+            }
+        }
+
+        VTR_ASSERT(vertical_cut_bounds.dim_size(1) >= vertical_cuts[layer].size());
+        for (size_t cut_idx = 0; cut_idx < vertical_cuts[layer].size(); cut_idx++) {
+            int cut_x = vertical_cuts[layer][cut_idx];
+            // bounding box crosses vertical_cuts[layer][cut_idx] at x = cut_x
+            if (cut_x >= original_bb.xmin && cut_x < original_bb.xmax) {
+                const std::pair<int, int>& cut_bounds = vertical_cut_bounds[layer][cut_idx];
+                bb.xmin = std::min(bb.xmin, cut_bounds.first);
+                bb.xmax = std::max(bb.xmax, cut_bounds.second);
+            }
+        }
+    }
+}
+
+vtr::vector<RoutingNetId, t_bb> load_route_bb(const RoutingNetlist& net_list,
+                                              int bb_factor) {
+    vtr::vector<RoutingNetId, t_bb> route_bb;
 
     auto& route_ctx = g_vpr_ctx.routing();
 
@@ -739,8 +765,8 @@ vtr::vector<ParentNetId, t_bb> load_route_bb(const Netlist<>& net_list,
     return route_bb;
 }
 
-t_bb load_net_route_bb(const Netlist<>& net_list,
-                       ParentNetId net_id,
+t_bb load_net_route_bb(const RoutingNetlist& net_list,
+                       RoutingNetId net_id,
                        int bb_factor) {
     /*
      * This routine loads the bounding box used to limit the space
@@ -772,12 +798,14 @@ t_bb load_net_route_bb(const Netlist<>& net_list,
     VTR_ASSERT(rr_graph.node_xlow(driver_rr) <= rr_graph.node_xhigh(driver_rr));
     VTR_ASSERT(rr_graph.node_ylow(driver_rr) <= rr_graph.node_yhigh(driver_rr));
 
-    int xmin = rr_graph.node_xlow(driver_rr);
-    int ymin = rr_graph.node_ylow(driver_rr);
-    int xmax = rr_graph.node_xhigh(driver_rr);
-    int ymax = rr_graph.node_yhigh(driver_rr);
-    int layer_min = rr_graph.node_layer_low(driver_rr);
-    int layer_max = rr_graph.node_layer_high(driver_rr);
+    t_bb bb;
+
+    bb.xmin = rr_graph.node_xlow(driver_rr);
+    bb.ymin = rr_graph.node_ylow(driver_rr);
+    bb.xmax = rr_graph.node_xhigh(driver_rr);
+    bb.ymax = rr_graph.node_yhigh(driver_rr);
+    bb.layer_min = rr_graph.node_layer_low(driver_rr);
+    bb.layer_max = rr_graph.node_layer_high(driver_rr);
 
     auto net_sinks = net_list.net_sinks(net_id);
     for (size_t ipin = 1; ipin < net_sinks.size() + 1; ++ipin) { //Start at 1 since looping through sinks
@@ -794,28 +822,25 @@ t_bb load_net_route_bb(const Netlist<>& net_list,
                                                               rr_graph.node_ylow(sink_rr),
                                                               rr_graph.node_layer_low(sink_rr)});
 
-        xmin = std::min<int>(xmin, tile_bb.xmin());
-        xmax = std::max<int>(xmax, tile_bb.xmax());
-        ymin = std::min<int>(ymin, tile_bb.ymin());
-        ymax = std::max<int>(ymax, tile_bb.ymax());
-        layer_min = std::min<int>(layer_min, rr_graph.node_layer_low(sink_rr));
-        layer_max = std::max<int>(layer_max, rr_graph.node_layer_high(sink_rr));
+        bb.xmin = std::min<int>(bb.xmin, tile_bb.xmin());
+        bb.xmax = std::max<int>(bb.xmax, tile_bb.xmax());
+        bb.ymin = std::min<int>(bb.ymin, tile_bb.ymin());
+        bb.ymax = std::max<int>(bb.ymax, tile_bb.ymax());
+        bb.layer_min = std::min<int>(bb.layer_min, rr_graph.node_layer_low(sink_rr));
+        bb.layer_max = std::max<int>(bb.layer_max, rr_graph.node_layer_high(sink_rr));
     }
 
     // Want the channels on all 4 sides to be usable, even if bb_factor = 0.
-    xmin -= 1;
-    ymin -= 1;
+    bb.xmin -= 1;
+    bb.ymin -= 1;
+
+    expand_route_bb_to_interposer_cut_bounds(device_ctx, bb);
 
     // Expand the net bounding box by bb_factor, then clip to the physical chip area.
-
-    t_bb bb;
-
-    bb.xmin = std::max<int>(xmin - bb_factor, 0);
-    bb.xmax = std::min<int>(xmax + bb_factor, device_ctx.grid.width() - 1);
-    bb.ymin = std::max<int>(ymin - bb_factor, 0);
-    bb.ymax = std::min<int>(ymax + bb_factor, device_ctx.grid.height() - 1);
-    bb.layer_min = layer_min;
-    bb.layer_max = layer_max;
+    bb.xmin = std::max<int>(bb.xmin - bb_factor, 0);
+    bb.xmax = std::min<int>(bb.xmax + bb_factor, device_ctx.grid.width() - 1);
+    bb.ymin = std::max<int>(bb.ymin - bb_factor, 0);
+    bb.ymax = std::min<int>(bb.ymax + bb_factor, device_ctx.grid.height() - 1);
 
     return bb;
 }
@@ -843,8 +868,8 @@ void add_to_mod_list(RRNodeId inode, std::vector<RRNodeId>& modified_rr_node_inf
 //
 // To model this we 'reserve' these locally used outputs, ensuring that the router will not use them (as if it did
 // this would equate to duplicating a BLE into an already in-use BLE instance, which is clearly incorrect).
-void reserve_locally_used_opins(HeapInterface* heap, float pres_fac, float acc_fac, bool rip_up_local_opins, bool is_flat) {
-    VTR_ASSERT(is_flat == false);
+void reserve_locally_used_opins(const RoutingNetlist& net_list, HeapInterface* heap, float pres_fac, float acc_fac, bool rip_up_local_opins) {
+    VTR_ASSERT(!net_list.is_flat());
     int num_local_opin;
     int iclass, ipin;
     HeapNode heap_head_node;
@@ -896,7 +921,7 @@ void reserve_locally_used_opins(HeapInterface* heap, float pres_fac, float acc_f
             //congestion cost are popped-off/reserved first. (Intuitively, we want
             //the reserved OPINs to move out of the way of congestion, by preferring
             //to reserve OPINs with lower congestion costs).
-            RRNodeId from_node = route_ctx.rr_blk_source[(const ParentBlockId&)blk_id][iclass];
+            RRNodeId from_node = route_ctx.rr_blk_source[net_list.routing_block(blk_id)][iclass];
             int num_edges = rr_graph.num_edges(RRNodeId(from_node));
             for (int iconn = 0; iconn < num_edges; iconn++) {
                 RRNodeId to_node = rr_graph.edge_sink_node(RRNodeId(from_node), iconn);
@@ -913,7 +938,12 @@ void reserve_locally_used_opins(HeapInterface* heap, float pres_fac, float acc_f
             for (ipin = 0; ipin < num_local_opin; ipin++) {
                 //Pop the nodes off the heap. We get them from the heap so we
                 //reserve those pins with lowest congestion cost first.
-                VTR_ASSERT(heap->try_pop(heap_head_node));
+                if (!heap->try_pop(heap_head_node)) {
+                    VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
+                                    "Ran out of OPINs when reserving locally used pins "
+                                    "for block %d, class %d (needed %d, exhausted after %d).",
+                                    (int)blk_id, iclass, num_local_opin, ipin);
+                }
                 const RRNodeId& inode = heap_head_node.node;
 
                 VTR_ASSERT(rr_graph.node_type(inode) == e_rr_type::OPIN);
@@ -948,13 +978,13 @@ static void adjust_one_rr_occ_and_acc_cost(RRNodeId inode, int add_or_sub, float
 }
 
 //Print information about an invalid routing, caused by overused routing resources
-void print_invalid_routing_info(const Netlist<>& net_list, bool is_flat) {
+void print_invalid_routing_info(const RoutingNetlist& net_list) {
     auto& device_ctx = g_vpr_ctx.device();
     const auto& rr_graph = device_ctx.rr_graph;
     auto& route_ctx = g_vpr_ctx.routing();
 
     //Build a look-up of nets using each RR node
-    std::multimap<RRNodeId, ParentNetId> rr_node_nets;
+    std::multimap<RRNodeId, RoutingNetId> rr_node_nets;
 
     for (auto net_id : net_list.nets()) {
         if (!route_ctx.route_trees[net_id])
@@ -972,7 +1002,7 @@ void print_invalid_routing_info(const Netlist<>& net_list, bool is_flat) {
         int occ = route_ctx.rr_node_route_inf[inode].occ();
         int cap = rr_graph.node_capacity(inode);
         if (occ > cap) {
-            VTR_LOG("  %s is overused (occ=%d capacity=%d)\n", describe_rr_node(rr_graph, device_ctx.grid, device_ctx.rr_indexed_data, inode, is_flat).c_str(), occ, cap);
+            VTR_LOG("  %s is overused (occ=%d capacity=%d)\n", describe_rr_node(rr_graph, device_ctx.grid, device_ctx.rr_indexed_data, inode, net_list.is_flat()).c_str(), occ, cap);
 
             auto range = rr_node_nets.equal_range(inode);
             for (auto itr = range.first; itr != range.second; ++itr) {
@@ -980,10 +1010,10 @@ void print_invalid_routing_info(const Netlist<>& net_list, bool is_flat) {
                 VTR_LOG("    Used by net %s (%zu)\n", net_list.net_name(net_id).c_str(), size_t(net_id));
                 for (auto pin : net_list.net_pins(net_id)) {
                     auto blk = net_list.pin_block(pin);
-                    t_block_loc blk_loc = get_block_loc(blk, is_flat);
+                    t_block_loc blk_loc = get_block_loc(net_list, blk);
                     if (blk_loc.loc.x == node_x && blk_loc.loc.y == node_y) {
                         VTR_LOG("      Is in the same cluster: %s \n", describe_rr_node(rr_graph, device_ctx.grid,
-                                                                                        device_ctx.rr_indexed_data, itr->first, is_flat)
+                                                                                        device_ctx.rr_indexed_data, itr->first, net_list.is_flat())
                                                                            .c_str());
                     }
                 }
@@ -1083,7 +1113,7 @@ float get_rr_node_delay_cost(RRNodeId to_node, RREdgeId connecting_edge) {
     // Info for the switch connecting from_node to_node (i.e., to->index)
     RRSwitchId iswitch = (RRSwitchId)rr_graph.edge_switch(connecting_edge);
     float switch_R = rr_switch_inf[iswitch].R;
-    float switch_Tdel = rr_switch_inf[iswitch].Tdel;
+    float switch_Tdel = rr_switch_inf[iswitch].Tdel_max;
 
     // To node info
     float node_C = rr_graph.node_C(to_node);

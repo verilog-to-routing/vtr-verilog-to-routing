@@ -1,12 +1,14 @@
 
 #include "rr_node_indices.h"
 
+#include <algorithm>
+
 #include "build_scatter_gathers.h"
 #include "describe_rr_node.h"
 #include "globals.h"
 #include "physical_types.h"
 #include "physical_types_util.h"
-#include "rr_graph2.h"
+#include "rr_graph_chan_seg_details.h"
 #include "rr_graph_fwd.h"
 #include "rr_graph_mp.h"
 #include "rr_node_types.h"
@@ -189,6 +191,8 @@ static void load_chan_rr_indices(const int max_chan_width,
                                  int* index) {
     const auto& device_ctx = g_vpr_ctx.device();
 
+    const std::vector<int> seg_dim_cuts = get_chan_interposer_cuts(type);
+
     for (size_t layer = 0; layer < grid.get_num_layers(); layer++) {
         // Skip the current die if architecture file specifies that it doesn't require global resource routing
         if (!device_ctx.inter_cluster_prog_routing_resources.at(layer)) {
@@ -207,11 +211,11 @@ static void load_chan_rr_indices(const int max_chan_width,
 
                 for (int track = 0; track < max_chan_width; ++track) {
                     /* TODO: May let the length() == 0 case go through, to model muxes */
-                    if (!is_full_length_wire(seg_details, track, chan, seg, chan_len - 2)) {
+                    if (!is_full_length_wire(seg_details, track, chan, seg, chan_len - 2, seg_dim_cuts)) {
                         continue;
                     }
 
-                    int start = get_seg_start(seg_details, track, chan, seg);
+                    int start = get_seg_start(seg_details, track, chan, seg, seg_dim_cuts);
                     int node_start_x = (type == e_rr_type::CHANX) ? start : chan;
                     int node_start_y = (type == e_rr_type::CHANX) ? chan : start;
 
@@ -314,9 +318,13 @@ static void add_pins_spatial_lookup(RRGraphBuilder& rr_graph_builder,
         }
     }
 
+    // Reuse coordinate vector capacity across pins.
+    std::vector<int> x_offset;
+    std::vector<int> y_offset;
+    std::vector<e_side> pin_sides;
     for (const int pin_num : pin_num_vec) {
         bool assigned_to_rr_node = false;
-        const auto [x_offset, y_offset, pin_sides] = get_pin_coordinates(physical_type_ptr, pin_num, wanted_sides);
+        get_pin_coordinates(physical_type_ptr, pin_num, wanted_sides, x_offset, y_offset, pin_sides);
         e_pin_type pin_type = get_pin_type_from_pin_physical_num(physical_type_ptr, pin_num);
         for (int pin_coord_idx = 0; pin_coord_idx < (int)pin_sides.size(); pin_coord_idx++) {
             int x_tile = root_loc.x + x_offset[pin_coord_idx];
@@ -357,7 +365,7 @@ void alloc_and_load_rr_node_indices(RRGraphBuilder& rr_graph_builder,
                                     bool with_mp_nodes) {
     // Alloc the lookup table
     for (e_rr_type rr_type : RR_TYPES) {
-        rr_graph_builder.node_lookup().resize_nodes(grid.get_num_layers(), grid.width(), grid.height(), rr_type, NUM_2D_SIDES);
+        rr_graph_builder.node_lookup().resize_nodes(grid.get_num_layers(), grid.width(), grid.height(), rr_type);
     }
 
     // Assign indices for block nodes
@@ -547,7 +555,7 @@ bool verify_rr_node_indices(const DeviceGrid& grid,
                               describe_rr_node(rr_graph, grid, rr_indexed_data, inode, is_flat).c_str());
                 }
 
-                if (tile_loc.layer_num < rr_graph.node_layer_low(inode) && tile_loc.layer_num > rr_graph.node_layer_high(inode)) {
+                if (tile_loc.layer_num < rr_graph.node_layer_low(inode) || tile_loc.layer_num > rr_graph.node_layer_high(inode)) {
                     VPR_ERROR(VPR_ERROR_ROUTE, "RR node layer does not match between rr_nodes and rr_node_indices (%s/%s): %s",
                               rr_node_typename[rr_graph.node_type(inode)],
                               rr_node_typename[rr_type],
@@ -678,7 +686,6 @@ static void check_rr_node_counts(const std::unordered_map<RRNodeId, int>& rr_nod
     }
 
     for (const auto& [inode, count] : rr_node_counts) {
-        const t_rr_node& rr_node = rr_nodes[size_t(inode)];
         e_rr_type node_type = rr_graph.node_type(inode);
 
         if (node_type == e_rr_type::SOURCE || node_type == e_rr_type::SINK) {
@@ -694,9 +701,13 @@ static void check_rr_node_counts(const std::unordered_map<RRNodeId, int>& rr_nod
             }
 
         } else if (node_type != e_rr_type::OPIN && node_type != e_rr_type::IPIN) {
-            if (count != rr_node.length() + 1) {
+            // Longest span of the node over the x, y and layer directions
+            int rr_length = std::max({rr_graph.node_xhigh(inode) - rr_graph.node_xlow(inode),
+                                      rr_graph.node_yhigh(inode) - rr_graph.node_ylow(inode),
+                                      rr_graph.node_layer_high(inode) - rr_graph.node_layer_low(inode)});
+            if (count != rr_length + 1) {
                 VPR_ERROR(VPR_ERROR_ROUTE, "Mismatch between RR node length (%d) and count within rr_node_indices (%d, should be length + 1): %s",
-                          rr_node.length(),
+                          rr_length,
                           count,
                           describe_rr_node(rr_graph, grid, rr_indexed_data, inode, is_flat).c_str());
             }
