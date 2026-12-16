@@ -58,7 +58,7 @@ Microbump counts per LAB are estimated from $\text{LAB area} / \text{pitch}^2$ a
 
 ## 2. Interposer Connectivity and Naming Scheme
 
-* **Layout Scope:** Interposer cuts are defined on `auto_layout` only (fixed device layouts do not include interposer cuts).
+* **Layout Scope:** Interposer cuts are defined on `auto_layout`, the only layout in these architectures (the fixed device layouts of the base Titan captures are not included).
 * **Fixed-Length (`L[WIRE_LENGTH]`):** Sweeps even wire lengths `L2` through `L34` (step 2). Upward/rightward wires start at offsets `-(L - 1)` to `-1` and downward/leftward wires at `+1` to `+(L - 1)`, giving $2(L - 1)\cdot\text{num}$ total interposer wires per tile crossing a cut (e.g., at $W = 300$, ~25% channel-width ratio occurs near `L20` for S4 `40um`, `L8` for S4 `25um`, `L14` for S10 `16um`, and `L6` for S10 `10um`).
 * **Variable-Length (`Max_L[MAX_WIRE_LENGTH]`):** Sweeps `Max_L12` through `Max_L34` (step 2), combining all even lengths `L2` through `Max_L` symmetrically centered on each cut at offsets `±L/2`, giving $\text{Max\_L}\cdot\text{num}$ total interposer wires per tile crossing a cut.
 * **2x2 Segmented Cuts:** Where orthogonal cuts intersect in `2x2` configurations, `<interdie_wire>` tags are split into five `along_start`/`along_end`/`along_incr` ranges so tiles inside the crossing cut's overlap band receive half of `num` from each cut, keeping total scatter-gather endpoints per tile capped at `2 * num`.

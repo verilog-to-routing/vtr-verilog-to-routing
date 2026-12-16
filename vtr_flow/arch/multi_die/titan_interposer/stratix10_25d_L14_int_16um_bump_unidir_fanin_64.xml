@@ -45,14 +45,13 @@
       L_um = 150 + 40 * L_tiles (40 um/tile for Stratix 10, 150 um die gap),
       originally modeled for a 45nm passive interposer (ITRS 2005) with a 7nm
       active die at 10um and 5um pitches.
-    - Delay curves for bump pitches larger than 10um (40um and 25um here) reuse
+    - Delay curves for bump pitches larger than 10um (16um here) reuse
       the 10um curve and do not account for larger bump parasitic capacitance or
-      40nm active-die driver differences, so interposer delays may still be
+      14nm active-die driver differences, so interposer delays may still be
       approximate/optimistic.
 
  Inter-die Routing and Cut Structure:
- - Interposer cuts are defined on auto_layout only (fixed Stratix 10 device
-   layouts have no cuts).
+ - Interposer cuts are defined on auto_layout, the only layout in this file.
  - In this fixed-length 2-die template (L=14, cut at y = H / 2 - 1), upward
    wires start at offsets -13..-1 and downward wires at +1..+13, giving
    2 * (L - 1) * num = 78 total interposer wires/tile across the cut (~26.0% of
