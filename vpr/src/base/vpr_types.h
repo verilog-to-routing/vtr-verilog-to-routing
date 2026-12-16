@@ -1310,8 +1310,8 @@ enum class e_incr_reroute_delay_ripup {
 
 /// @brief Whether the router's timing analysis includes hold analysis (see --router_hold_analysis).
 enum class e_router_hold_analysis {
-    ON,
-    OFF,
+    ON,  ///< Always on
+    OFF, ///< Always off (an error if something reads hold results)
     AUTO ///< On only if something that runs during or right after routing reads hold results
 };
 

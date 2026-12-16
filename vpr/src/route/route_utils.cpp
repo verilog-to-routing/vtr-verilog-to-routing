@@ -51,7 +51,7 @@ static void check_net_delays_match(const RoutingNetlist& net_list,
             if (net_delay_check[net_id][ipin] == 0.) { /* Should be only GLOBAL nets */
                 if (fabs(net_delay[net_id][ipin]) > ERROR_TOL) {
                     VPR_ERROR(VPR_ERROR_ROUTE,
-                              "in timing_driven_check_net_delays: net %lu pin %d.\n"
+                              "in timing_driven_check_net_delays: net %zu pin %zu.\n"
                               "\tIncremental calc. %s net_delay is %g, but from scratch net delay is %g.\n",
                               size_t(net_id), ipin, delay_name, net_delay[net_id][ipin], net_delay_check[net_id][ipin]);
                 }
@@ -59,7 +59,7 @@ static void check_net_delays_match(const RoutingNetlist& net_list,
                 float error = fabs(1.0 - net_delay[net_id][ipin] / net_delay_check[net_id][ipin]);
                 if (error > ERROR_TOL) {
                     VPR_ERROR(VPR_ERROR_ROUTE,
-                              "in timing_driven_check_net_delays: net %d pin %lu.\n"
+                              "in timing_driven_check_net_delays: net %zu pin %zu.\n"
                               "\tIncremental calc. %s net_delay is %g, but from scratch net delay is %g.\n",
                               size_t(net_id), ipin, delay_name, net_delay[net_id][ipin], net_delay_check[net_id][ipin]);
                 }
