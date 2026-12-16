@@ -95,7 +95,7 @@ bool DirectConnectionLegality::is_direct_legal(t_logical_block_type_ptr from_lb,
 }
 
 const std::set<std::pair<int, int>>& DirectConnectionLegality::direct_sinks(t_logical_block_type_ptr from_lb,
-                                                                           int from_top_pin) const {
+                                                                            int from_top_pin) const {
     static const std::set<std::pair<int, int>> no_sinks;
 
     if (from_lb == nullptr || from_lb->index < 0
