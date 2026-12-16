@@ -67,8 +67,11 @@ static void setup_router_opts(const t_options& Options, t_router_opts* RouterOpt
  *
  * auto turns it on only if something reads the router's hold results. Turning it off when
  * something does is an error.
+ *
+ *   @param Options     The command-line options.
+ *   @param RouterOpts  The router options, already set up from the command-line options.
  */
-static bool resolve_router_hold_analysis(const t_options& Options);
+static bool resolve_router_hold_analysis(const t_options& Options, const t_router_opts& RouterOpts);
 
 /**
  * Go through all the NoC options supplied by the user and store them internally.
@@ -596,13 +599,13 @@ static void setup_router_opts(const t_options& Options, t_router_opts* RouterOpt
         VPR_FATAL_ERROR(VPR_ERROR_OTHER, "--routing_budgets_algorithm is not supported with --router_algorithm parallel_decomp (net decomposition with RCV is not implemented).\n");
     }
 
-    RouterOpts->hold_analysis = resolve_router_hold_analysis(Options);
+    RouterOpts->hold_analysis = resolve_router_hold_analysis(Options, *RouterOpts);
 }
 
-static bool resolve_router_hold_analysis(const t_options& Options) {
+static bool resolve_router_hold_analysis(const t_options& Options, const t_router_opts& RouterOpts) {
     // What reads the hold results of the router's timing analysis
     std::vector<std::string> hold_readers;
-    if (Options.routing_budgets_algorithm != DISABLE) {
+    if (RouterOpts.routing_budgets_algorithm != DISABLE) {
         hold_readers.push_back("--routing_budgets_algorithm");
     }
     if (Options.is_server_mode_enabled) {

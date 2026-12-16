@@ -513,7 +513,7 @@ class SetupOnlyTimingInfo : public SetupHoldTimingInfo {
         VPR_FATAL_ERROR(VPR_ERROR_TIMING, "Hold results were requested from a setup-only timing analysis.\n");
     }
 
-    std::unique_ptr<SetupTimingInfo> setup_timing_;
+    std::unique_ptr<SetupTimingInfo> setup_timing_; ///< The setup analysis all setup requests are forwarded to
 };
 
 /** Create a SetupTimingInfo for the given delay calculator */
