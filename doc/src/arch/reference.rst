@@ -1284,7 +1284,9 @@ The following tags are common to all ``<tile>`` tags:
 
         .. note:: For unidirection routing architectures absolute :math:`F_c` values must be a multiple of 2.
 
-        .. note:: If the input ``<cb>`` pattern of a segment is not all ``1`` (see :ref:`wire_segments_format`), only some of its wires can connect to input pins at each location. Input pins then choose their connections only among these wires. The :math:`F_c` value keeps its meaning (e.g. ``frac`` is still a fraction of all tracks of the segment), so each input pin gets the requested number of connections, unless there are fewer such wires. In that case it connects to all of them. Within a wire length of the device edge or an interposer cut, pins may get fewer connections because wires are cut short there.
+        .. note:: If the input ``<cb>`` pattern of a segment is not all ``1`` (see :ref:`wire_segments_format`), only some of its wires can connect to input pins at each location. Input pins then choose their connections only among these wires. The :math:`F_c` value keeps its meaning (e.g. ``frac`` is still a fraction of all tracks of the segment), so each input pin gets the requested number of connections, unless there are fewer such wires. In that case it connects to all of them. For unidirectional segments, this applies to each direction separately: half of the connections come from the wires of each direction, and a shortage in one direction is not made up for by the other. Within a wire length of the device edge or an interposer cut, pins may get fewer connections because wires are cut short there.
+
+        .. note:: The previous note does not apply to architectures which use the tileable RR graph. There, the number of connections of each input pin is scaled down by the fraction of wires which can connect to input pins at its location. For example, if an input pin requests 24 connections to a length 4 segment with the input ``<cb>`` pattern ``0 0 0 1``, only about a quarter of the wires can connect to it. It then gets about 6 connections with the tileable RR graph, and 24 with the default RR graph if there are enough such wires.
 
         **Example:**
 
@@ -2450,7 +2452,7 @@ The ``<segment>`` tag and its contents are described below.
     ================================================  ======================  ======================
 
     Unidirectional wires are only driven at their start, so only the first entry of their output pattern is used.
-    In a ``pins="out"`` pattern of a unidirectional segment, all other entries other than the first must be ``0``.
+    In a ``pins="out"`` pattern of a unidirectional segment, all entries after the first must be ``0``.
 
     For example, the following describes unidirectional length 4 wires which are driven by block outputs at their start, and only connect to block inputs at their far end:
 
@@ -2464,6 +2466,8 @@ The ``<segment>`` tag and its contents are described below.
         </segment>
 
     .. note:: Wires which are cut short by the device edge, an interposer cut or an obstruction have no connection box for the entries of the pattern that they do not reach. In the example above, such shortened wires do not connect to any block input.
+
+    .. note:: The tileable RR graph does not support a ``pins="out"`` pattern which is not all ``1``. Output pin connections are controlled by the ``<sb>`` pattern there.
 
     .. note:: Can not be specified for ``longline`` segments (which assume full connection block population)
 
