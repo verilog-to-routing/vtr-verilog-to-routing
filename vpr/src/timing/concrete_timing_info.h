@@ -7,6 +7,7 @@
 #include "timing_util.h"
 #include "slack_evaluation.h"
 #include "globals.h"
+#include "vpr_error.h"
 
 void warn_unconstrained(std::shared_ptr<const tatum::TimingAnalyzer> analyzer);
 
@@ -449,6 +450,72 @@ class ConstantTimingInfo : public SetupHoldTimingInfo {
     typedef std::chrono::high_resolution_clock Clock;
 };
 
+/**
+ * @brief Setup-only timing info, for algorithms written against SetupHoldTimingInfo (e.g. the
+ *        router) that are run without hold analysis.
+ *
+ * Reading any hold result is an error. Create it with make_setup_only_timing_info().
+ */
+class SetupOnlyTimingInfo : public SetupHoldTimingInfo {
+  public:
+    /**
+     * @brief Builds a timing info which forwards setup analysis to setup_timing_info.
+     */
+    explicit SetupOnlyTimingInfo(std::unique_ptr<SetupTimingInfo> setup_timing_info)
+        : setup_timing_(std::move(setup_timing_info)) {}
+
+  public: //Accessors
+    //Setup related
+    std::vector<tatum::TimingPathInfo> critical_paths() const override { return setup_timing_->critical_paths(); }
+    tatum::TimingPathInfo least_slack_critical_path() const override { return setup_timing_->least_slack_critical_path(); }
+    tatum::TimingPathInfo longest_critical_path() const override { return setup_timing_->longest_critical_path(); }
+
+    float setup_total_negative_slack() const override { return setup_timing_->setup_total_negative_slack(); }
+    float setup_worst_negative_slack() const override { return setup_timing_->setup_worst_negative_slack(); }
+
+    float setup_pin_slack(AtomPinId pin) const override { return setup_timing_->setup_pin_slack(pin); }
+    float setup_pin_criticality(AtomPinId pin) const override { return setup_timing_->setup_pin_criticality(pin); }
+
+    pin_range pins_with_modified_setup_slack() const override { return setup_timing_->pins_with_modified_setup_slack(); }
+    pin_range pins_with_modified_setup_criticality() const override { return setup_timing_->pins_with_modified_setup_criticality(); }
+
+    std::shared_ptr<const tatum::SetupTimingAnalyzer> setup_analyzer() const override { return setup_timing_->setup_analyzer(); }
+
+    //Hold related
+    float hold_total_negative_slack() const override { no_hold_analysis(); }
+    float hold_worst_negative_slack() const override { no_hold_analysis(); }
+
+    float hold_pin_slack(AtomPinId /*pin*/) const override { no_hold_analysis(); }
+    float hold_pin_criticality(AtomPinId /*pin*/) const override { no_hold_analysis(); }
+
+    std::shared_ptr<const tatum::HoldTimingAnalyzer> hold_analyzer() const override { no_hold_analysis(); }
+
+    //Combined setup-hold related
+    std::shared_ptr<const tatum::SetupHoldTimingAnalyzer> setup_hold_analyzer() const override { no_hold_analysis(); }
+
+    //TimingInfo related
+    std::shared_ptr<const tatum::TimingAnalyzer> analyzer() const override { return setup_timing_->analyzer(); }
+    std::shared_ptr<const tatum::TimingGraph> timing_graph() const override { return setup_timing_->timing_graph(); }
+    std::shared_ptr<const tatum::DelayCalculator> delay_calculator() const override { return setup_timing_->delay_calculator(); }
+    std::shared_ptr<const tatum::TimingConstraints> timing_constraints() const override { return setup_timing_->timing_constraints(); }
+
+    void set_warn_unconstrained(bool val) override { setup_timing_->set_warn_unconstrained(val); }
+
+  public: //Mutators
+    void invalidate_delay(const tatum::EdgeId edge) override { setup_timing_->invalidate_delay(edge); }
+
+    void update() override { setup_timing_->update(); }
+    void update_hold() override { no_hold_analysis(); }
+    void update_setup() override { setup_timing_->update_setup(); }
+
+  private:
+    [[noreturn]] static void no_hold_analysis() {
+        VPR_FATAL_ERROR(VPR_ERROR_TIMING, "Hold results were requested from a setup-only timing analysis.\n");
+    }
+
+    std::unique_ptr<SetupTimingInfo> setup_timing_;
+};
+
 /** Create a SetupTimingInfo for the given delay calculator */
 template<class DelayCalc>
 std::unique_ptr<SetupTimingInfo> make_setup_timing_info(std::shared_ptr<DelayCalc> delay_calculator, e_timing_update_type update_type) {
@@ -480,6 +547,16 @@ std::unique_ptr<HoldTimingInfo> make_hold_timing_info(std::shared_ptr<DelayCalc>
     }
 
     return std::make_unique<ConcreteHoldTimingInfo<DelayCalc>>(timing_ctx.graph, timing_ctx.constraints, delay_calculator, analyzer);
+}
+
+/**
+ * @brief Creates a SetupHoldTimingInfo for the given delay calculator which only analyzes setup.
+ *
+ * Reading any hold result from it is an error (see SetupOnlyTimingInfo).
+ */
+template<class DelayCalc>
+std::unique_ptr<SetupHoldTimingInfo> make_setup_only_timing_info(std::shared_ptr<DelayCalc> delay_calculator, e_timing_update_type update_type) {
+    return std::make_unique<SetupOnlyTimingInfo>(make_setup_timing_info(delay_calculator, update_type));
 }
 
 /** Create a SetupHoldTimingInfo for the given delay calculator */

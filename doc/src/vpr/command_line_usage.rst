@@ -2282,6 +2282,23 @@ The following options are only valid when the router is in timing-driven mode (t
 
     **Default:** ``disable``
 
+.. option:: --router_hold_analysis { auto | on | off }
+
+    Controls whether the router's timing analysis includes hold analysis.
+    Hold analysis needs the min routing delay of each connection, which the router then computes after each routing iteration, at some run-time cost.
+    The final timing analysis after routing always includes hold analysis, whatever this option is set to.
+
+    ``on`` always analyzes hold during routing.
+
+    ``off`` only analyzes setup during routing.
+    It cannot be used with options that need hold results during routing.
+
+    ``auto`` analyzes hold during routing only if it is needed: when :option:`--routing_budgets_algorithm` is not ``disable``, in server mode, or when the final routing timing graph echo file is written.
+
+    .. seealso:: :option:`--routing_budgets_algorithm`
+
+    **Default:** ``auto``
+
 .. option:: --save_routing_per_iteration {on | off}
 
     Controls whether VPR saves the current routing to a file after each routing iteration.
