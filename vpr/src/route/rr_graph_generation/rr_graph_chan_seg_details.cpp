@@ -132,15 +132,19 @@ std::vector<t_seg_details> alloc_and_load_seg_details(int* max_chan_width,
 
             // Setup the cb and sb patterns. Global route graphs can't depopulate cb and sb
             // since this is a property of a detailed route.
-            seg_details[cur_track].cb = std::make_unique<bool[]>(length);
+            seg_details[cur_track].cb_in = std::make_unique<bool[]>(length);
+            seg_details[cur_track].cb_out = std::make_unique<bool[]>(length);
             seg_details[cur_track].sb = std::make_unique<bool[]>(length + 1);
             for (int j = 0; j < length; ++j) {
                 if (seg_details[cur_track].longline) {
-                    seg_details[cur_track].cb[j] = true;
+                    seg_details[cur_track].cb_in[j] = true;
+                    seg_details[cur_track].cb_out[j] = true;
                 } else {
-                    // Use the segment's pattern.
-                    int index = j % segment_inf[i].cb.size();
-                    seg_details[cur_track].cb[j] = segment_inf[i].cb[index];
+                    // Use the segment's patterns.
+                    VTR_ASSERT(segment_inf[i].cb_in.size() == segment_inf[i].cb_out.size());
+                    int index = j % segment_inf[i].cb_in.size();
+                    seg_details[cur_track].cb_in[j] = segment_inf[i].cb_in[index];
+                    seg_details[cur_track].cb_out[j] = segment_inf[i].cb_out[index];
                 }
             }
             for (int j = 0; j < (length + 1); ++j) {

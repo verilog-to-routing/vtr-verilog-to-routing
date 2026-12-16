@@ -1284,6 +1284,8 @@ The following tags are common to all ``<tile>`` tags:
 
         .. note:: For unidirection routing architectures absolute :math:`F_c` values must be a multiple of 2.
 
+        .. note:: If the input ``<cb>`` pattern of a segment is not all ``1`` (see :ref:`wire_segments_format`), only some of its wires can connect to input pins at each location. Input pins then choose their connections only among these wires. The :math:`F_c` value keeps its meaning (e.g. ``frac`` is still a fraction of all tracks of the segment), so each input pin gets the requested number of connections, unless there are fewer such wires. In that case it connects to all of them. Within a wire length of the device edge or an interposer cut, pins may get fewer connections because wires are cut short there.
+
         **Example:**
 
         Consider a routing architecture with 200 length 4 (L4) wires and 50 length 16 (L16) wires per channel, and the following Fc specification:
@@ -2420,7 +2422,12 @@ The ``<segment>`` tag and its contents are described below.
 
     .. note:: This tag may be omitted for segments with ``freq="0"`` (i.e. segments that contribute no tracks to the channel).
 
-.. arch:tag:: <cb type="pattern">int list</cb>
+.. arch:tag:: <cb type="pattern" pins="{in|out}">int list</cb>
+
+    :opt_param pins:
+        The block pins to which the pattern applies: ``in`` for input pins (which the wire drives) or ``out`` for output pins (which drive the wire).
+
+        **Default:** If ``pins`` attribute is not specified, the pattern applies to both input and output pins
 
     This tag describes the connection block depopulation (as illustrated by the circles in :numref:`fig_sb_pattern`) for this particular wire segment.
     For example, the first length 6 wire in the figure below has an sb pattern of ``1 1 1 1 1 1``.
@@ -2428,6 +2435,35 @@ The ``<segment>`` tag and its contents are described below.
     A ``1`` indicates the existence of a connection block and a ``0`` indicates that there is no connection box at that point.
     Note that there are 6 entries in the integer list for a length 6 wire.
     For a length L wire there must be L entries separated by spaces.
+    The first entry is at the start of the wire, i.e. where it is driven for unidirectional segments.
+
+    A segment can have either a single ``<cb>`` without the ``pins`` attribute, or up to one ``<cb>`` for each value of ``pins``:
+
+    ================================================  ======================  ======================
+    Given ``<cb>`` tags                               Input pins pattern      Output pins pattern
+    ================================================  ======================  ======================
+    None                                              all ``1``               all ``1``
+    One without ``pins``                              specified pattern       specified pattern
+    Only ``pins="in"``                                specified pattern       all ``1``
+    Only ``pins="out"``                               all ``1``               specified pattern
+    Both ``pins="in"`` and ``pins="out"``             the ``in`` pattern      the ``out`` pattern
+    ================================================  ======================  ======================
+
+    Unidirectional wires are only driven at their start, so only the first entry of their output pattern is used.
+    In a ``pins="out"`` pattern of a unidirectional segment, all other entries other than the first must be ``0``.
+
+    For example, the following describes unidirectional length 4 wires which are driven by block outputs at their start, and only connect to block inputs at their far end:
+
+    .. code-block:: xml
+
+        <segment name="L4" freq="1.0" length="4" type="unidir" Rmetal="101" Cmetal="22.5e-15">
+            <mux name="0"/>
+            <sb type="pattern">1 0 0 0 1</sb>
+            <cb type="pattern" pins="in">0 0 0 1</cb>
+            <cb type="pattern" pins="out">1 0 0 0</cb>
+        </segment>
+
+    .. note:: Wires which are cut short by the device edge, an interposer cut or an obstruction have no connection box for the entries of the pattern that they do not reach. In the example above, such shortened wires do not connect to any block input.
 
     .. note:: Can not be specified for ``longline`` segments (which assume full connection block population)
 

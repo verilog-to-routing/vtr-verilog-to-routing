@@ -49,9 +49,14 @@ struct t_seg_details {
     std::unique_ptr<bool[]> sb;
 
     /** @brief [0..length-1]: true for every logic block along the segment at
-     *  which there is a connection box.
+     *  which there is a connection box to the block input pins.
      */
-    std::unique_ptr<bool[]> cb;
+    std::unique_ptr<bool[]> cb_in;
+
+    /** @brief [0..length-1]: true for every logic block along the segment at
+     *  which there is a connection box from the block output pins.
+     */
+    std::unique_ptr<bool[]> cb_out;
 
     /** @brief Index of the switch type that connects other wires to this segment.
      *  Note that this index is in relation to the switches from the architecture
@@ -128,7 +133,8 @@ class t_chan_seg_details {
     int group_start() const { return seg_detail_->group_start; }
     int group_size() const { return seg_detail_->group_size; }
 
-    bool cb(int pos) const { return seg_detail_->cb[pos]; }
+    bool cb_in(int pos) const { return seg_detail_->cb_in[pos]; }
+    bool cb_out(int pos) const { return seg_detail_->cb_out[pos]; }
     bool sb(int pos) const { return seg_detail_->sb[pos]; }
 
     float Rmetal() const { return seg_detail_->Rmetal; }

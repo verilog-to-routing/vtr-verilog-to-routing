@@ -53,7 +53,8 @@ void populate_segment_values(int seg_index,
     // tracks (see alloc_and_load_seg_details()), so they need cb/sb patterns
     // just like architecture-defined segments. Default to fully connectable,
     // matching the default used when a <segment> doesn't specify <cb>/<sb>.
-    segment_inf[seg_index].cb.resize(length, true);
+    segment_inf[seg_index].cb_in.resize(length, true);
+    segment_inf[seg_index].cb_out.resize(length, true);
     segment_inf[seg_index].sb.resize(length + 1, true);
 }
 

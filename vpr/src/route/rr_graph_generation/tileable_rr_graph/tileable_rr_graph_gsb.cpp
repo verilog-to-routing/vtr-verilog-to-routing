@@ -117,11 +117,11 @@ static bool is_gsb_in_track_cb_population(const RRGraphView& rr_graph,
     /* Get segment id */
     RRSegmentId seg_id = rr_gsb.get_chan_node_segment(gsb_side, track_id);
     /* validate offset */
-    VTR_ASSERT(offset < segment_inf[size_t(seg_id)].cb.size());
+    VTR_ASSERT(offset < segment_inf[size_t(seg_id)].cb_in.size());
 
     /* Get the SB population */
     bool in_cb_population = false;
-    if (true == segment_inf[size_t(seg_id)].cb[offset]) {
+    if (true == segment_inf[size_t(seg_id)].cb_in[offset]) {
         in_cb_population = true;
     }
 
