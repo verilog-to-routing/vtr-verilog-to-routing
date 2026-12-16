@@ -32,34 +32,54 @@
 #include "vtr_expr_eval.h"
 #endif // NO_GRAPHICS
 
-bool check_net_delays(const RoutingNetlist& net_list, NetPinsMatrix<float>& net_delay) {
+/**
+ * @brief Errors out if a net delay computed during routing does not match the one computed from scratch.
+ *
+ * @param net_list        The netlist being routed.
+ * @param net_delay       The net delays computed during routing.
+ * @param net_delay_check The net delays computed from scratch.
+ * @param delay_name      The kind of delays checked (e.g. "max"), for the error message.
+ */
+static void check_net_delays_match(const RoutingNetlist& net_list,
+                                   const NetPinsMatrix<float>& net_delay,
+                                   const NetPinsMatrix<float>& net_delay_check,
+                                   const char* delay_name) {
     constexpr float ERROR_TOL = 0.0001;
-
-    auto net_delay_check = make_net_pins_matrix<float>(net_list);
-
-    load_net_delay_from_routing(net_list, net_delay_check);
 
     for (RoutingNetId net_id : net_list.nets()) {
         for (size_t ipin = 1; ipin < net_list.net_pins(net_id).size(); ipin++) {
             if (net_delay_check[net_id][ipin] == 0.) { /* Should be only GLOBAL nets */
                 if (fabs(net_delay[net_id][ipin]) > ERROR_TOL) {
                     VPR_ERROR(VPR_ERROR_ROUTE,
-                              "in timing_driven_check_net_delays: net %lu pin %d.\n"
-                              "\tIncremental calc. net_delay is %g, but from scratch net delay is %g.\n",
-                              size_t(net_id), ipin, net_delay[net_id][ipin], net_delay_check[net_id][ipin]);
+                              "in timing_driven_check_net_delays: net %zu pin %zu.\n"
+                              "\tIncremental calc. %s net_delay is %g, but from scratch net delay is %g.\n",
+                              size_t(net_id), ipin, delay_name, net_delay[net_id][ipin], net_delay_check[net_id][ipin]);
                 }
             } else {
                 float error = fabs(1.0 - net_delay[net_id][ipin] / net_delay_check[net_id][ipin]);
                 if (error > ERROR_TOL) {
                     VPR_ERROR(VPR_ERROR_ROUTE,
-                              "in timing_driven_check_net_delays: net %d pin %lu.\n"
-                              "\tIncremental calc. net_delay is %g, but from scratch net delay is %g.\n",
-                              size_t(net_id), ipin, net_delay[net_id][ipin], net_delay_check[net_id][ipin]);
+                              "in timing_driven_check_net_delays: net %zu pin %zu.\n"
+                              "\tIncremental calc. %s net_delay is %g, but from scratch net delay is %g.\n",
+                              size_t(net_id), ipin, delay_name, net_delay[net_id][ipin], net_delay_check[net_id][ipin]);
                 }
             }
         }
     }
+}
 
+bool check_net_delays(const RoutingNetlist& net_list, NetPinsMatrix<float>& net_delay) {
+    NetPinsMatrix<float> net_delay_check = make_net_pins_matrix<float>(net_list);
+    load_net_delay_from_routing(net_list, net_delay_check);
+    check_net_delays_match(net_list, net_delay, net_delay_check, "max");
+    return true;
+}
+
+bool check_net_delays(const RoutingNetlist& net_list, const t_net_delays& net_delays) {
+    t_net_delays net_delays_check(net_list);
+    load_net_delay_from_routing(net_list, net_delays_check);
+    check_net_delays_match(net_list, net_delays.max, net_delays_check.max, "max");
+    check_net_delays_match(net_list, net_delays.min, net_delays_check.min, "min");
     return true;
 }
 
@@ -180,7 +200,8 @@ bool early_reconvergence_exit_heuristic(const t_router_opts& router_opts,
 bool is_better_quality_routing(const vtr::vector<RoutingNetId, vtr::optional<RouteTree>>& best_routing,
                                const RoutingMetrics& best_routing_metrics,
                                const WirelengthInfo& wirelength_info,
-                               std::shared_ptr<const SetupHoldTimingInfo> timing_info) {
+                               std::shared_ptr<const SetupHoldTimingInfo> timing_info,
+                               bool hold_analysis) {
     if (best_routing.empty()) {
         return true; // First legal routing
     }
@@ -199,16 +220,18 @@ bool is_better_quality_routing(const vtr::vector<RoutingNetId, vtr::optional<Rou
             return false;
         }
 
-        if (timing_info->hold_worst_negative_slack() > best_routing_metrics.hWNS) {
-            return true;
-        } else if (timing_info->hold_worst_negative_slack() > best_routing_metrics.hWNS) {
-            return false;
-        }
+        if (hold_analysis) {
+            if (timing_info->hold_worst_negative_slack() > best_routing_metrics.hWNS) {
+                return true;
+            } else if (timing_info->hold_worst_negative_slack() < best_routing_metrics.hWNS) {
+                return false;
+            }
 
-        if (timing_info->hold_total_negative_slack() > best_routing_metrics.hTNS) {
-            return true;
-        } else if (timing_info->hold_total_negative_slack() > best_routing_metrics.hTNS) {
-            return false;
+            if (timing_info->hold_total_negative_slack() > best_routing_metrics.hTNS) {
+                return true;
+            } else if (timing_info->hold_total_negative_slack() < best_routing_metrics.hTNS) {
+                return false;
+            }
         }
     }
 
@@ -299,6 +322,7 @@ void print_route_status(int itry,
                         const OveruseInfo& overuse_info,
                         const WirelengthInfo& wirelength_info,
                         std::shared_ptr<const SetupHoldTimingInfo> timing_info,
+                        bool hold_analysis,
                         float est_success_iteration) {
     //Iteration
     VTR_LOG("%4d", itry);
@@ -368,7 +392,7 @@ void print_route_status(int itry,
     }
 
     //hTNS
-    if (timing_info) {
+    if (timing_info && hold_analysis) {
         float hTNS = timing_info->hold_total_negative_slack();
         VTR_LOG(" % #10.4g", 1e9 * hTNS);
     } else {
@@ -376,7 +400,7 @@ void print_route_status(int itry,
     }
 
     //hWNS
-    if (timing_info) {
+    if (timing_info && hold_analysis) {
         float hWNS = timing_info->hold_worst_negative_slack();
         VTR_LOG(" % #10.3f", 1e9 * hWNS);
     } else {

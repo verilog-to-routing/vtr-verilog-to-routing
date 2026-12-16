@@ -1217,6 +1217,44 @@ struct ParseConstGenInference {
     }
 };
 
+struct ParseRouterHoldAnalysis {
+    ConvertedValue<e_router_hold_analysis> from_str(const std::string& str) {
+        ConvertedValue<e_router_hold_analysis> conv_value;
+        if (str == "on")
+            conv_value.set_value(e_router_hold_analysis::ON);
+        else if (str == "off")
+            conv_value.set_value(e_router_hold_analysis::OFF);
+        else if (str == "auto")
+            conv_value.set_value(e_router_hold_analysis::AUTO);
+        else {
+            std::stringstream msg;
+            msg << "Invalid conversion from '"
+                << str
+                << "' to e_router_hold_analysis (expected one of: "
+                << argparse::join(default_choices(), ", ") << ")";
+            conv_value.set_error(msg.str());
+        }
+        return conv_value;
+    }
+
+    ConvertedValue<std::string> to_str(e_router_hold_analysis val) {
+        ConvertedValue<std::string> conv_value;
+        if (val == e_router_hold_analysis::ON)
+            conv_value.set_value("on");
+        else if (val == e_router_hold_analysis::OFF)
+            conv_value.set_value("off");
+        else {
+            VTR_ASSERT(val == e_router_hold_analysis::AUTO);
+            conv_value.set_value("auto");
+        }
+        return conv_value;
+    }
+
+    std::vector<std::string> default_choices() {
+        return {"on", "off", "auto"};
+    }
+};
+
 struct ParseIncrRerouteDelayRipup {
     ConvertedValue<e_incr_reroute_delay_ripup> from_str(const std::string& str) {
         ConvertedValue<e_incr_reroute_delay_ripup> conv_value;
@@ -3493,6 +3531,18 @@ static void add_timing_driven_routing_options(argparse::ArgumentParser& parser, 
             " * disable: Removes the routing budgets, use the default VPR and ignore hold time constraints\n")
         .default_value("disable")
         .choices({"minimax", "scale_delay", "yoyo", "low_skew_clock", "disable"})
+        .show_in(argparse::ShowIn::HELP_ONLY);
+
+    route_timing_grp.add_argument<e_router_hold_analysis, ParseRouterHoldAnalysis>(args.router_hold_analysis, "--router_hold_analysis")
+        .help(
+            "Controls whether the router's timing analysis includes hold analysis. Hold analysis needs the min routing"
+            " delays, which the router then computes after each routing iteration. The final timing analysis after"
+            " routing always includes hold analysis.\n"
+            " * on: Always analyze hold during routing\n"
+            " * off: Only analyze setup during routing\n"
+            " * auto: Analyze hold during routing only if it is needed (routing budgets, server mode or the final"
+            " routing timing graph echo file)\n")
+        .default_value("auto")
         .show_in(argparse::ShowIn::HELP_ONLY);
 
     route_timing_grp.add_argument<bool, ParseOnOff>(args.save_routing_per_iteration, "--save_routing_per_iteration")
