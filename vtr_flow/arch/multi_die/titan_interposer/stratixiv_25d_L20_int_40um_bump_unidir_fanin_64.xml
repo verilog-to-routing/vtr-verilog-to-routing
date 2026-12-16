@@ -27,11 +27,11 @@
     Interposer Delay Model (Caveat):
     - Interposer wire driver delays are evaluated from int_delay_curves.json:
       a fixed distributed-RC wire term 0.38*r*c*L_um^2 (r = 0.8676 ohm/um,
-      c = 0.0002 pF/um) plus a linear fit to the remaining Hecate 2.5D Max_L34 SPICE
-      delay, as a function of
-      physical wire length L_um = 150 + 90 * L_tiles (90 um/tile for Stratix IV,
-      150 um die gap), originally modeled for a 45nm passive interposer (ITRS
-      2005) with a 7nm active die at 10um and 5um pitches.
+      c = 0.0002 pF/um from ITRS 2005 45nm node) plus a linear fit to the remaining
+      Hecate 2.5D Max_L34 SPICE delay, as a function of physical wire length
+      L_um = 150 + 90 * L_tiles (90 um/tile for Stratix IV, 150 um die gap),
+      originally modeled for a 45nm passive interposer (ITRS 2005) with a 7nm
+      active die at 10um and 5um pitches.
     - Delay curves for bump pitches larger than 10um (40um and 25um here) reuse
       the 10um curve and do not account for larger bump parasitic capacitance or
       40nm active-die driver differences, so interposer delays may still be
@@ -4856,142 +4856,6 @@
       <interdie_wire sg_name="interposer_sg_upward" sg_link="sg_UP" offset_start="-19" offset_end="-1" offset_increment="1" num="2"/>
       <interdie_wire sg_name="interposer_sg_downward" sg_link="sg_DOWN" offset_start="1" offset_end="19" offset_increment="1" num="2"/>
     </interposer_cut></auto_layout>
-    <fixed_layout name="titan_medium_1x2" width="225" height="167">
-      <!-- Stratix IV IO blocks connect to both horizontal and vertical
-             routing channels. We approximate this by placing them one unit
-             'in' from the true perimeter (which is left empty). This means
-             that they are fully surrounded by routing channels, allowing them
-             to connect to both horizontal and vertical channels. This is a
-             minor approximation since on real Stratix IV devices there is no 
-             perimeter-side vertical routing channel -->
-      <perimeter type="EMPTY" priority="5000"/>
-      <col type="io" startx="1" priority="1001"/>
-      <!-- Left side -->
-      <col type="io" startx="W-2" priority="1001"/>
-      <!-- Right side -->
-      <row type="io" starty="1" priority="1000"/>
-      <!-- Bottom side -->
-      <row type="io" starty="H-2" priority="1000"/>
-      <!-- Top side -->
-      <!-- Stratix IV devices support up to 16 Global clocks and 12 PLLs located 
-             around the device perimeter as indicated in Figure 5-1 of Chapter 5 
-             of the Stratix IV handbook.
-
-             Note the use of different priorities to avoid ambiguity on small devices -->
-      <single type="PLL" x="1" y="H-2" priority="1997"/>
-      <!-- L1 -->
-      <single type="PLL" x="1" y="H/2" priority="2000"/>
-      <!-- L2 -->
-      <single type="PLL" x="1" y="H/2 - 1" priority="1999"/>
-      <!-- L3 -->
-      <single type="PLL" x="1" y="1" priority="1998"/>
-      <!-- L4 -->
-      <single type="PLL" x="W - 2" y="H-2" priority="1997"/>
-      <!-- R1 -->
-      <single type="PLL" x="W - 2" y="H/2" priority="2000"/>
-      <!-- R2 -->
-      <single type="PLL" x="W - 2" y="H/2 - 1" priority="1999"/>
-      <!-- R3 -->
-      <single type="PLL" x="W - 2" y="1" priority="1998"/>
-      <!-- R4 -->
-      <single type="PLL" x="W/2" y="H-2" priority="1996"/>
-      <!-- T1 -->
-      <single type="PLL" x="W/2 + 1" y="H-2" priority="1995"/>
-      <!-- T2 -->
-      <single type="PLL" x="W/2 - 1" y="H-2" priority="1996"/>
-      <!-- GCLK -->
-      <single type="PLL" x="W/2 + 2" y="H-2" priority="1995"/>
-      <!-- GCLK -->
-      <single type="PLL" x="W/2" y="1" priority="1994"/>
-      <!-- B1 -->
-      <single type="PLL" x="W/2 + 1" y="1" priority="1993"/>
-      <!-- B2 -->
-      <single type="PLL" x="W/2 - 1" y="1" priority="1994"/>
-      <!-- GCLK -->
-      <single type="PLL" x="W/2 + 2" y="1" priority="1983"/>
-      <!-- GCLK -->
-      <!--Fill with 'LAB'-->
-      <fill type="LAB" priority="10"/>
-      <!--Column of 'DSP' with 'EMPTY' blocks wherever a 'DSP' does not fit. Vertical offset by 1 for perimeter.-->
-      <col type="DSP" startx="6" starty="2" repeatx="40" priority="150"/>
-      <col type="EMPTY" startx="6" repeatx="40" starty="1" priority="149"/>
-      <!--Column of 'M9K' with 'EMPTY' blocks wherever a 'M9K' does not fit. Vertical offset by 1 for perimeter.-->
-      <col type="M9K" startx="5" starty="2" repeatx="26" priority="50"/>
-      <col type="EMPTY" startx="5" repeatx="26" starty="1" priority="49"/>
-      <!--Column of 'M144K' with 'EMPTY' blocks wherever a 'M144K' does not fit. Vertical offset by 1 for perimeter.-->
-      <col type="M144K" startx="33" starty="2" repeatx="43" priority="100"/>
-      <col type="EMPTY" startx="33" repeatx="43" starty="1" priority="99"/>
-
-      </fixed_layout>
-    <fixed_layout name="titan_medium_1x4" width="225" height="167">
-      <!-- Stratix IV IO blocks connect to both horizontal and vertical
-             routing channels. We approximate this by placing them one unit
-             'in' from the true perimeter (which is left empty). This means
-             that they are fully surrounded by routing channels, allowing them
-             to connect to both horizontal and vertical channels. This is a
-             minor approximation since on real Stratix IV devices there is no 
-             perimeter-side vertical routing channel -->
-      <perimeter type="EMPTY" priority="5000"/>
-      <col type="io" startx="1" priority="1001"/>
-      <!-- Left side -->
-      <col type="io" startx="W-2" priority="1001"/>
-      <!-- Right side -->
-      <row type="io" starty="1" priority="1000"/>
-      <!-- Bottom side -->
-      <row type="io" starty="H-2" priority="1000"/>
-      <!-- Top side -->
-      <!-- Stratix IV devices support up to 16 Global clocks and 12 PLLs located 
-             around the device perimeter as indicated in Figure 5-1 of Chapter 5 
-             of the Stratix IV handbook.
-
-             Note the use of different priorities to avoid ambiguity on small devices -->
-      <single type="PLL" x="1" y="H-2" priority="1997"/>
-      <!-- L1 -->
-      <single type="PLL" x="1" y="H/2" priority="2000"/>
-      <!-- L2 -->
-      <single type="PLL" x="1" y="H/2 - 1" priority="1999"/>
-      <!-- L3 -->
-      <single type="PLL" x="1" y="1" priority="1998"/>
-      <!-- L4 -->
-      <single type="PLL" x="W - 2" y="H-2" priority="1997"/>
-      <!-- R1 -->
-      <single type="PLL" x="W - 2" y="H/2" priority="2000"/>
-      <!-- R2 -->
-      <single type="PLL" x="W - 2" y="H/2 - 1" priority="1999"/>
-      <!-- R3 -->
-      <single type="PLL" x="W - 2" y="1" priority="1998"/>
-      <!-- R4 -->
-      <single type="PLL" x="W/2" y="H-2" priority="1996"/>
-      <!-- T1 -->
-      <single type="PLL" x="W/2 + 1" y="H-2" priority="1995"/>
-      <!-- T2 -->
-      <single type="PLL" x="W/2 - 1" y="H-2" priority="1996"/>
-      <!-- GCLK -->
-      <single type="PLL" x="W/2 + 2" y="H-2" priority="1995"/>
-      <!-- GCLK -->
-      <single type="PLL" x="W/2" y="1" priority="1994"/>
-      <!-- B1 -->
-      <single type="PLL" x="W/2 + 1" y="1" priority="1993"/>
-      <!-- B2 -->
-      <single type="PLL" x="W/2 - 1" y="1" priority="1994"/>
-      <!-- GCLK -->
-      <single type="PLL" x="W/2 + 2" y="1" priority="1983"/>
-      <!-- GCLK -->
-      <!--Fill with 'LAB'-->
-      <fill type="LAB" priority="10"/>
-      <!--Column of 'DSP' with 'EMPTY' blocks wherever a 'DSP' does not fit. Vertical offset by 1 for perimeter.-->
-      <col type="DSP" startx="6" starty="2" repeatx="40" priority="150"/>
-      <col type="EMPTY" startx="6" repeatx="40" starty="1" priority="149"/>
-      <!--Column of 'M9K' with 'EMPTY' blocks wherever a 'M9K' does not fit. Vertical offset by 1 for perimeter.-->
-      <col type="M9K" startx="5" starty="2" repeatx="26" priority="50"/>
-      <col type="EMPTY" startx="5" repeatx="26" starty="1" priority="49"/>
-      <!--Column of 'M144K' with 'EMPTY' blocks wherever a 'M144K' does not fit. Vertical offset by 1 for perimeter.-->
-      <col type="M144K" startx="33" starty="2" repeatx="43" priority="100"/>
-      <col type="EMPTY" startx="33" repeatx="43" starty="1" priority="99"/>
-      
-      </fixed_layout>
-
-    <fixed_layout name="titan_extra_small_1x4" width="50" height="37">
       <!-- Stratix IV IO blocks connect to both horizontal and vertical
              routing channels. We approximate this by placing them one unit
              'in' from the true perimeter (which is left empty). This means
