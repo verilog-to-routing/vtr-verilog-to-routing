@@ -1,0 +1,2 @@
+%include vpr_titan_s10.txt
+%include common/vpr.interposer.txt
