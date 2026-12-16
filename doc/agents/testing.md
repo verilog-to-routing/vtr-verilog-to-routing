@@ -33,10 +33,12 @@ make && make test
 # Build only the VPR unit test binary
 make -j8 test_vpr
 
-# Run test_vpr from vpr/test. Some tests open fixture files by relative path.
-cd vpr/test && ../../build/vpr/test_vpr --list-tests
-cd vpr/test && ../../build/vpr/test_vpr edge_groups_create_sets   # by name
-cd vpr/test && ../../build/vpr/test_vpr "[vpr]"                   # by tag
+# Run test_vpr from vpr/test, and test_fasm from utils/fasm/test.
+# Some of their tests open fixture files by relative path.
+cd vpr/test
+../../build/vpr/test_vpr --list-tests
+../../build/vpr/test_vpr edge_groups_create_sets   # by name
+../../build/vpr/test_vpr "[vpr]"                   # by tag
 ```
 
 Source-to-binary mapping:
@@ -45,7 +47,7 @@ Source-to-binary mapping:
 - `libs/libvtrutil/test/` → `build/libs/libvtrutil/test_vtrutil`
 - `utils/fasm/test/` → `build/utils/fasm/test_fasm`
 
-New unit tests go in the corresponding `test/` directory and are registered in the module's `CMakeLists.txt`.
+New unit tests go in the corresponding `test/` directory. New `.cpp` files there are picked up automatically, except in `utils/fasm/test/`, where they must be added to `utils/fasm/CMakeLists.txt`.
 
 ## Adding a Regression Test
 
