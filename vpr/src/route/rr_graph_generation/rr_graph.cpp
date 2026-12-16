@@ -494,6 +494,9 @@ void create_rr_graph(e_graph_type graph_type,
     process_non_config_sets();
     load_rr_bus_muxes(device_ctx.rr_graph.node_lookup());
 
+    // Loaded RR graphs should not be changed by the reader.
+    // rr_set_sink_locs optimizes the location of sink nodes for VTR RR graphs,
+    // but doing this could be unsafe for externally generated RR graphs.
     if (!load_rr_graph) {
         rr_set_sink_locs(device_ctx.rr_graph, mutable_device_ctx.rr_graph_builder, grid);
     }
