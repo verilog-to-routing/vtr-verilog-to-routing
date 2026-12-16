@@ -15,7 +15,7 @@ arch_list_add=stratix10_25d_L14_int_16um_bump_unidir_fanin_64.xml
 sdc_dir=benchmarks/titan_blif/other_benchmarks/stratix10
 
 # Add circuits to list to sweep
-circuit_list_add=ucsb_152_tap_fir_stratix10_arch_timing.blif
+circuit_list_add=tiny_murax_stratix10_arch_timing.blif
 
 # Parse info and how to parse
 parse_file=vpr_titan_s10_interposer.txt
