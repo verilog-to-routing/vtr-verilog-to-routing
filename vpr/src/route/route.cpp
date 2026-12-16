@@ -184,6 +184,9 @@ bool route(const RoutingNetlist& net_list,
     RoutingMetrics best_routing_metrics;
     int legal_convergence_count = 0;
 
+    // The routing budgets read hold results
+    VTR_ASSERT(router_opts.routing_budgets_algorithm == DISABLE || router_opts.hold_analysis);
+
     /* Get initial criticalities from the lookahead */
     if (router_opts.with_timing_analysis && router_opts.initial_timing == e_router_initial_timing::LOOKAHEAD) {
         vtr::ScopedStartFinishTimer init_timing_timer("Initializing router criticalities");
@@ -303,8 +306,8 @@ bool route(const RoutingNetlist& net_list,
         routing_predictor.add_iteration_overuse(itry, overuse_info.overused_nodes + overuse_info.control_congested_bus_muxes);
         float est_success_iteration = routing_predictor.estimate_success_iteration();
 
-        // Load the min delays of the nets rerouted in this iteration
-        if (router_opts.with_timing_analysis) {
+        // Load the min delays of the nets rerouted in this iteration (only hold analysis reads them)
+        if (router_opts.with_timing_analysis && router_opts.hold_analysis) {
             for (RoutingNetId net_id : iter_results.rerouted_nets) {
                 update_net_min_delays_from_route_tree(net_delays.min[net_id], net_list, net_id, pin_timing_invalidator.get());
             }
@@ -321,7 +324,13 @@ bool route(const RoutingNetlist& net_list,
 
         critical_path = timing_info->least_slack_critical_path();
 
-        VTR_ASSERT_SAFE(!router_opts.with_timing_analysis || check_net_delays(net_list, net_delays));
+        if (router_opts.with_timing_analysis) {
+            if (router_opts.hold_analysis) {
+                VTR_ASSERT_SAFE(check_net_delays(net_list, net_delays));
+            } else {
+                VTR_ASSERT_SAFE(check_net_delays(net_list, net_delays.max));
+            }
+        }
 
         if (itry == 1 && router_opts.with_timing_analysis) {
             generate_route_timing_reports(router_opts, analysis_opts, *timing_info, *delay_calc);
@@ -335,7 +344,7 @@ bool route(const RoutingNetlist& net_list,
         PartitionTreeDebug::log(iteration_msg);
 
         //Output progress
-        print_route_status(itry, iter_elapsed_time, pres_fac, num_net_bounding_boxes_updated, iter_results.stats, overuse_info, wirelength_info, timing_info, est_success_iteration);
+        print_route_status(itry, iter_elapsed_time, pres_fac, num_net_bounding_boxes_updated, iter_results.stats, overuse_info, wirelength_info, timing_info, router_opts.hold_analysis, est_success_iteration);
         // Show mux conflicts only in verbose mode to keep the status table readable.
         // print_overused_nodes_status() lists affected muxes if routing fails.
         VTR_LOGV(router_opts.route_verbosity > 2 && overuse_info.control_congested_bus_muxes > 0,
@@ -369,7 +378,7 @@ bool route(const RoutingNetlist& net_list,
         if (is_iteration_complete(routing_is_feasible, router_opts, itry, timing_info, rcv_done)) {
             auto& router_ctx = g_vpr_ctx.routing();
 
-            if (is_better_quality_routing(best_routing, best_routing_metrics, wirelength_info, timing_info)) {
+            if (is_better_quality_routing(best_routing, best_routing_metrics, wirelength_info, timing_info, router_opts.hold_analysis)) {
                 //Save routing
                 best_routing = router_ctx.route_trees;
                 best_clb_opins_used_locally = router_ctx.clb_opins_used_locally;
@@ -381,8 +390,10 @@ bool route(const RoutingNetlist& net_list,
                     check_net_delays(net_list, net_delays.max);
                     best_routing_metrics.sTNS = timing_info->setup_total_negative_slack();
                     best_routing_metrics.sWNS = timing_info->setup_worst_negative_slack();
-                    best_routing_metrics.hTNS = timing_info->hold_total_negative_slack();
-                    best_routing_metrics.hWNS = timing_info->hold_worst_negative_slack();
+                    if (router_opts.hold_analysis) {
+                        best_routing_metrics.hTNS = timing_info->hold_total_negative_slack();
+                        best_routing_metrics.hWNS = timing_info->hold_worst_negative_slack();
+                    }
                     best_routing_metrics.critical_path = critical_path;
                 }
                 best_routing_metrics.used_wirelength = wirelength_info.used_wirelength();

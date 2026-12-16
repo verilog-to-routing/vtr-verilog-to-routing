@@ -1098,8 +1098,14 @@ RouteStatus vpr_route_flow(const RoutingNetlist& net_list,
         std::shared_ptr<RoutingDelayCalculator> routing_delay_calc = nullptr;
         if (vpr_setup.Timing.timing_analysis_enabled) {
             auto& atom_ctx = g_vpr_ctx.atom();
-            routing_delay_calc = std::make_shared<RoutingDelayCalculator>(atom_ctx.netlist(), atom_ctx.lookup(), net_list, net_delays.min, net_delays.max);
-            timing_info = make_setup_hold_timing_info(routing_delay_calc, router_opts.timing_update_type);
+            // The router only computes the min delays if its timing analysis includes hold
+            if (router_opts.hold_analysis) {
+                routing_delay_calc = std::make_shared<RoutingDelayCalculator>(atom_ctx.netlist(), atom_ctx.lookup(), net_list, net_delays.min, net_delays.max);
+                timing_info = make_setup_hold_timing_info(routing_delay_calc, router_opts.timing_update_type);
+            } else {
+                routing_delay_calc = std::make_shared<RoutingDelayCalculator>(atom_ctx.netlist(), atom_ctx.lookup(), net_list, net_delays.max);
+                timing_info = make_setup_only_timing_info(routing_delay_calc, router_opts.timing_update_type);
+            }
 #ifndef NO_SERVER
             if (g_vpr_ctx.server().gate_io.is_running()) {
                 g_vpr_ctx.mutable_server().timing_info = timing_info;

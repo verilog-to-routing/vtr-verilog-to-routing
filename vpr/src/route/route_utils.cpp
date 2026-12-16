@@ -200,7 +200,8 @@ bool early_reconvergence_exit_heuristic(const t_router_opts& router_opts,
 bool is_better_quality_routing(const vtr::vector<RoutingNetId, vtr::optional<RouteTree>>& best_routing,
                                const RoutingMetrics& best_routing_metrics,
                                const WirelengthInfo& wirelength_info,
-                               std::shared_ptr<const SetupHoldTimingInfo> timing_info) {
+                               std::shared_ptr<const SetupHoldTimingInfo> timing_info,
+                               bool hold_analysis) {
     if (best_routing.empty()) {
         return true; // First legal routing
     }
@@ -219,16 +220,18 @@ bool is_better_quality_routing(const vtr::vector<RoutingNetId, vtr::optional<Rou
             return false;
         }
 
-        if (timing_info->hold_worst_negative_slack() > best_routing_metrics.hWNS) {
-            return true;
-        } else if (timing_info->hold_worst_negative_slack() > best_routing_metrics.hWNS) {
-            return false;
-        }
+        if (hold_analysis) {
+            if (timing_info->hold_worst_negative_slack() > best_routing_metrics.hWNS) {
+                return true;
+            } else if (timing_info->hold_worst_negative_slack() < best_routing_metrics.hWNS) {
+                return false;
+            }
 
-        if (timing_info->hold_total_negative_slack() > best_routing_metrics.hTNS) {
-            return true;
-        } else if (timing_info->hold_total_negative_slack() > best_routing_metrics.hTNS) {
-            return false;
+            if (timing_info->hold_total_negative_slack() > best_routing_metrics.hTNS) {
+                return true;
+            } else if (timing_info->hold_total_negative_slack() < best_routing_metrics.hTNS) {
+                return false;
+            }
         }
     }
 
@@ -319,6 +322,7 @@ void print_route_status(int itry,
                         const OveruseInfo& overuse_info,
                         const WirelengthInfo& wirelength_info,
                         std::shared_ptr<const SetupHoldTimingInfo> timing_info,
+                        bool hold_analysis,
                         float est_success_iteration) {
     //Iteration
     VTR_LOG("%4d", itry);
@@ -388,7 +392,7 @@ void print_route_status(int itry,
     }
 
     //hTNS
-    if (timing_info) {
+    if (timing_info && hold_analysis) {
         float hTNS = timing_info->hold_total_negative_slack();
         VTR_LOG(" % #10.4g", 1e9 * hTNS);
     } else {
@@ -396,7 +400,7 @@ void print_route_status(int itry,
     }
 
     //hWNS
-    if (timing_info) {
+    if (timing_info && hold_analysis) {
         float hWNS = timing_info->hold_worst_negative_slack();
         VTR_LOG(" % #10.3f", 1e9 * hWNS);
     } else {

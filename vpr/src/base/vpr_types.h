@@ -1308,6 +1308,13 @@ enum class e_incr_reroute_delay_ripup {
     AUTO
 };
 
+/// @brief Whether the router's timing analysis includes hold analysis (see --router_hold_analysis).
+enum class e_router_hold_analysis {
+    ON,
+    OFF,
+    AUTO ///< On only if something that runs during or right after routing reads hold results
+};
+
 constexpr int NO_FIXED_CHANNEL_WIDTH = -1;
 
 /**
@@ -1384,6 +1391,8 @@ struct t_router_opts {
     e_routing_failure_predictor routing_failure_predictor;
     int routing_predictor_min_history;
     e_routing_budgets_algorithm routing_budgets_algorithm;
+    /// True if the router's timing analysis includes hold analysis (--router_hold_analysis, with auto resolved)
+    bool hold_analysis;
     bool save_routing_per_iteration;
     float congested_routing_iteration_threshold_frac;
     e_route_bb_update route_bb_update;
