@@ -118,11 +118,16 @@ t_num_driven_wires count_driven_wires(int x, int y) {
 
         const std::string pin_name = block_type_pin_index_to_name(grid.get_physical_type(tile_loc), rr_graph.node_pin_num(opin), /*is_flat=*/false);
         for (RREdgeId edge : rr_graph.edge_range(opin)) {
-            // Skip the direct connections to input pins, which have no direction
-            const Direction dir = rr_graph.node_direction(rr_graph.edge_sink_node(edge));
-            if (dir == Direction::INC) {
+            // Skip the direct connections to input pins: only wires have a direction
+            const RRNodeId sink = rr_graph.edge_sink_node(edge);
+            const e_rr_type sink_type = rr_graph.node_type(sink);
+            if (sink_type != e_rr_type::CHANX && sink_type != e_rr_type::CHANY) {
+                continue;
+            }
+
+            if (rr_graph.node_direction(sink) == Direction::INC) {
                 ++num_driven_wires[pin_name].first;
-            } else if (dir == Direction::DEC) {
+            } else {
                 ++num_driven_wires[pin_name].second;
             }
         }
