@@ -1336,6 +1336,7 @@ The following tags are common to all ``<tile>`` tags:
         With ``alternate``, the pins that a port has on each side of the block are ordered by position along the side, then by capacity instance, then by bit index, and the directions alternate in that order.
         The position is ordered by height offset and then width offset on the top and bottom sides, and by width offset and then height offset on the right and left sides.
         The top and right sides start with an increasing wire, and the bottom and left sides with a decreasing one.
+        A pin with several positions on a side takes part once, at the first one, and drives the same direction at all of them.
         Each port and each side has its own sequence, so a pin that is placed on several sides can drive a different direction on each of them.
 
         .. note:: Options other than ``both`` are not supported for bidirectional segments or tileable routing resource graphs. The direction is ignored for segments along the z axis.

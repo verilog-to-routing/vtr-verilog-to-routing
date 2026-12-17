@@ -2,6 +2,7 @@
 #include "rr_graph_opin_chan_edges.h"
 
 #include <algorithm>
+#include <map>
 #include <string>
 
 #include "rr_graph2.h"
@@ -34,8 +35,9 @@ struct t_clipped_opins {
  * @brief Assigns a direction to each output pin of a tile type, as used by ports with e_fc_dir::ALTERNATE.
  *
  * INC and DEC alternate between the pins that a port has on a side of the tile, separately for each side. The pins
- * are ordered by their position along the side, then by capacity instance, then by bit index. Opposite sides start
- * with different directions, since they drive the same channel in neighbouring tiles.
+ * are ordered by their position along the side, then by capacity instance, then by bit index. A pin with several
+ * positions on a side takes part once, at the first one, and has the same direction at all of them. Opposite sides
+ * start with different directions, since they drive the same channel in neighbouring tiles.
  *
  * @return [0..num_pins-1][0..width-1][0..height-1][0..3] -> INC or DEC (BOTH where there is no output pin)
  */
@@ -175,6 +177,7 @@ static vtr::NdMatrix<e_fc_dir, 4> get_alternate_opin_dirs(const t_physical_tile_
 
             for (e_side side : TOTAL_2D_SIDES) {
                 e_fc_dir next_dir = (side == TOP || side == RIGHT) ? e_fc_dir::INC : e_fc_dir::DEC;
+                std::map<int, e_fc_dir> side_pin_dirs; // Direction of each pin that was already found on this side
 
                 // Walk along the side: the inner loop follows x for the top and bottom, and y for the right and left
                 const bool along_x = (side == TOP || side == BOTTOM);
@@ -187,8 +190,12 @@ static vtr::NdMatrix<e_fc_dir, 4> get_alternate_opin_dirs(const t_physical_tile_
 
                         for (int pin : port_pins) {
                             if (type.pinloc[width_offset][height_offset][side][pin]) {
-                                dirs[pin][width_offset][height_offset][side] = next_dir;
-                                next_dir = (next_dir == e_fc_dir::INC) ? e_fc_dir::DEC : e_fc_dir::INC;
+                                // Only the first position of a pin advances the sequence
+                                auto [it, is_first_position] = side_pin_dirs.try_emplace(pin, next_dir);
+                                dirs[pin][width_offset][height_offset][side] = it->second;
+                                if (is_first_position) {
+                                    next_dir = (next_dir == e_fc_dir::INC) ? e_fc_dir::DEC : e_fc_dir::INC;
+                                }
                             }
                         }
                     }

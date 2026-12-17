@@ -17,8 +17,9 @@
  *
  *   Port     | Direction                      | Fc        | What it tests
  *   ---------|--------------------------------|-----------|------------------------------------------------------
- *   clb.O    | alternate, inherited from <fc> | frac 0.05 | Pins are ordered by position before bit index; the
- *            | by an override without `dir`   |           | fraction is of all the tracks (0.05 * 40 = 2 wires)
+ *   clb.O    | alternate, inherited from <fc> | frac 0.05 | Pins are ordered by position before bit index; a pin
+ *            | by an override without `dir`   |           | at two positions of a side has one direction there;
+ *            |                                |           | the fraction is of all the tracks (0.05 * 40 = 2 wires)
  *   clb.cout | dec, from an override          | abs 8     | Fc is clipped to the 5 DEC wires that start at the pin
  *   io.inpad | alternate, from <default_fc>   | abs 1     | Odd Fc; the 3 instances of the io form one sequence
  *
@@ -89,13 +90,15 @@ void write_test_arch() {
     replace_text(arch,
                  "</device>",
                  R"(<default_fc in_type="frac" in_val="1.0" out_type="abs" out_val="1" out_dir="alternate"/></device>)");
-    // On the right side, the order by position (O[1], O[0]) is not the order by bit index
+    // On the right side, the order by position (O[1], O[0]) is not the order by bit index.
+    // On the left side, O[2] is at two positions.
     replace_text(arch,
                  R"(<pinlocations pattern="spread"/>)",
                  R"(<pinlocations pattern="custom">
                       <loc side="right" yoffset="0">clb.O[1]</loc>
                       <loc side="right" yoffset="1">clb.O[0]</loc>
-                      <loc side="left" yoffset="0">clb.O[2] clb.O[3]</loc>
+                      <loc side="left" yoffset="0">clb.O[2]</loc>
+                      <loc side="left" yoffset="1">clb.O[2] clb.O[3]</loc>
                       <loc side="bottom" yoffset="0">clb.cout clb.I clb.cin clb.clk</loc>
                     </pinlocations>)");
 
@@ -191,8 +194,8 @@ TEST_CASE("fc_out_dir_rr_graph", "[vpr][fc_out_dir]") {
     const t_num_driven_wires expected_clb = {
         {"clb.O[1]", {2, 0}}, // Right side, lower row: first of its side
         {"clb.O[0]", {0, 2}}, // Right side, upper row
-        {"clb.O[2]", {0, 2}}, // Left side: first of its side
-        {"clb.O[3]", {2, 0}}, // Left side
+        {"clb.O[2]", {0, 4}}, // Left side, both rows: first of its side, with 2 wires at each position
+        {"clb.O[3]", {2, 0}}, // Left side, upper row
         {"clb.cout[0]", {0, 5}},
     };
     CHECK(count_driven_wires(5, 9) == expected_clb);
