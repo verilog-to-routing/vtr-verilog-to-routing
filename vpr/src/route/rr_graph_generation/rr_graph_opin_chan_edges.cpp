@@ -354,7 +354,7 @@ int get_bidir_opin_connections(RRGraphBuilder& rr_graph_builder,
             }
 
             // Only connect to wire if there is a CB
-            if (is_cblock(chan, seg, to_track, seg_details, chan_interposer_cuts)) {
+            if (is_cblock(chan, seg, to_track, seg_details, chan_interposer_cuts, e_cb_pins::OUT)) {
                 RRNodeId to_node = rr_graph_builder.node_lookup().find_node(layer, tr_i, tr_j, to_type, to_track);
 
                 if (!to_node) {

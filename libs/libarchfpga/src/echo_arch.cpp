@@ -270,13 +270,15 @@ void PrintArchInfo(FILE* Echo, const t_arch* arch) {
                     arch->switches[seg.arch_opin_switch].name.c_str());
         }
 
-        fprintf(Echo, "\t\t\t\tcb ");
-        for (int j = 0; j < (int)seg.cb.size(); j++) {
-            if (seg.cb[j]) {
-                fprintf(Echo, "1 ");
-            } else {
-                fprintf(Echo, "0 ");
-            }
+        fprintf(Echo, "\t\t\t\tcb_in ");
+        for (bool has_cb : seg.cb_in) {
+            fprintf(Echo, "%d ", has_cb ? 1 : 0);
+        }
+        fprintf(Echo, "\n");
+
+        fprintf(Echo, "\t\t\t\tcb_out ");
+        for (bool has_cb : seg.cb_out) {
+            fprintf(Echo, "%d ", has_cb ? 1 : 0);
         }
         fprintf(Echo, "\n");
 
