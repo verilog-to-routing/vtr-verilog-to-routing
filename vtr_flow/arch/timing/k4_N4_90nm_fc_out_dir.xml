@@ -113,7 +113,7 @@
           </direct>
         </interconnect>
       </mode>
-      <!-- Every input pin is driven by 15% of the tracks in a channel, every output pin is driven by 10% of the tracks in a channel -->
+      <!-- Every input pin is driven by 100% of the tracks in a channel, every output pin drives 25% of the tracks in a channel -->
       <!-- IOs go on the periphery of the FPGA, for consistency, 
           make it physically equivalent on all sides so that only one definition of I/Os is needed.
           If I do not make a physically equivalent definition, then I need to define 4 different I/Os, one for each side of the FPGA

@@ -67,6 +67,17 @@ static void build_bidir_rr_opins(RRGraphBuilder& rr_graph_builder,
                                  const std::vector<t_clb_to_clb_directs>& clb_to_clb_directs,
                                  int num_seg_types);
 
+/**
+ * @brief Creates the edges from the output pins on one side of a grid location to unidirectional wires,
+ *        and their direct connections to input pins.
+ *
+ * @param Fc_xofs, Fc_yofs Round-robin counters that spread the connections over the CHANX and CHANY wires. Updated.
+ * @param created_rr_edges The new edges are appended to it.
+ * @param Fc_clipped Set to whether the Fc of any of the pins was clipped.
+ * @param opin_dirs Direction of the wires driven by each output pin, for each tile type (see alloc_and_load_opin_dirs()).
+ * @param clipped_opins The clipped Fc requests of single-direction pins are added to it.
+ * @param edge_count Incremented by the number of edges to wires.
+ */
 static void build_unidir_rr_opins(RRGraphBuilder& rr_graph_builder,
                                   const RRGraphView& rr_graph,
                                   int layer,
@@ -114,6 +125,8 @@ static int get_bidir_opin_connections(RRGraphBuilder& rr_graph_builder,
  * @p dir, the tracks are pairs of one INC and one DEC track, or all go in the same direction.
  * Uses @p Fc_ofs (one counter per direction) to stagger connections and may clip Fc if not
  * enough muxes exist
+ *
+ * @return The number of edges created.
  */
 static int get_unidir_opin_connections(RRGraphBuilder& rr_graph_builder,
                                        int layer,

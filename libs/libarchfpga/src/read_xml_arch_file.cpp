@@ -308,7 +308,7 @@ static void process_switch_block_locations(pugi::xml_node switchblock_locations,
 
 static e_fc_value_type string_to_fc_value_type(std::string_view str, pugi::xml_node node, const pugiutil::loc_data& loc_data);
 
-/// Converts the value of an `out_dir` (<fc>, <default_fc>) or `dir` (<fc_override>) attribute to e_fc_dir
+/// @brief Converts the value of an `out_dir` (<fc>, <default_fc>) or `dir` (<fc_override>) attribute to e_fc_dir
 static e_fc_dir string_to_fc_dir(const std::string& str, pugi::xml_node node, const pugiutil::loc_data& loc_data);
 
 /// Takes in node pointing to <chan_width_distr> and loads all the child type objects.
@@ -2088,7 +2088,7 @@ static void process_fc_values(pugi::xml_node node, t_default_fc_spec& spec, cons
     auto out_val_attrib = get_attribute(node, "out_val", loc_data);
     spec.out_value = vtr::atof(out_val_attrib.value());
 
-    auto out_dir_attrib = get_attribute(node, "out_dir", loc_data, ReqOpt::OPTIONAL);
+    pugi::xml_attribute out_dir_attrib = get_attribute(node, "out_dir", loc_data, ReqOpt::OPTIONAL);
     spec.out_dir = string_to_fc_dir(out_dir_attrib.as_string("both"), node, loc_data);
 }
 
