@@ -110,8 +110,9 @@ void build_tileable_unidir_rr_graph(const std::vector<t_physical_tile_type>& typ
     // Reset warning flag
     *Warnings = RR_GRAPH_NO_WARN;
 
-    // Output connections only depend on the <sb> pattern here, so a separate output <cb> pattern would
-    // be silently ignored. A pattern shared with the input pins is accepted, for the input pins only.
+    // This builder connects output pins based on the <sb> pattern, and never uses the output <cb> pattern.
+    // Raise an error if the architecture gives a separate one which is not all 1, instead of silently
+    // ignoring it. A <cb> without the pins attribute is still accepted, but only affects the input pins.
     for (const t_segment_inf& segment : segment_inf) {
         if (segment.has_separate_cb_out && std::ranges::find(segment.cb_out, false) != segment.cb_out.end()) {
             VPR_FATAL_ERROR(VPR_ERROR_ARCH,
