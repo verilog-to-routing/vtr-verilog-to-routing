@@ -546,22 +546,27 @@ int get_unidir_opin_connections(RRGraphBuilder& rr_graph_builder,
     int x = (e_rr_type::CHANX == chan_type) ? seg : chan;
     int y = (e_rr_type::CHANX == chan_type) ? chan : seg;
 
-    // Get the lists of possible muxes.
+    // Get the lists of possible muxes, only for the directions that are used.
     int dummy;
     std::vector<int> inc_muxes;
     std::vector<int> dec_muxes;
-    int num_inc_muxes, num_dec_muxes;
+    int num_inc_muxes = 0;
+    int num_dec_muxes = 0;
     // Determine the channel width instead of using max channels to not create hanging nodes
     int max_chan_width = (e_rr_type::CHANX == chan_type) ? nodes_per_chan.x_list[y] : nodes_per_chan.y_list[x];
 
     // Get interposer cuts along the channel.
     const std::vector<int>& chan_interposer_cuts = get_chan_interposer_cuts(chan_type);
-    label_wire_muxes(chan, seg, seg_details, seg_type_index, max_len,
-                     Direction::INC, max_chan_width, true, inc_muxes, &num_inc_muxes, &dummy,
-                     chan_interposer_cuts);
-    label_wire_muxes(chan, seg, seg_details, seg_type_index, max_len,
-                     Direction::DEC, max_chan_width, true, dec_muxes, &num_dec_muxes, &dummy,
-                     chan_interposer_cuts);
+    if (dir != e_fc_dir::DEC) {
+        label_wire_muxes(chan, seg, seg_details, seg_type_index, max_len,
+                         Direction::INC, max_chan_width, true, inc_muxes, &num_inc_muxes, &dummy,
+                         chan_interposer_cuts);
+    }
+    if (dir != e_fc_dir::INC) {
+        label_wire_muxes(chan, seg, seg_details, seg_type_index, max_len,
+                         Direction::DEC, max_chan_width, true, dec_muxes, &num_dec_muxes, &dummy,
+                         chan_interposer_cuts);
+    }
 
     // One round-robin counter per direction
     int& inc_ofs = Fc_ofs[chan][seg][seg_type_index][size_t(Direction::INC)];

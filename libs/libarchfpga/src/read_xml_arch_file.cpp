@@ -2298,22 +2298,13 @@ static e_fc_value_type string_to_fc_value_type(std::string_view str, pugi::xml_n
 }
 
 static e_fc_dir string_to_fc_dir(const std::string& str, pugi::xml_node node, const pugiutil::loc_data& loc_data) {
-    e_fc_dir fc_dir = e_fc_dir::BOTH;
-
-    if (str == "both") {
-        fc_dir = e_fc_dir::BOTH;
-    } else if (str == "inc") {
-        fc_dir = e_fc_dir::INC;
-    } else if (str == "dec") {
-        fc_dir = e_fc_dir::DEC;
-    } else if (str == "alternate") {
-        fc_dir = e_fc_dir::ALTERNATE;
-    } else {
+    auto it = std::ranges::find(FC_DIR_STRINGS, str);
+    if (it == FC_DIR_STRINGS.end()) {
         archfpga_throw(loc_data.filename_c_str(), loc_data.line(node),
                        "Invalid Fc direction '%s'. Must be 'both', 'inc', 'dec' or 'alternate'.\n", str.c_str());
     }
 
-    return fc_dir;
+    return static_cast<e_fc_dir>(std::distance(FC_DIR_STRINGS.begin(), it));
 }
 
 static void process_switch_block_locations(pugi::xml_node switchblock_locations,

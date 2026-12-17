@@ -45,7 +45,6 @@
 #include <sstream>
 #include <string>
 #include <tuple>
-#include <utility>
 #include <vector>
 
 #include "globals.h"
@@ -58,8 +57,15 @@ constexpr const char kBaseArchFile[] = "test_direct_cut_arch.xml";
 constexpr const char kCircuitFile[] = "test_direct_cut_chain.blif";
 constexpr const char kTmpArchFile[] = "test_fc_out_dir_tmp_arch.xml";
 
-/// @brief Number of {INC, DEC} wires driven by each output pin of a tile. Pins that do not drive wires are left out.
-using t_num_driven_wires = std::map<std::string, std::pair<int, int>>;
+/// @brief Number of wires of each direction that an output pin drives.
+struct t_wire_counts {
+    int inc = 0;
+    int dec = 0;
+    bool operator==(const t_wire_counts&) const = default;
+};
+
+/// @brief Wires driven by each output pin of a tile, by pin name. Pins that do not drive wires are left out.
+using t_num_driven_wires = std::map<std::string, t_wire_counts>;
 
 /// @brief Replaces the first occurrence of a text in the architecture.
 void replace_text(std::string& arch, const std::string& old_text, const std::string& new_text) {
@@ -129,9 +135,9 @@ t_num_driven_wires count_driven_wires(int x, int y) {
             }
 
             if (rr_graph.node_direction(sink) == Direction::INC) {
-                ++num_driven_wires[pin_name].first;
+                ++num_driven_wires[pin_name].inc;
             } else {
-                ++num_driven_wires[pin_name].second;
+                ++num_driven_wires[pin_name].dec;
             }
         }
     }
