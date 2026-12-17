@@ -24,6 +24,7 @@
 
 class DeviceGrid;
 class RRGraphBuilder;
+class RRGraphView;
 
 /**
  * @brief Moves the Fc_in values of the masked segments out of Fc_in.
@@ -44,7 +45,9 @@ std::vector<vtr::Matrix<int>> extract_masked_fc_in(std::vector<vtr::Matrix<int>>
  * @brief Adds the edges from the wires of the masked segments to the input pins.
  *
  * @param rr_graph_builder    The RR graph to add the edges to. Its nodes must already exist.
+ * @param rr_graph            Read-only view of the same RR graph.
  * @param grid                The device grid.
+ * @param segment_inf         All segment types.
  * @param Fc_in_masked        The result of extract_masked_fc_in(). Must not be empty.
  * @param chan_details_x      Segment details of the x-directed channels.
  * @param chan_details_y      Segment details of the y-directed channels.
@@ -53,7 +56,9 @@ std::vector<vtr::Matrix<int>> extract_masked_fc_in(std::vector<vtr::Matrix<int>>
  * @return The number of edges added.
  */
 int add_masked_ipin_edges(RRGraphBuilder& rr_graph_builder,
+                          const RRGraphView& rr_graph,
                           const DeviceGrid& grid,
+                          const std::vector<t_segment_inf>& segment_inf,
                           const std::vector<vtr::Matrix<int>>& Fc_in_masked,
                           const t_chan_details& chan_details_x,
                           const t_chan_details& chan_details_y,

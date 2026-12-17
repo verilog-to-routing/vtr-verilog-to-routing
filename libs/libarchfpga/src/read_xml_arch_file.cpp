@@ -40,6 +40,7 @@
 #include <string>
 #include <sstream>
 #include <algorithm>
+#include <ranges>
 #include <unordered_set>
 #include <set>
 
@@ -4440,10 +4441,11 @@ static void process_segment_cbs(pugi::xml_node segment_node, t_segment_inf& segm
 
     for (pugi::xml_node cb_node : segment_node.children("cb")) {
         expect_only_attributes(cb_node, {"type", "pins"}, loc_data);
-        const std::string pins = get_attribute(cb_node, "pins", loc_data, ReqOpt::OPTIONAL).as_string("");
+        const pugi::xml_attribute pins_attr = get_attribute(cb_node, "pins", loc_data, ReqOpt::OPTIONAL);
+        const std::string pins = pins_attr.as_string();
 
         bool is_repeated = false;
-        if (pins.empty()) {
+        if (!pins_attr) {
             is_repeated = found_shared;
             found_shared = true;
             process_cb_sb(cb_node, segment.cb_in, loc_data);
@@ -4460,10 +4462,7 @@ static void process_segment_cbs(pugi::xml_node segment_node, t_segment_inf& segm
 
             // If a separate output pattern is specified for a unidirectional segment, make sure all entries other
             // than the first are 0 (i.e., unidirectional wires are only driven at their start).
-            bool has_later_connection = false;
-            for (int pos = 1; pos < segment.length; pos++) {
-                has_later_connection |= segment.cb_out[pos];
-            }
+            const bool has_later_connection = std::ranges::count(segment.cb_out | std::views::drop(1), true) > 0;
             if (segment.directionality == UNI_DIRECTIONAL && has_later_connection) {
                 archfpga_throw(loc_data.filename_c_str(), loc_data.line(cb_node),
                                "The <cb pins=\"out\"> pattern of unidirectional segment '%s' can only have a 1 in its first entry: "

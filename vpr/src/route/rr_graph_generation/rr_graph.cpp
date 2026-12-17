@@ -150,6 +150,7 @@ static std::function<void(t_chan_width*)> alloc_and_load_rr_graph(RRGraphBuilder
                                                                   const DeviceGrid& grid,
                                                                   const int Fs,
                                                                   t_sblock_pattern& sblock_pattern,
+                                                                  const std::vector<t_segment_inf>& segment_inf,
                                                                   const std::vector<vtr::Matrix<int>>& Fc_in_masked,
                                                                   const std::vector<vtr::Matrix<int>>& Fc_out,
                                                                   const t_chan_width& chan_width,
@@ -975,6 +976,7 @@ static void build_rr_graph(e_graph_type graph_type,
         bottleneck_links,
         non_3d_sg_nodes,
         switch_block_conn, sb_conn_map, grid, Fs, unidir_sb_pattern,
+        segment_inf,
         Fc_in_masked,
         Fc_out,
         nodes_per_chan,
@@ -1528,6 +1530,7 @@ static std::function<void(t_chan_width*)> alloc_and_load_rr_graph(RRGraphBuilder
                                                                   const DeviceGrid& grid,
                                                                   const int Fs,
                                                                   t_sblock_pattern& sblock_pattern,
+                                                                  const std::vector<t_segment_inf>& segment_inf,
                                                                   const std::vector<vtr::Matrix<int>>& Fc_in_masked,
                                                                   const std::vector<vtr::Matrix<int>>& Fc_out,
                                                                   const t_chan_width& chan_width,
@@ -1625,7 +1628,7 @@ static std::function<void(t_chan_width*)> alloc_and_load_rr_graph(RRGraphBuilder
 
     // Connect the input pins to the segments which only have a tap at some positions along their wires.
     if (!Fc_in_masked.empty()) {
-        num_edges = add_masked_ipin_edges(rr_graph_builder, grid, Fc_in_masked,
+        num_edges = add_masked_ipin_edges(rr_graph_builder, rr_graph, grid, segment_inf, Fc_in_masked,
                                           chan_details_x, chan_details_y,
                                           wire_to_ipin_switch, directionality);
         VTR_LOGV(route_verbosity > 1, "CHAN->IPIN edge count for segments with a partial input <cb> pattern:%d\n", num_edges);

@@ -49,14 +49,15 @@ struct t_arch_variant {
     std::string segments;                                                                    ///< Content of the <segmentlist>
     std::string clb_fc = "in_type=\"abs\" in_val=\"24\" out_type=\"frac\" out_val=\"0.25\""; ///< Attributes of the <fc> of the clb
     std::string clb_size = "height=\"2\"";                                                   ///< Size attributes of the clb tile
-    std::string cut;                                                                         ///< Optional <interposer_cut>
+    std::string pin_locations = "<pinlocations pattern=\"spread\"/>";                        ///< The <pinlocations> of the clb
+    std::string extra_layout;                                                                ///< Extra content of the <fixed_layout>
     bool tileable = false;                                                                   ///< Whether to use the tileable RR graph builder
 };
 
 /// @brief Returns a unidirectional segment of length kSegLength with the given <cb> tags.
-std::string unidir_segment(const std::string& cbs) {
-    return "<segment name=\"L4\" freq=\"1.0\" length=\"4\" type=\"unidir\" Rmetal=\"0\" Cmetal=\"0\">"
-           "<mux name=\"0\"/><sb type=\"pattern\">1 1 1 1 1</sb>"
+std::string unidir_segment(const std::string& cbs, const std::string& name = "L4") {
+    return "<segment name=\"" + name + "\" freq=\"1.0\" length=\"4\" type=\"unidir\" Rmetal=\"0\" Cmetal=\"0\">"
+                                       "<mux name=\"0\"/><sb type=\"pattern\">1 1 1 1 1</sb>"
            + cbs + "</segment>";
 }
 
@@ -97,13 +98,14 @@ void write_arch_variant(const t_arch_variant& variant) {
     replace_section(arch, "layout",
                     "<fixed_layout name=\"fixed\" width=\"" + std::to_string(kGridWidth) + "\" height=\"" + std::to_string(kGridHeight) + "\">"
                         + "<perimeter type=\"io\" priority=\"100\"/><corners type=\"EMPTY\" priority=\"101\"/><fill type=\"clb\" priority=\"10\"/>"
-                        + variant.cut + "</fixed_layout>");
+                        + variant.extra_layout + "</fixed_layout>");
     if (variant.tileable) {
         const size_t layout_pos = arch.find("<layout>", arch.find("<architecture>"));
         arch.replace(layout_pos, std::string("<layout>").size(), "<layout tileable=\"true\">");
     }
     replace_once(arch, "<fc in_type=\"frac\" in_val=\"0.15\" out_type=\"frac\" out_val=\"0.25\">", "<fc " + variant.clb_fc + ">");
     replace_once(arch, "<tile name=\"clb\" height=\"2\">", "<tile name=\"clb\" " + variant.clb_size + ">");
+    replace_once(arch, "<pinlocations pattern=\"spread\"/>", variant.pin_locations);
     // Only used by the bidirectional segments
     replace_once(arch, "</switchlist>", "<switch type=\"tristate\" name=\"bidir\" R=\"94.8\" Cin=\"1.5e-14\" Cout=\"2.2e-13\" Tdel=\"6.6e-11\"/></switchlist>");
 
@@ -121,11 +123,28 @@ void reset_netlist_contexts() {
     g_vpr_ctx.mutable_clustering().atoms_lookup.clear();
 }
 
+/// @brief Cleans up after a test that runs VPR when it goes out of scope, even if a check in the test throws.
+struct t_test_cleanup {
+    t_test_cleanup() { reset_netlist_contexts(); }
+    ~t_test_cleanup() {
+        reset_netlist_contexts();
+        std::remove(kTmpArchFile);
+    }
+};
+
+/// @brief Frees everything that vpr_init() allocated when it goes out of scope.
+struct t_vpr_cleanup {
+    t_arch& arch;           ///< The architecture loaded by vpr_init()
+    t_vpr_setup& vpr_setup; ///< The setup loaded by vpr_init()
+    ~t_vpr_cleanup() { vpr_free_all(arch, vpr_setup); }
+};
+
 /**
  * @brief Builds the RR graph of an architecture variant and runs `check` while it exists.
  * @return The message of the VPR error raised while building it, or an empty string.
  */
 std::string build_rr_graph_and_check(const t_arch_variant& variant, int chan_width, const std::function<void()>& check) {
+    const t_test_cleanup test_cleanup;
     write_arch_variant(variant);
 
     // Value-initialized: vpr_init does not set every option (e.g. doAP when a stage is given)
@@ -135,21 +154,16 @@ std::string build_rr_graph_and_check(const t_arch_variant& variant, int chan_wid
     const std::string chan_width_str = std::to_string(chan_width);
     // --route: with a fixed device and no stage given, the AP flow would build the RR graph later
     const char* argv[] = {"test_vpr", kTmpArchFile, kCircuitFile, "--device", "fixed", "--route_chan_width", chan_width_str.c_str(), "--route"};
-    reset_netlist_contexts();
     vpr_init(sizeof(argv) / sizeof(argv[0]), argv, &options, &vpr_setup, &arch);
+    const t_vpr_cleanup vpr_cleanup{arch, vpr_setup};
 
-    std::string message;
     try {
         vpr_create_device(vpr_setup, arch);
         check();
     } catch (const VprError& error) {
-        message = error.what();
+        return error.what();
     }
-
-    vpr_free_all(arch, vpr_setup);
-    reset_netlist_contexts();
-    std::remove(kTmpArchFile);
-    return message;
+    return "";
 }
 
 /// @brief Returns the position of a pin along the channel of a wire next to it.
@@ -166,15 +180,35 @@ int cb_pattern_entry(const RRGraphView& rr_graph, RRNodeId wire, RRNodeId pin) {
     return (rr_graph.node_direction(wire) == Direction::DEC) ? high - pos : pos - low;
 }
 
+/// @brief Returns the (wire, IPIN) pairs of all connections from the wires of a segment in the current RR graph.
+std::vector<std::pair<RRNodeId, RRNodeId>> find_input_connections(int iseg) {
+    const DeviceContext& device_ctx = g_vpr_ctx.device();
+    const RRGraphView& rr_graph = device_ctx.rr_graph;
+    std::vector<std::pair<RRNodeId, RRNodeId>> connections;
+    for (RRNodeId wire : rr_graph.nodes()) {
+        if (!is_chanxy(rr_graph.node_type(wire)) || device_ctx.rr_indexed_data[rr_graph.node_cost_index(wire)].seg_index != iseg) {
+            continue;
+        }
+        for (RREdgeId edge : rr_graph.edge_range(wire)) {
+            const RRNodeId pin = rr_graph.edge_sink_node(edge);
+            if (rr_graph.node_type(pin) == e_rr_type::IPIN) {
+                connections.push_back({wire, pin});
+            }
+        }
+    }
+    std::sort(connections.begin(), connections.end());
+    return connections;
+}
+
 /// @brief The number of wires of each direction which drive a pin. Bidirectional wires count as INC.
 struct t_fanin {
-    int num_inc = 0;
-    int num_dec = 0;
+    int num_inc = 0; ///< Number of INC wires, or of all wires if they are bidirectional
+    int num_dec = 0; ///< Number of DEC wires
     bool operator==(const t_fanin&) const = default;
 };
 
 /**
- * @brief Checks the connections from the length-kSegLength wires to every clb.I pin in the current RR graph.
+ * @brief Checks the connections from the wires of a segment of length kSegLength to every clb.I pin in the current RR graph.
  *
  * All connections must be at a 1 of `pattern`. Pins at least kSegLength - 1 tiles away from both
  * ends of their channel must have exactly the `expected` fan-in.
@@ -185,8 +219,9 @@ struct t_fanin {
  * @param pattern  The input pattern.
  * @param expected The expected fan-in of a pin.
  * @param cut_x    Position of a vertical interposer cut, which ends the x-directed channels, or -1.
+ * @param iseg     Index of the segment in the <segmentlist>.
  */
-void check_ipin_fanin(const std::vector<int>& pattern, const t_fanin& expected, int cut_x = -1) {
+void check_ipin_fanin(const std::vector<int>& pattern, const t_fanin& expected, int cut_x = -1, int iseg = 0) {
     const DeviceContext& device_ctx = g_vpr_ctx.device();
     const RRGraphView& rr_graph = device_ctx.rr_graph;
     const bool is_far_end_only = (pattern == std::vector<int>{0, 0, 0, 1});
@@ -195,27 +230,13 @@ void check_ipin_fanin(const std::vector<int>& pattern, const t_fanin& expected, 
     std::map<RRNodeId, t_fanin> fanins;
     int num_excluded_taps = 0;
     int num_far_end_taps_on_short_wires = 0;
-    for (RRNodeId wire : rr_graph.nodes()) {
-        if (!is_chanxy(rr_graph.node_type(wire))) {
-            continue;
-        }
-        // Skip the wires of any other segment type
-        const int iseg = device_ctx.rr_indexed_data[rr_graph.node_cost_index(wire)].seg_index;
-        if (device_ctx.arch->Segments[iseg].length != kSegLength) {
-            continue;
-        }
-        for (RREdgeId edge : rr_graph.edge_range(wire)) {
-            const RRNodeId pin = rr_graph.edge_sink_node(edge);
-            if (rr_graph.node_type(pin) != e_rr_type::IPIN) {
-                continue;
-            }
-            num_excluded_taps += (pattern[cb_pattern_entry(rr_graph, wire, pin)] == 0) ? 1 : 0;
-            num_far_end_taps_on_short_wires += (is_far_end_only && rr_graph.node_length(wire) != kSegLength) ? 1 : 0;
-            if (rr_graph.node_direction(wire) == Direction::DEC) {
-                fanins[pin].num_dec++;
-            } else {
-                fanins[pin].num_inc++;
-            }
+    for (const auto& [wire, pin] : find_input_connections(iseg)) {
+        num_excluded_taps += (pattern[cb_pattern_entry(rr_graph, wire, pin)] == 0) ? 1 : 0;
+        num_far_end_taps_on_short_wires += (is_far_end_only && rr_graph.node_length(wire) != kSegLength) ? 1 : 0;
+        if (rr_graph.node_direction(wire) == Direction::DEC) {
+            fanins[pin].num_dec++;
+        } else {
+            fanins[pin].num_inc++;
         }
     }
     CHECK(num_excluded_taps == 0);
@@ -382,6 +403,7 @@ TEST_CASE("cb_in_out_parse_invalid", "[vpr][cb_in_out]") {
     }
     SECTION("Unknown pins") {
         CHECK_THAT(parse_error_message(unidir_segment("<cb type=\"pattern\" pins=\"both\">1 1 1 1</cb>")), ContainsSubstring("Invalid `pins` attribute 'both'"));
+        CHECK_THAT(parse_error_message(unidir_segment("<cb type=\"pattern\" pins=\"\">1 1 1 1</cb>")), ContainsSubstring("Invalid `pins` attribute ''"));
     }
     SECTION("Output connections after the start of a unidirectional segment") {
         CHECK_THAT(parse_error_message(unidir_segment("<cb type=\"pattern\" pins=\"out\">1 0 0 1</cb>")), ContainsSubstring("only driven at their start"));
@@ -420,14 +442,63 @@ TEST_CASE("cb_in_out_unidir_rr_graph", "[vpr][cb_in_out]") {
         CHECK(build_rr_graph_and_check(variant, 160, [] { check_ipin_fanin({0, 0, 0, 1}, {12, 12}); }).empty());
     }
     SECTION("Interposer cut") {
-        variant.cut = "<interposer_cut x=\"8\"/>";
+        variant.extra_layout = "<interposer_cut x=\"8\"/>";
         CHECK(build_rr_graph_and_check(variant, 160, [] { check_ipin_fanin({0, 0, 0, 1}, {12, 12}, /*cut_x=*/8); }).empty());
     }
     SECTION("Together with a fully populated segment of another length") {
         // Half of the 320 tracks are of each type
-        variant.segments += "<segment name=\"L2\" freq=\"1.0\" length=\"2\" type=\"unidir\" Rmetal=\"0\" Cmetal=\"0\">"
-                            "<mux name=\"0\"/><sb type=\"pattern\">1 1 1</sb><cb type=\"pattern\">1 1</cb></segment>";
-        CHECK(build_rr_graph_and_check(variant, 320, [] { check_ipin_fanin({0, 0, 0, 1}, {12, 12}); }).empty());
+        const std::string full_segment = "<segment name=\"L2\" freq=\"1.0\" length=\"2\" type=\"unidir\" Rmetal=\"0\" Cmetal=\"0\">"
+                                         "<mux name=\"0\"/><sb type=\"pattern\">1 1 1</sb><cb type=\"pattern\">1 1</cb></segment>";
+        std::vector<std::pair<RRNodeId, RRNodeId>> full_segment_connections;
+        variant.segments = unidir_segment(far_end_cbs) + full_segment;
+        CHECK(build_rr_graph_and_check(variant, 320, [&] {
+                  check_ipin_fanin({0, 0, 0, 1}, {12, 12});
+                  full_segment_connections = find_input_connections(/*iseg=*/1);
+              }).empty());
+        CHECK_FALSE(full_segment_connections.empty());
+
+        // The connections of the fully populated segment do not depend on the pattern of the other one.
+        // The nodes are the same in both graphs, so they can be compared directly.
+        variant.segments = unidir_segment("<cb type=\"pattern\">1 1 1 1</cb>") + full_segment;
+        CHECK(build_rr_graph_and_check(variant, 320, [&] { CHECK(find_input_connections(/*iseg=*/1) == full_segment_connections); }).empty());
+    }
+    SECTION("Two segments of the same length with different patterns") {
+        // Half of the 320 tracks are of each type
+        variant.segments = unidir_segment(far_end_cbs) + unidir_segment("<cb type=\"pattern\" pins=\"in\">1 0 1 0</cb>", "L4b");
+        CHECK(build_rr_graph_and_check(variant, 320, [] {
+                  check_ipin_fanin({0, 0, 0, 1}, {12, 12}, /*cut_x=*/-1, /*iseg=*/0);
+                  check_ipin_fanin({1, 0, 1, 0}, {12, 12}, /*cut_x=*/-1, /*iseg=*/1);
+              }).empty());
+    }
+    SECTION("No input taps") {
+        variant.segments = unidir_segment("<cb type=\"pattern\" pins=\"in\">0 0 0 0</cb>");
+        CHECK(build_rr_graph_and_check(variant, 160, [] { CHECK(find_input_connections(/*iseg=*/0).empty()); }).empty());
+    }
+    SECTION("EMPTY tile inside the device") {
+        variant.extra_layout = "<single type=\"EMPTY\" x=\"7\" y=\"7\" priority=\"200\"/>";
+        CHECK(build_rr_graph_and_check(variant, 160, [] { check_ipin_fanin({0, 0, 0, 1}, {12, 12}); }).empty());
+    }
+    SECTION("Wide tile at the device edge") {
+        // Only the pins on the right side of this tile have nodes
+        variant.clb_size = "width=\"2\" height=\"2\"";
+        variant.extra_layout = "<region type=\"clb\" startx=\"0\" endx=\"1\" starty=\"5\" endy=\"8\" priority=\"200\"/>";
+        CHECK(build_rr_graph_and_check(variant, 160, [] { check_ipin_fanin({0, 0, 0, 1}, {12, 12}); }).empty());
+    }
+    SECTION("Pins at several locations next to the same channel") {
+        // The clb.I pins are on both sides of the channel inside the tile, and at both heights of its left side
+        variant.segments = unidir_segment("<cb type=\"pattern\" pins=\"in\">1 0 1 1</cb>");
+        variant.clb_fc = "in_type=\"abs\" in_val=\"80\" out_type=\"frac\" out_val=\"0.25\"";
+        variant.pin_locations = "<pinlocations pattern=\"custom\">"
+                                "<loc side=\"top\" yoffset=\"0\">clb.I</loc><loc side=\"bottom\" yoffset=\"1\">clb.I</loc>"
+                                "<loc side=\"left\" yoffset=\"0\">clb.I</loc><loc side=\"left\" yoffset=\"1\">clb.I</loc>"
+                                "<loc side=\"right\" yoffset=\"0\">clb.O clb.cout clb.clk</loc><loc side=\"bottom\" yoffset=\"0\">clb.cin</loc>"
+                                "</pinlocations>";
+        auto check_no_duplicates = [] {
+            const std::vector<std::pair<RRNodeId, RRNodeId>> connections = find_input_connections(/*iseg=*/0);
+            CHECK_FALSE(connections.empty());
+            CHECK(std::adjacent_find(connections.begin(), connections.end()) == connections.end());
+        };
+        CHECK(build_rr_graph_and_check(variant, 160, check_no_duplicates).empty());
     }
 }
 
@@ -449,6 +520,11 @@ TEST_CASE("cb_in_out_unidir_output_connections", "[vpr][cb_in_out]") {
         REQUIRE(build_rr_graph_and_check(variant, 160, [&] { connections = find_output_connections(); }).empty());
         CHECK(connections == full_connections);
     }
+
+    // No output connections if the first entry is 0
+    variant.segments = unidir_segment("<cb type=\"pattern\" pins=\"out\">0 0 0 0</cb>");
+    REQUIRE(build_rr_graph_and_check(variant, 160, [&] { connections = find_output_connections(); }).empty());
+    CHECK(connections.empty());
 }
 
 TEST_CASE("cb_in_out_bidir_rr_graph", "[vpr][cb_in_out]") {
@@ -485,6 +561,10 @@ TEST_CASE("cb_in_out_tileable_rr_graph", "[vpr][cb_in_out]") {
     SECTION("A pattern shared by all pins is accepted") {
         variant.segments = unidir_segment("<cb type=\"pattern\">1 0 0 1</cb>");
         CHECK(build_rr_graph_and_check(variant, 160, [] {}).empty());
+    }
+    SECTION("An input pattern is accepted") {
+        variant.segments = unidir_segment("<cb type=\"pattern\" pins=\"in\">1 0 0 1</cb>");
+        CHECK(build_rr_graph_and_check(variant, 160, [] { CHECK_FALSE(find_input_connections(/*iseg=*/0).empty()); }).empty());
     }
 }
 
