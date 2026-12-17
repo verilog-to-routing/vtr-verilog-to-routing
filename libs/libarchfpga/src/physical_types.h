@@ -1571,18 +1571,8 @@ class t_pb_graph_node {
     /// Ex: clb[0][default]/lab[0][default]/fle[3][n1_lut6]/ble6[0][default]/lut6[0]
     std::string hierarchical_type_name() const;
 
-    /**
-     * @brief Input iterator over a pb graph subtree in depth-first pre-order.
-     *
-     * Visits each node before its children, with modes, child types, and
-     * instances in index order. This is the order of a recursive walk that
-     * handles a node and then recurses into
-     * child_pb_graph_nodes[mode][type][instance]. Uses an explicit stack to
-     * avoid deep recursion. The end of the walk compares equal to
-     * std::default_sentinel.
-     *
-     * @tparam Node  t_pb_graph_node, or const t_pb_graph_node for read-only walks.
-     */
+    /// @brief Depth-first pre-order walk of a pb graph subtree.
+    /// Children are visited in [mode][type][instance] index order. Ends at std::default_sentinel.
     template<typename Node>
     class PbGraphSubtreeIterator {
         // The template parameter only selects const or mutable access; this

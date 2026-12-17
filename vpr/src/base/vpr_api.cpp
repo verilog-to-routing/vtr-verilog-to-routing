@@ -1634,9 +1634,9 @@ void vpr_analysis(const RoutingNetlist& net_list,
         //Timing stats
         VTR_LOG("\n");
         generate_hold_timing_stats(/*prefix=*/"", *timing_info, *analysis_delay_calc,
-                                   vpr_setup.AnalysisOpts, net_list.is_flat(), blk_loc_registry);
+                                   vpr_setup.AnalysisOpts, blk_loc_registry);
         generate_setup_timing_stats(/*prefix=*/"", *timing_info, *analysis_delay_calc,
-                                    vpr_setup.AnalysisOpts, net_list.is_flat(), blk_loc_registry);
+                                    vpr_setup.AnalysisOpts, blk_loc_registry);
 
         //Write the post-synthesis netlist
         if (vpr_setup.AnalysisOpts.gen_post_synthesis_netlist) {

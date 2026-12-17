@@ -96,13 +96,13 @@ bool route(const RoutingNetlist& net_list,
 
     float high_effort_congestion_mode_iteration_threshold = router_opts.congested_routing_iteration_threshold_frac * router_opts.max_router_iterations;
 
-    /* Set delay of ignored signals to zero. Non-ignored net delays are set by
-     * update_net_delays_from_route_tree() inside timing_driven_route_net(),
-     * which is only called for non-ignored nets. */
-    for (auto net_id : net_list.nets()) {
-        if (net_list.net_is_ignored(net_id)) {
-            for (unsigned int ipin = 1; ipin < net_list.net_pins(net_id).size(); ++ipin) {
-                net_delay[net_id][ipin] = 0.;
+    // Set delay of ignored connections to zero. The delays of the other connections are set by
+    // update_net_delays_from_route_tree() inside timing_driven_route_net(), which routes only
+    // those.
+    for (RoutingNetId net_id : net_list.nets()) {
+        for (RoutingPinId pin_id : net_list.net_sinks(net_id)) {
+            if (net_list.pin_is_ignored(pin_id)) {
+                net_delay[net_id][net_list.pin_net_index(pin_id)] = 0.;
             }
         }
     }
@@ -314,7 +314,7 @@ bool route(const RoutingNetlist& net_list,
         VTR_ASSERT_SAFE(!router_opts.with_timing_analysis || check_net_delays(net_list, net_delay));
 
         if (itry == 1 && router_opts.with_timing_analysis) {
-            generate_route_timing_reports(router_opts, analysis_opts, *timing_info, *delay_calc, net_list.is_flat());
+            generate_route_timing_reports(router_opts, analysis_opts, *timing_info, *delay_calc);
         }
 
         float iter_cumm_time = iteration_timer.elapsed_sec();
