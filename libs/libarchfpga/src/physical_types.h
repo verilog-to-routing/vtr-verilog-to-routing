@@ -25,6 +25,7 @@
  * Authors: Jason Luu and Kenneth Kent
  */
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -484,11 +485,23 @@ enum class e_fc_value_type {
     ABSOLUTE    ///< Absolute Fc specification (i.e. absolute number of tracks)
 };
 
+/// Direction of the unidirectional wires that an output pin drives. INC wires go right/up, DEC wires go left/down.
+enum class e_fc_dir {
+    BOTH,     ///< Pairs of one INC and one DEC wire
+    INC,      ///< INC wires only
+    DEC,      ///< DEC wires only
+    ALTERNATE ///< Each pin drives one direction, alternating between the pins of a port along each side of the tile
+};
+
+/// Names of the e_fc_dir values, as used in the architecture file
+constexpr std::array<const char*, 4> FC_DIR_STRINGS = {{"both", "inc", "dec", "alternate"}};
+
 /// Describes the Fc specification for a set of pins and a segment
 struct t_fc_specification {
     e_fc_type fc_type;             ///< What type of Fc
     e_fc_value_type fc_value_type; ///< How to interpret the Fc value
     float fc_value;                ///< The Fc value
+    e_fc_dir dir = e_fc_dir::BOTH; ///< Direction of the wires driven by the pins (always BOTH for input pins)
     int seg_index;                 ///< The target segment index
     std::vector<int> pins;         ///< The block pins collectively effected by this Fc
 };
@@ -500,6 +513,7 @@ struct t_default_fc_spec {
     float in_value;                 ///< Input Fc value
     e_fc_value_type out_value_type; ///< Type of the output value (frac or abs)
     float out_value;                ///< Output Fc value
+    e_fc_dir out_dir;               ///< Direction of the wires driven by output pins
 };
 
 /// @brief Types of switch block connectivity patterns.

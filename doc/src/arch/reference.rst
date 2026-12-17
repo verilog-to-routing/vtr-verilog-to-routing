@@ -821,7 +821,7 @@ The tags within the ``<device>`` tag are:
     Content inside this tag is only used when VPR is in global routing mode.
     The contents of this tag are described in :ref:`global_routing_info`.
 
-.. arch:tag:: <default_fc in_type="{frac|abs}" in_val="{int|float}" out_type="{frac|abs}" out_val="{int|float}"/>
+.. arch:tag:: <default_fc in_type="{frac|abs}" in_val="{int|float}" out_type="{frac|abs}" out_val="{int|float}" out_dir="{both|inc|dec|alternate}"/>
 
     This defines the default Fc specification, if it is not specified within a ``<fc>`` tag inside a top-level complex block.
     The attributes have the same meaning as the :ref:`\<fc\> tag attributes <arch_fc>`.
@@ -1250,7 +1250,7 @@ The following tags are common to all ``<tile>`` tags:
                         <direct from="MLAB_TILE.CX" to="MLAB_SITE.BX"/>
 
 
-    .. arch:tag:: <fc in_type="{frac|abs}" in_val="{int|float}" out_type="{frac|abs}" out_val="{int|float}">
+    .. arch:tag:: <fc in_type="{frac|abs}" in_val="{int|float}" out_type="{frac|abs}" out_val="{int|float}" out_dir="{both|inc|dec|alternate}">
 
         :req_param in_type:
             Indicates how the :math:`F_c` values for input pins should be interpreted.
@@ -1272,6 +1272,19 @@ The following tags are common to all ``<tile>`` tags:
         :req_param out_val:
             Fraction or absolute number of wires/segments to which each output pin connects.
 
+        :opt_param out_dir:
+            Direction of the unidirectional wires that each output pin drives (see :ref:`below <arch_fc_out_dir>`).
+
+            ``both``: Wires in both directions, in pairs of one increasing and one decreasing wire.
+
+            ``inc``: Only increasing wires, which go right (horizontal channels) or up (vertical channels).
+
+            ``dec``: Only decreasing wires, which go left (horizontal channels) or down (vertical channels).
+
+            ``alternate``: Each pin drives wires in one direction, and the pins of a port alternate between the two directions.
+
+            **Default:** ``both``
+
 
         Sets the number of tracks/wires to which each logic block pin connects in each channel bordering the pin.
 
@@ -1282,7 +1295,7 @@ The following tags are common to all ``<tile>`` tags:
 
         .. note:: If ``<fc>`` is not specified for a complex block, the architecture's ``<default_fc>`` is used.
 
-        .. note:: For unidirection routing architectures absolute :math:`F_c` values must be a multiple of 2.
+        .. note:: For unidirection routing architectures absolute :math:`F_c` values must be a multiple of 2, except for output pins that drive wires in a single direction (``out_dir`` other than ``both``), where any whole number from 1 is valid.
 
         **Example:**
 
@@ -1298,11 +1311,39 @@ The following tags are common to all ``<tile>`` tags:
 
         * output pin connects to 25 L4 tracks and 25 L16 tracks.
 
+        .. _arch_fc_out_dir:
+
+        **Output Pin Direction:**
+
+        ``out_dir`` (and ``dir`` of ``<fc_override>``) selects the direction of the wires that output pins drive in unidirectional routing architectures.
+        The direction is relative to the device, not to the side of the block: a pin on the top side with ``inc`` drives wires going right, and a pin on the right side with ``inc`` drives wires going up.
+
+        The :math:`F_c` value is always the total number of wires per pin. With :math:`T` tracks of a segment type in the channel (half in each direction):
+
+        +--------------+--------------------------------------------------+------------------------------------------------------------------------------+
+        |              | ``both``                                         | ``inc``, ``dec``, ``alternate``                                              |
+        +==============+==================================================+==============================================================================+
+        | ``abs``      | Half in each direction. Must be a multiple of 2. | All in the pin's direction. Any whole number from 1.                         |
+        +--------------+--------------------------------------------------+------------------------------------------------------------------------------+
+        | ``frac``     | Fraction of :math:`T`, half in each direction    | Fraction of :math:`T`, all in the pin's direction. Values above 0.5 act as   |
+        |              |                                                  | 0.5.                                                                         |
+        +--------------+--------------------------------------------------+------------------------------------------------------------------------------+
+        | Maximum      | :math:`T`                                        | :math:`T/2`                                                                  |
+        +--------------+--------------------------------------------------+------------------------------------------------------------------------------+
+
+        An output pin can only drive wires that start next to it, about :math:`T/(2L)` per direction for wires of length :math:`L`. Larger requests are clipped; VPR prints a warning if this happens to pins that drive a single direction.
+
+        With ``alternate``, the pins that a port has on each side of the block are ordered by position along the side, then by capacity instance, then by bit index, and the directions alternate in that order.
+        The position is ordered by height offset and then width offset on the top and bottom sides, and by width offset and then height offset on the right and left sides.
+        The top and right sides start with an increasing wire, and the bottom and left sides with a decreasing one.
+        Each port and each side has its own sequence, so a pin that is placed on several sides can drive a different direction on each of them.
+
+        .. note:: Options other than ``both`` are not supported for bidirectional segments or tileable routing resource graphs. The direction is ignored for segments along the z axis.
 
 
         **Overriding Values:**
 
-        .. arch:tag:: <fc_override fc_type="{frac|abs}" fc_val="{int|float}", port_name="{string}" segment_name="{string}">
+        .. arch:tag:: <fc_override fc_type="{frac|abs}" fc_val="{int|float}", port_name="{string}" segment_name="{string}" dir="{both|inc|dec|alternate}">
 
             Allows :math:`F_c` values to be overridden on a port or wire/segment type basis.
 
@@ -1323,6 +1364,12 @@ The following tags are common to all ``<tile>`` tags:
             :opt_param segment_name:
                 The name of the segment (defined under ``<segmentlist>``) to which this override applies.
                 If left unspecified this override applies to all segments.
+
+            :opt_param dir:
+                Direction of the wires driven by output pins, with the same values as ``out_dir`` of ``<fc>``.
+                It can not be specified if ``port_name`` is an input port. If only ``segment_name`` is specified, it applies to the output ports.
+
+                **Default:** the ``out_dir`` of the enclosing ``<fc>``
 
             .. note:: At least one of ``port_name`` or ``segment_name`` must be specified.
 

@@ -1,6 +1,9 @@
 
 #include "rr_graph_opin_chan_edges.h"
 
+#include <algorithm>
+#include <string>
+
 #include "rr_graph2.h"
 #include "rr_graph_chan_seg_details.h"
 #include "rr_graph_sg.h"
@@ -14,6 +17,37 @@
 
 #include "globals.h"
 #include "physical_types_util.h"
+#include "vtr_log.h"
+
+/// @brief Direction (BOTH, INC or DEC) of the wires driven by each output pin of a tile type, at each location of the pin.
+///        [0..num_pins-1][0..num_segments-1][0..width-1][0..height-1][0..3]
+typedef vtr::NdMatrix<e_fc_dir, 5> t_opin_dirs;
+
+/// @brief Single-direction output pins whose Fc was clipped, collected to report them in one warning.
+struct t_clipped_opins {
+    int num_clipped = 0;       ///< Number of clipped pins, counted once per tile side and segment type
+    std::string first_pin;     ///< Name of the first clipped pin (including its tile type and port)
+    std::string first_segment; ///< Name of the segment type for which the first pin was clipped
+};
+
+/**
+ * @brief Assigns a direction to each output pin of a tile type, as used by ports with e_fc_dir::ALTERNATE.
+ *
+ * INC and DEC alternate between the pins that a port has on a side of the tile, separately for each side. The pins
+ * are ordered by their position along the side, then by capacity instance, then by bit index. Opposite sides start
+ * with different directions, since they drive the same channel in neighbouring tiles.
+ *
+ * @return [0..num_pins-1][0..width-1][0..height-1][0..3] -> INC or DEC (BOTH where there is no output pin)
+ */
+static vtr::NdMatrix<e_fc_dir, 4> get_alternate_opin_dirs(const t_physical_tile_type& type);
+
+/**
+ * @brief Resolves the direction of the wires driven by each output pin of each tile type.
+ *
+ * @return One entry per tile type, left empty for types whose output pins all use e_fc_dir::BOTH.
+ */
+static std::vector<t_opin_dirs> alloc_and_load_opin_dirs(const std::vector<t_physical_tile_type>& types,
+                                                         size_t num_seg_types);
 
 static void build_bidir_rr_opins(RRGraphBuilder& rr_graph_builder,
                                  const RRGraphView& rr_graph,
@@ -42,10 +76,12 @@ static void build_unidir_rr_opins(RRGraphBuilder& rr_graph_builder,
                                   const t_chan_width& nodes_per_chan,
                                   const t_chan_details& chan_details_x,
                                   const t_chan_details& chan_details_y,
-                                  vtr::NdMatrix<int, 3>& Fc_xofs,
-                                  vtr::NdMatrix<int, 3>& Fc_yofs,
+                                  vtr::NdMatrix<int, 4>& Fc_xofs,
+                                  vtr::NdMatrix<int, 4>& Fc_yofs,
                                   t_rr_edge_info_set& created_rr_edges,
                                   bool* Fc_clipped,
+                                  const std::vector<t_opin_dirs>& opin_dirs,
+                                  t_clipped_opins& clipped_opins,
                                   const t_unified_to_parallel_seg_index& seg_index_map,
                                   const std::vector<t_direct_inf>& directs,
                                   const std::vector<t_clb_to_clb_directs>& clb_to_clb_directs,
@@ -72,20 +108,23 @@ static int get_bidir_opin_connections(RRGraphBuilder& rr_graph_builder,
 /**
  * @brief Creates unidirectional OPIN-->CHAN edges for a given segment type.
  *
- * Connects an OPIN node to nearby routing tracks (INC/DEC muxes) based on Fc.
- * Uses @p Fc_ofs to stagger connections and may clip Fc if not enough muxes exist
+ * Connects an OPIN node to nearby routing tracks (INC/DEC muxes) based on Fc. Depending on
+ * @p dir, the tracks are pairs of one INC and one DEC track, or all go in the same direction.
+ * Uses @p Fc_ofs (one counter per direction) to stagger connections and may clip Fc if not
+ * enough muxes exist
  */
 static int get_unidir_opin_connections(RRGraphBuilder& rr_graph_builder,
                                        int layer,
                                        int chan,
                                        int seg,
                                        int Fc,
+                                       e_fc_dir dir,
                                        int seg_type_index,
                                        e_rr_type chan_type,
                                        const t_chan_seg_details* seg_details,
                                        RRNodeId from_rr_node,
                                        t_rr_edge_info_set& rr_edges_to_create,
-                                       vtr::NdMatrix<int, 3>& Fc_ofs,
+                                       vtr::NdMatrix<int, 4>& Fc_ofs,
                                        int max_len,
                                        const t_chan_width& nodes_per_chan,
                                        bool* Fc_clipped);
@@ -112,6 +151,86 @@ static int get_opin_direct_connections(RRGraphBuilder& rr_graph_builder,
 static RRNodeId pick_best_direct_connect_target_rr_node(const RRGraphView& rr_graph,
                                                         RRNodeId from_rr,
                                                         const std::vector<RRNodeId>& candidate_rr_nodes);
+
+static vtr::NdMatrix<e_fc_dir, 4> get_alternate_opin_dirs(const t_physical_tile_type& type) {
+    vtr::NdMatrix<e_fc_dir, 4> dirs({size_t(type.num_pins), size_t(type.width), size_t(type.height), NUM_2D_SIDES}, e_fc_dir::BOTH);
+
+    for (const t_sub_tile& sub_tile : type.sub_tiles) {
+        const int num_instances = sub_tile.capacity.total();
+        const int pins_per_instance = sub_tile.num_phy_pins / num_instances;
+
+        for (const t_physical_tile_port& port : sub_tile.ports) {
+            if (port.type != OUT_PORT) {
+                continue;
+            }
+
+            // Pins of the port, ordered by capacity instance and then by bit index
+            std::vector<int> port_pins;
+            for (int instance = 0; instance < num_instances; ++instance) {
+                for (int bit = 0; bit < port.num_pins; ++bit) {
+                    int sub_tile_pin = instance * pins_per_instance + port.absolute_first_pin_index + bit;
+                    port_pins.push_back(sub_tile.sub_tile_to_tile_pin_indices[sub_tile_pin]);
+                }
+            }
+
+            for (e_side side : TOTAL_2D_SIDES) {
+                e_fc_dir next_dir = (side == TOP || side == RIGHT) ? e_fc_dir::INC : e_fc_dir::DEC;
+
+                // Walk along the side: the inner loop follows x for the top and bottom, and y for the right and left
+                const bool along_x = (side == TOP || side == BOTTOM);
+                const int outer_size = along_x ? type.height : type.width;
+                const int inner_size = along_x ? type.width : type.height;
+                for (int outer = 0; outer < outer_size; ++outer) {
+                    for (int inner = 0; inner < inner_size; ++inner) {
+                        const int width_offset = along_x ? inner : outer;
+                        const int height_offset = along_x ? outer : inner;
+
+                        for (int pin : port_pins) {
+                            if (type.pinloc[width_offset][height_offset][side][pin]) {
+                                dirs[pin][width_offset][height_offset][side] = next_dir;
+                                next_dir = (next_dir == e_fc_dir::INC) ? e_fc_dir::DEC : e_fc_dir::INC;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return dirs;
+}
+
+static std::vector<t_opin_dirs> alloc_and_load_opin_dirs(const std::vector<t_physical_tile_type>& types,
+                                                         size_t num_seg_types) {
+    std::vector<t_opin_dirs> opin_dirs(types.size());
+
+    for (const t_physical_tile_type& type : types) {
+        if (std::ranges::all_of(type.fc_specs, [](const t_fc_specification& fc_spec) noexcept { return fc_spec.dir == e_fc_dir::BOTH; })) {
+            continue;
+        }
+
+        const vtr::NdMatrix<e_fc_dir, 4> alternate_dirs = get_alternate_opin_dirs(type);
+
+        t_opin_dirs& type_dirs = opin_dirs[type.index];
+        type_dirs.resize({size_t(type.num_pins), num_seg_types, size_t(type.width), size_t(type.height), NUM_2D_SIDES}, e_fc_dir::BOTH);
+
+        for (const t_fc_specification& fc_spec : type.fc_specs) {
+            for (int pin : fc_spec.pins) {
+                for (int width_offset = 0; width_offset < type.width; ++width_offset) {
+                    for (int height_offset = 0; height_offset < type.height; ++height_offset) {
+                        for (e_side side : TOTAL_2D_SIDES) {
+                            type_dirs[pin][fc_spec.seg_index][width_offset][height_offset][side] = (fc_spec.dir == e_fc_dir::ALTERNATE)
+                                                                                                       ? alternate_dirs[pin][width_offset][height_offset][side]
+                                                                                                       : fc_spec.dir;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return opin_dirs;
+}
 
 static void build_bidir_rr_opins(RRGraphBuilder& rr_graph_builder,
                                  const RRGraphView& rr_graph,
@@ -187,10 +306,12 @@ static void build_unidir_rr_opins(RRGraphBuilder& rr_graph_builder,
                                   const t_chan_width& nodes_per_chan,
                                   const t_chan_details& chan_details_x,
                                   const t_chan_details& chan_details_y,
-                                  vtr::NdMatrix<int, 3>& Fc_xofs,
-                                  vtr::NdMatrix<int, 3>& Fc_yofs,
+                                  vtr::NdMatrix<int, 4>& Fc_xofs,
+                                  vtr::NdMatrix<int, 4>& Fc_yofs,
                                   t_rr_edge_info_set& rr_edges_to_create,
                                   bool* Fc_clipped,
+                                  const std::vector<t_opin_dirs>& opin_dirs,
+                                  t_clipped_opins& clipped_opins,
                                   const t_unified_to_parallel_seg_index& seg_index_map,
                                   const std::vector<t_direct_inf>& directs,
                                   const std::vector<t_clb_to_clb_directs>& clb_to_clb_directs,
@@ -243,7 +364,7 @@ static void build_unidir_rr_opins(RRGraphBuilder& rr_graph_builder,
                 continue;
             }
 
-            vtr::NdMatrix<int, 3>& Fc_ofs = (vert ? Fc_xofs : Fc_yofs);
+            vtr::NdMatrix<int, 4>& Fc_ofs = (vert ? Fc_xofs : Fc_yofs);
             if (false == pos_dir) {
                 --chan;
             }
@@ -268,12 +389,16 @@ static void build_unidir_rr_opins(RRGraphBuilder& rr_graph_builder,
                 continue;
             }
 
+            // Direction of the wires that the pin drives from this side of the tile
+            const t_opin_dirs& type_opin_dirs = opin_dirs[type->index];
+            e_fc_dir dir = type_opin_dirs.empty() ? e_fc_dir::BOTH : type_opin_dirs[pin_index][iseg][width_offset][height_offset][side];
+
             // Get the list of opin to mux connections for that chan seg.
             bool clipped;
 
             // Check the pin physical layer and connect it to the same layer if necessary
             rr_edge_count += get_unidir_opin_connections(rr_graph_builder, layer, chan, seg,
-                                                         seg_type_Fc, seg_index, chan_type, seg_details,
+                                                         seg_type_Fc, dir, seg_index, chan_type, seg_details,
                                                          opin_node_index,
                                                          rr_edges_to_create,
                                                          Fc_ofs, max_len, nodes_per_chan,
@@ -281,6 +406,14 @@ static void build_unidir_rr_opins(RRGraphBuilder& rr_graph_builder,
 
             if (clipped) {
                 *Fc_clipped = true;
+
+                if (dir != e_fc_dir::BOTH) {
+                    if (clipped_opins.num_clipped == 0) {
+                        clipped_opins.first_pin = block_type_pin_index_to_name(type, pin_index, /*is_flat=*/false);
+                        clipped_opins.first_segment = rr_graph.rr_segments(RRSegmentId(iseg)).name;
+                    }
+                    ++clipped_opins.num_clipped;
+                }
             }
         }
 
@@ -377,19 +510,17 @@ int get_unidir_opin_connections(RRGraphBuilder& rr_graph_builder,
                                 int chan,
                                 int seg,
                                 int Fc,
+                                e_fc_dir dir,
                                 int seg_type_index,
                                 e_rr_type chan_type,
                                 const t_chan_seg_details* seg_details,
                                 RRNodeId from_rr_node,
                                 t_rr_edge_info_set& rr_edges_to_create,
-                                vtr::NdMatrix<int, 3>& Fc_ofs,
+                                vtr::NdMatrix<int, 4>& Fc_ofs,
                                 int max_len,
                                 const t_chan_width& nodes_per_chan,
                                 bool* Fc_clipped) {
     *Fc_clipped = false;
-
-    // Fc is assigned in pairs so check it is even.
-    VTR_ASSERT(Fc % 2 == 0);
 
     // get_rr_node_indices needs x and y coords.
     int x = (e_rr_type::CHANX == chan_type) ? seg : chan;
@@ -412,6 +543,44 @@ int get_unidir_opin_connections(RRGraphBuilder& rr_graph_builder,
                      Direction::DEC, max_chan_width, true, dec_muxes, &num_dec_muxes, &dummy,
                      chan_interposer_cuts);
 
+    // One round-robin counter per direction
+    int& inc_ofs = Fc_ofs[chan][seg][seg_type_index][size_t(Direction::INC)];
+    int& dec_ofs = Fc_ofs[chan][seg][seg_type_index][size_t(Direction::DEC)];
+
+    int num_edges = 0;
+
+    if (dir != e_fc_dir::BOTH) {
+        // All the connections are to wires of a single direction, so only use its muxes and counter.
+        VTR_ASSERT(dir == e_fc_dir::INC || dir == e_fc_dir::DEC);
+        const std::vector<int>& muxes = (dir == e_fc_dir::INC) ? inc_muxes : dec_muxes;
+        const int num_muxes = (dir == e_fc_dir::INC) ? num_inc_muxes : num_dec_muxes;
+        int& ofs = (dir == e_fc_dir::INC) ? inc_ofs : dec_ofs;
+
+        // Clip Fc to the number of muxes.
+        if (Fc > num_muxes) {
+            *Fc_clipped = true;
+            Fc = num_muxes;
+        }
+
+        for (int iconn = 0; iconn < Fc; ++iconn) {
+            int track = muxes[ofs % num_muxes];
+            ++ofs;
+
+            RRNodeId inode_index = rr_graph_builder.node_lookup().find_node(layer, x, y, chan_type, track);
+            if (!inode_index) {
+                continue;
+            }
+
+            rr_edges_to_create.emplace_back(from_rr_node, inode_index, seg_details[track].arch_opin_switch(), false);
+            ++num_edges;
+        }
+
+        return num_edges;
+    }
+
+    // Fc is assigned in pairs so check it is even.
+    VTR_ASSERT(Fc % 2 == 0);
+
     // Clip Fc to the number of muxes.
     if ((Fc / 2 > num_inc_muxes) || (Fc / 2 > num_dec_muxes)) {
         *Fc_clipped = true;
@@ -419,12 +588,12 @@ int get_unidir_opin_connections(RRGraphBuilder& rr_graph_builder,
     }
 
     // Assign tracks to meet Fc demand
-    int num_edges = 0;
     for (int iconn = 0; iconn < (Fc / 2); ++iconn) {
         // Figure of the next mux to use for the 'inc' and 'dec' connections
-        int inc_mux = Fc_ofs[chan][seg][seg_type_index] % num_inc_muxes;
-        int dec_mux = Fc_ofs[chan][seg][seg_type_index] % num_dec_muxes;
-        ++Fc_ofs[chan][seg][seg_type_index];
+        int inc_mux = inc_ofs % num_inc_muxes;
+        int dec_mux = dec_ofs % num_dec_muxes;
+        ++inc_ofs;
+        ++dec_ofs;
 
         // Figure out the track it corresponds to.
         int inc_track = inc_muxes[inc_mux];
@@ -692,10 +861,13 @@ void add_opin_chan_edges(RRGraphBuilder& rr_graph_builder,
 
     // These are data structures used by the unidir opin mapping. They are used
     // to spread connections evenly for each segment type among the available
-    // wire start points
-    // [0..grid.height()-2][0..grid.width()-2][0..num_seg_types_x/y-1]
-    vtr::NdMatrix<int, 3> Fc_xofs({grid.height() - 1, grid.width() - 1, num_seg_types_x}, 0);
-    vtr::NdMatrix<int, 3> Fc_yofs({grid.width() - 1, grid.height() - 1, num_seg_types_y}, 0);
+    // wire start points, separately for INC and DEC wires
+    // [0..grid.height()-2][0..grid.width()-2][0..num_seg_types_x/y-1][0..1 (Direction::INC/DEC)]
+    vtr::NdMatrix<int, 4> Fc_xofs({grid.height() - 1, grid.width() - 1, num_seg_types_x, 2}, 0);
+    vtr::NdMatrix<int, 4> Fc_yofs({grid.width() - 1, grid.height() - 1, num_seg_types_y, 2}, 0);
+
+    const std::vector<t_opin_dirs> opin_dirs = alloc_and_load_opin_dirs(g_vpr_ctx.device().physical_tile_types, num_seg_types);
+    t_clipped_opins clipped_opins;
 
     vtr::NdMatrix<int, 3> Fc_zofs({grid.width(), grid.height(), num_seg_types_y}, 0);
 
@@ -714,7 +886,7 @@ void add_opin_chan_edges(RRGraphBuilder& rr_graph_builder,
                         bool clipped;
                         build_unidir_rr_opins(rr_graph_builder, rr_graph, layer, i, j, side, grid, Fc_out, chan_width,
                                               chan_details_x, chan_details_y, Fc_xofs, Fc_yofs,
-                                              rr_edges_to_create, &clipped, seg_index_map,
+                                              rr_edges_to_create, &clipped, opin_dirs, clipped_opins, seg_index_map,
                                               directs, clb_to_clb_directs, num_seg_types,
                                               rr_edges_before_directs);
                         if (clipped) {
@@ -756,5 +928,11 @@ void add_opin_chan_edges(RRGraphBuilder& rr_graph_builder,
         }
 
         Fc_zofs.fill(0);
+    }
+
+    if (clipped_opins.num_clipped > 0) {
+        VTR_LOG_WARN("Fc was clipped for %d single-direction output pins (counted per tile side and segment type), since fewer wires start next to them in their direction. "
+                     "The first one is pin '%s' with segment '%s'.\n",
+                     clipped_opins.num_clipped, clipped_opins.first_pin.c_str(), clipped_opins.first_segment.c_str());
     }
 }

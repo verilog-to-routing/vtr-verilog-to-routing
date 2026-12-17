@@ -37,6 +37,7 @@
  */
 #include <cstring>
 #include <map>
+#include <optional>
 #include <string>
 #include <sstream>
 #include <algorithm>
@@ -83,6 +84,7 @@ struct t_fc_override {
     std::string seg_name;
     e_fc_value_type fc_value_type;
     float fc_value;
+    std::optional<e_fc_dir> dir; ///< Not set if the override does not specify a direction
 };
 
 struct t_pin_counts {
@@ -305,6 +307,9 @@ static void process_switch_block_locations(pugi::xml_node switchblock_locations,
                                            const pugiutil::loc_data& loc_data);
 
 static e_fc_value_type string_to_fc_value_type(std::string_view str, pugi::xml_node node, const pugiutil::loc_data& loc_data);
+
+/// Converts the value of an `out_dir` (<fc>, <default_fc>) or `dir` (<fc_override>) attribute to e_fc_dir
+static e_fc_dir string_to_fc_dir(const std::string& str, pugi::xml_node node, const pugiutil::loc_data& loc_data);
 
 /// Takes in node pointing to <chan_width_distr> and loads all the child type objects.
 static void process_chan_width_distr(pugi::xml_node node,
@@ -2082,6 +2087,9 @@ static void process_fc_values(pugi::xml_node node, t_default_fc_spec& spec, cons
 
     auto out_val_attrib = get_attribute(node, "out_val", loc_data);
     spec.out_value = vtr::atof(out_val_attrib.value());
+
+    auto out_dir_attrib = get_attribute(node, "out_dir", loc_data, ReqOpt::OPTIONAL);
+    spec.out_dir = string_to_fc_dir(out_dir_attrib.as_string("both"), node, loc_data);
 }
 
 static void process_fc(pugi::xml_node node,
@@ -2133,6 +2141,7 @@ static void process_fc(pugi::xml_node node,
                     fc_spec.fc_type = e_fc_type::OUT;
                     fc_spec.fc_value_type = def_fc_spec.out_value_type;
                     fc_spec.fc_value = def_fc_spec.out_value;
+                    fc_spec.dir = def_fc_spec.out_dir;
                 }
 
                 // Apply any matching overrides
@@ -2173,8 +2182,30 @@ static void process_fc(pugi::xml_node node,
                         fc_spec.fc_value_type = fc_override.fc_value_type;
                         fc_spec.fc_value = fc_override.fc_value;
 
+                        if (port.type == OUT_PORT) {
+                            // An override that does not specify a direction inherits the one of its <fc>
+                            fc_spec.dir = fc_override.dir.value_or(def_fc_spec.out_dir);
+                        } else if (fc_override.dir && !fc_override.port_name.empty()) {
+                            // Segment-only overrides may specify a direction: it only applies to output ports
+                            archfpga_throw(loc_data.filename_c_str(), loc_data.line(node),
+                                           vtr::string_fmt("<fc_override> of input port '%s' can not specify 'dir': it only applies to output ports\n",
+                                                           port.name)
+                                               .c_str());
+                        }
+
                         default_overriden = true;
                     }
+                }
+
+                // Bidirectional wires have no INC/DEC direction to choose from. The direction is ignored for
+                // segments along z, which do not come in INC/DEC pairs.
+                if (fc_spec.dir != e_fc_dir::BOTH && fc_spec.fc_value != 0
+                    && segments[iseg].directionality == BI_DIRECTIONAL
+                    && segments[iseg].parallel_axis != e_parallel_axis::Z_AXIS) {
+                    archfpga_throw(loc_data.filename_c_str(), loc_data.line(node),
+                                   vtr::string_fmt("The Fc direction of output port '%s' must be 'both' for bidirectional segment '%s'\n",
+                                                   port.name, segments[iseg].name.c_str())
+                                       .c_str());
                 }
 
                 // Add all the pins from this port
@@ -2221,6 +2252,8 @@ static t_fc_override process_fc_override(pugi::xml_node node, const pugiutil::lo
         } else if (attribute_name == "fc_val") {
             fc_override.fc_value = vtr::atof(attrib.value());
             seen_fc_value = true;
+        } else if (attribute_name == "dir") {
+            fc_override.dir = string_to_fc_dir(attrib.value(), node, loc_data);
         } else {
             archfpga_throw(loc_data.filename_c_str(), loc_data.line(node),
                            vtr::string_fmt("Unexpected attribute '%s'", attribute_name).c_str());
@@ -2258,6 +2291,25 @@ static e_fc_value_type string_to_fc_value_type(std::string_view str, pugi::xml_n
     }
 
     return fc_value_type;
+}
+
+static e_fc_dir string_to_fc_dir(const std::string& str, pugi::xml_node node, const pugiutil::loc_data& loc_data) {
+    e_fc_dir fc_dir = e_fc_dir::BOTH;
+
+    if (str == "both") {
+        fc_dir = e_fc_dir::BOTH;
+    } else if (str == "inc") {
+        fc_dir = e_fc_dir::INC;
+    } else if (str == "dec") {
+        fc_dir = e_fc_dir::DEC;
+    } else if (str == "alternate") {
+        fc_dir = e_fc_dir::ALTERNATE;
+    } else {
+        archfpga_throw(loc_data.filename_c_str(), loc_data.line(node),
+                       vtr::string_fmt("Invalid Fc direction '%s'. Must be 'both', 'inc', 'dec' or 'alternate'.\n", str.c_str()).c_str());
+    }
+
+    return fc_dir;
 }
 
 static void process_switch_block_locations(pugi::xml_node switchblock_locations,
@@ -3099,7 +3151,7 @@ static void process_device(pugi::xml_node node,
     cur = get_single_child(node, "default_fc", loc_data, ReqOpt::OPTIONAL);
     if (cur) {
         arch_def_fc.specified = true;
-        expect_only_attributes(cur, {"in_type", "in_val", "out_type", "out_val"}, loc_data);
+        expect_only_attributes(cur, {"in_type", "in_val", "out_type", "out_val", "out_dir"}, loc_data);
         process_fc_values(cur, arch_def_fc, loc_data);
     } else {
         arch_def_fc.specified = false;
