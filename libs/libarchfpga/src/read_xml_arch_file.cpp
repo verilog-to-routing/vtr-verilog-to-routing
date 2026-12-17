@@ -2108,6 +2108,17 @@ static void process_fc(pugi::xml_node node,
         // Load any <fc_override/> tags
         for (auto child_node : node.children()) {
             t_fc_override fc_override = process_fc_override(child_node, loc_data);
+
+            // Only output ports have a direction. Overrides without a port name may still specify one,
+            // which is ignored for input ports.
+            for (const t_physical_tile_port& port : sub_tile.ports) {
+                if (fc_override.dir && port.type == IN_PORT && fc_override.port_name == port.name) {
+                    archfpga_throw(loc_data.filename_c_str(), loc_data.line(child_node),
+                                   "<fc_override> of input port '%s' can not specify 'dir': it only applies to output ports\n",
+                                   port.name);
+                }
+            }
+
             fc_overrides.push_back(fc_override);
         }
     } else {
@@ -2185,12 +2196,6 @@ static void process_fc(pugi::xml_node node,
                         if (port.type == OUT_PORT) {
                             // An override that does not specify a direction inherits the one of its <fc>
                             fc_spec.dir = fc_override.dir.value_or(def_fc_spec.out_dir);
-                        } else if (fc_override.dir && !fc_override.port_name.empty()) {
-                            // Segment-only overrides may specify a direction: it only applies to output ports
-                            archfpga_throw(loc_data.filename_c_str(), loc_data.line(node),
-                                           vtr::string_fmt("<fc_override> of input port '%s' can not specify 'dir': it only applies to output ports\n",
-                                                           port.name)
-                                               .c_str());
                         }
 
                         default_overriden = true;
@@ -2203,9 +2208,8 @@ static void process_fc(pugi::xml_node node,
                     && segments[iseg].directionality == BI_DIRECTIONAL
                     && segments[iseg].parallel_axis != e_parallel_axis::Z_AXIS) {
                     archfpga_throw(loc_data.filename_c_str(), loc_data.line(node),
-                                   vtr::string_fmt("The Fc direction of output port '%s' must be 'both' for bidirectional segment '%s'\n",
-                                                   port.name, segments[iseg].name.c_str())
-                                       .c_str());
+                                   "The Fc direction of output port '%s' of tile '%s' must be 'both' for bidirectional segment '%s'\n",
+                                   port.name, physical_tile_type->name.c_str(), segments[iseg].name.c_str());
                 }
 
                 // Add all the pins from this port
@@ -2306,7 +2310,7 @@ static e_fc_dir string_to_fc_dir(const std::string& str, pugi::xml_node node, co
         fc_dir = e_fc_dir::ALTERNATE;
     } else {
         archfpga_throw(loc_data.filename_c_str(), loc_data.line(node),
-                       vtr::string_fmt("Invalid Fc direction '%s'. Must be 'both', 'inc', 'dec' or 'alternate'.\n", str.c_str()).c_str());
+                       "Invalid Fc direction '%s'. Must be 'both', 'inc', 'dec' or 'alternate'.\n", str.c_str());
     }
 
     return fc_dir;
