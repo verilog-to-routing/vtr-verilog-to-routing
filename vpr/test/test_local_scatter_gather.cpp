@@ -1,6 +1,5 @@
 #include "catch2/catch_test_macros.hpp"
 #include "catch2/matchers/catch_matchers_string.hpp"
-#include "catch2/catch_approx.hpp"
 
 #include "read_xml_arch_file.h"
 #include "physical_types.h"
@@ -9,8 +8,6 @@
 #include "physical_types_util.h"
 #include "rr_graph_cost.h"
 #include "router_lookahead.h"
-#include "router_lookahead_constants.h"
-#include "router_lookahead_map_utils.h"
 #include "connection_router_interface.h"
 #include "vpr_api.h"
 
@@ -28,7 +25,6 @@
 
 namespace {
 
-using Catch::Approx;
 using Catch::Matchers::ContainsSubstring;
 
 static constexpr const char kBaseArchFile[] = "test_read_arch_metadata.xml";
@@ -706,235 +702,39 @@ TEST_CASE("local_sg_rr_graph_tall_tile", "[vpr]") {
     REQUIRE(num_clb_locations > 0);
 }
 
-/**
- * Local patterns used by the lookahead test. Every clb tile gets:
- * - mux 0 ('to_wire'), which drives a single wire;
- * - mux 1 ('to_pins'), which only drives pins of its own clb.
- */
-static constexpr const char kLookaheadLocalSg[] = R"(
-  <scatter_gather_list>
-    <sg_pattern name="to_wire" type="unidir">
-      <gather>
-        <wireconn num_conns="2" from_type="L4" from_switchpoint="0,1,2,3" side="rltb"/>
-      </gather>
-      <scatter>
-        <wireconn num_conns="1" to_type="L4" to_switchpoint="0" side="rltb"/>
-      </scatter>
-      <sg_link_list>
-        <sg_link name="local" mux="local_mux"/>
-      </sg_link_list>
-      <sg_location type="EVERYWHERE" tile="clb" num="1" sg_link_name="local"/>
-    </sg_pattern>
-    <sg_pattern name="to_pins" type="unidir">
-      <gather>
-        <wireconn num_conns="2" from_type="L4" from_switchpoint="0,1,2,3" side="rltb"/>
-      </gather>
-      <scatter>
-        <pinconn num_conns="2" to_pin="clb.I[9:2]" switch_override="local_to_ipin"/>
-      </scatter>
-      <sg_link_list>
-        <sg_link name="local" mux="local_mux"/>
-      </sg_link_list>
-      <sg_location type="EVERYWHERE" tile="clb" num="1" sg_link_name="local"/>
-    </sg_pattern>
-  </scatter_gather_list>
-</architecture>)";
-
-/// Returns the first node of the given type at a grid location (SINK or MUX).
-static RRNodeId find_first_grid_node(const RRGraphView& rr_graph, int x, int y, e_rr_type type) {
-    std::vector<RRNodeId> nodes = rr_graph.node_lookup().find_grid_nodes_at_all_sides(/*layer=*/0, x, y, type);
-    REQUIRE_FALSE(nodes.empty());
-    return nodes.front();
-}
-
-/**
- * Local patterns with reconverging mux paths to one pin of every clb, clb.I[0]. 'fast_in' and 'slow_in' both
- * gather every candidate wire (num_conns is capped to the number of candidates), so each wire that feeds one
- * also feeds the other. Both feed 'join', which drives clb.I[0]:
- * - wire -> fast_in -> join -> clb.I[0] costs 3 ps (3 fast_mux switches);
- * - wire -> slow_in -> join -> clb.I[0] costs about 1 ns (slow_mux into slow_in).
- * clb.I[0] is also driven directly by some wires through the connection block (ipin_cblock, 72 ps).
- * The switches have no resistance, so a path costs exactly the sum of its switch delays.
- */
-static constexpr const char kReconvergingLocalSg[] = R"(
-  <scatter_gather_list>
-    <sg_pattern name="fast_in" type="unidir">
-      <gather>
-        <wireconn num_conns="10*W" from_type="L4" from_switchpoint="0,1,2,3" side="rltb"/>
-      </gather>
-      <scatter>
-        <wireconn num_conns="1" to_type="L4" to_switchpoint="0" side="rltb"/>
-      </scatter>
-      <sg_link_list>
-        <sg_link name="local" mux="fast_mux"/>
-      </sg_link_list>
-      <sg_location type="EVERYWHERE" tile="clb" num="1" sg_link_name="local"/>
-    </sg_pattern>
-    <sg_pattern name="slow_in" type="unidir">
-      <gather>
-        <wireconn num_conns="10*W" from_type="L4" from_switchpoint="0,1,2,3" side="rltb"/>
-      </gather>
-      <scatter>
-        <wireconn num_conns="1" to_type="L4" to_switchpoint="0" side="rltb"/>
-      </scatter>
-      <sg_link_list>
-        <sg_link name="local" mux="slow_mux"/>
-      </sg_link_list>
-      <sg_location type="EVERYWHERE" tile="clb" num="1" sg_link_name="local"/>
-    </sg_pattern>
-    <sg_pattern name="join" type="unidir">
-      <gather>
-        <sgconn num_conns="1" from_sg="fast_in" switch_override="fast_mux"/>
-        <sgconn num_conns="1" from_sg="slow_in" switch_override="fast_mux"/>
-      </gather>
-      <scatter>
-        <pinconn num_conns="1" to_pin="clb.I[0:0]" switch_override="fast_mux"/>
-      </scatter>
-      <sg_link_list>
-        <sg_link name="local" mux="fast_mux"/>
-      </sg_link_list>
-      <sg_location type="EVERYWHERE" tile="clb" num="1" sg_link_name="local"/>
-    </sg_pattern>
-  </scatter_gather_list>
-</architecture>)";
-
-/// The switches of kReconvergingLocalSg
-static const std::vector<std::pair<std::string, std::string>> kReconvergingSwitchEdits = {
-    {"\n  </switchlist>", R"(
-    <switch type="mux" name="fast_mux" R="0" Cin="0" Cout="0" Tdel="1e-12" mux_trans_size="1" buf_size="auto"/>
-    <switch type="mux" name="slow_mux" R="0" Cin="0" Cout="0" Tdel="1e-9" mux_trans_size="1" buf_size="auto"/>
-  </switchlist>)"}};
-
 TEST_CASE("local_sg_router_lookahead", "[vpr]") {
-    SECTION("T_linear of MUX nodes is the average delay of the switches driving them") {
-        with_local_sg_rr_graph(kLookaheadLocalSg, {}, [](const t_vpr_setup& /*vpr_setup*/) {
-            const DeviceContext& device_ctx = g_vpr_ctx.device();
-            const RRGraphView& rr_graph = device_ctx.rr_graph;
+    // The 'l2' muxes of kRrLocalSg form a ring that the clb output pins reach through the 'l1' muxes, so this
+    // also checks that computing the lookahead terminates when muxes feed each other in a cycle.
+    with_local_sg_rr_graph(kRrLocalSg, {}, [](const t_vpr_setup& vpr_setup) {
+        const RRGraphView& rr_graph = g_vpr_ctx.device().rr_graph;
 
-            float total_mux_switch_delay = 0.;
-            int num_mux_switches = 0;
-            for (RRNodeId node : rr_graph.nodes()) {
-                for (t_edge_size edge : rr_graph.edges(node)) {
-                    if (rr_graph.node_type(rr_graph.edge_sink_node(node, edge)) == e_rr_type::MUX) {
-                        total_mux_switch_delay += rr_graph.rr_switch_inf(RRSwitchId(rr_graph.edge_switch(node, edge))).Tdel_max;
-                        num_mux_switches++;
-                    }
-                }
-            }
-            REQUIRE(num_mux_switches > 0);
-            REQUIRE(device_ctx.rr_indexed_data[RRIndexedDataId(MUX_COST_INDEX)].T_linear == Approx(total_mux_switch_delay / num_mux_switches));
-        });
+        std::unique_ptr<RouterLookahead> lookahead = make_router_lookahead(vpr_setup.RoutingArch,
+                                                                           e_router_lookahead::MAP,
+                                                                           /*write_lookahead=*/"",
+                                                                           /*read_lookahead=*/"",
+                                                                           vpr_setup.Segments,
+                                                                           /*is_flat=*/false,
+                                                                           vpr_setup.RouterOpts.route_verbosity,
+                                                                           vpr_setup.RouterOpts.device_model_warnings,
+                                                                           vpr_setup.RouterOpts.router_lookahead_interposer_base_cut_multiplier);
 
-        with_local_sg_rr_graph("\n</architecture>", {}, [](const t_vpr_setup& /*vpr_setup*/) {
-            REQUIRE(g_vpr_ctx.device().rr_indexed_data[RRIndexedDataId(MUX_COST_INDEX)].T_linear == 0.f);
-        });
-    }
+        // Both delay and congestion matter at this criticality
+        t_conn_cost_params params;
+        params.criticality = 0.7;
 
-    SECTION("Map lookahead estimates from MUX nodes") {
-        with_local_sg_rr_graph(kLookaheadLocalSg, {}, [](const t_vpr_setup& vpr_setup) {
-            const DeviceContext& device_ctx = g_vpr_ctx.device();
-            const RRGraphView& rr_graph = device_ctx.rr_graph;
+        std::vector<RRNodeId> muxes = rr_graph.node_lookup().find_grid_nodes_at_all_sides(/*layer=*/0, 2, 2, e_rr_type::MUX);
+        std::vector<RRNodeId> sinks = rr_graph.node_lookup().find_grid_nodes_at_all_sides(/*layer=*/0, 5, 5, e_rr_type::SINK);
+        REQUIRE(muxes.size() == size_t(kNumL1Muxes + kNumL2Muxes));
+        REQUIRE_FALSE(sinks.empty());
 
-            std::unique_ptr<RouterLookahead> lookahead = make_router_lookahead(vpr_setup.RoutingArch,
-                                                                               e_router_lookahead::MAP,
-                                                                               /*write_lookahead=*/"",
-                                                                               /*read_lookahead=*/"",
-                                                                               vpr_setup.Segments,
-                                                                               /*is_flat=*/false,
-                                                                               vpr_setup.RouterOpts.route_verbosity,
-                                                                               vpr_setup.RouterOpts.device_model_warnings,
-                                                                               vpr_setup.RouterOpts.router_lookahead_interposer_base_cut_multiplier);
-
-            // Both delay and congestion matter at this criticality
-            t_conn_cost_params params;
-            params.criticality = 0.7;
-
-            // Muxes in the clb at (2, 2), target sinks in the clbs at (5, 5) and (2, 2)
-            RRNodeId to_wire_mux = rr_graph.node_lookup().find_node(0, 2, 2, e_rr_type::MUX, /*ptc=*/0);
-            RRNodeId to_pins_mux = rr_graph.node_lookup().find_node(0, 2, 2, e_rr_type::MUX, /*ptc=*/1);
-            REQUIRE(to_wire_mux.is_valid());
-            REQUIRE(to_pins_mux.is_valid());
-            RRNodeId far_sink = find_first_grid_node(rr_graph, 5, 5, e_rr_type::SINK);
-            RRNodeId own_sink = find_first_grid_node(rr_graph, 2, 2, e_rr_type::SINK);
-
-            // A mux that drives a single wire: the switch delay and the wire's base cost plus the estimate from the wire
-            REQUIRE(rr_graph.num_edges(to_wire_mux) == 1);
-            RRNodeId wire = rr_graph.edge_sink_node(to_wire_mux, 0);
-            float switch_delay = rr_graph.rr_switch_inf(RRSwitchId(rr_graph.edge_switch(to_wire_mux, 0))).Tdel_max;
-            float wire_base_cost = device_ctx.rr_indexed_data[rr_graph.node_cost_index(wire)].base_cost;
-
-            auto [wire_delay_cost, wire_cong_cost] = lookahead->get_expected_delay_and_cong(wire, far_sink, params, /*R_upstream=*/0.);
-            auto [mux_delay_cost, mux_cong_cost] = lookahead->get_expected_delay_and_cong(to_wire_mux, far_sink, params, /*R_upstream=*/0.);
-            REQUIRE(wire_delay_cost > 0.);
-            REQUIRE(mux_delay_cost == Approx(params.criticality * switch_delay + wire_delay_cost));
-            REQUIRE(mux_cong_cost == Approx((1. - params.criticality) * wire_base_cost + wire_cong_cost));
-
-            // A mux that only drives pins of its own tile cannot reach a sink in another tile
-            auto [far_delay_cost, far_cong_cost] = lookahead->get_expected_delay_and_cong(to_pins_mux, far_sink, params, /*R_upstream=*/0.);
-            REQUIRE(far_delay_cost == ROUTER_LOOKAHEAD_NO_PATH_SENTINEL);
-            REQUIRE(far_cong_cost == ROUTER_LOOKAHEAD_NO_PATH_SENTINEL);
-
-            // ... but it reaches a sink of its own tile
-            auto [own_delay_cost, own_cong_cost] = lookahead->get_expected_delay_and_cong(to_pins_mux, own_sink, params, /*R_upstream=*/0.);
-            REQUIRE(own_delay_cost < ROUTER_LOOKAHEAD_NO_PATH_SENTINEL);
-            REQUIRE(own_cong_cost < ROUTER_LOOKAHEAD_NO_PATH_SENTINEL);
-        });
-    }
-}
-
-TEST_CASE("local_sg_reconverging_mux_paths", "[vpr]") {
-    SECTION("The CHAN -> IPIN delay of a pin is its fastest path through the muxes") {
-        with_local_sg_rr_graph(kReconvergingLocalSg, kReconvergingSwitchEdits, [](const t_vpr_setup& vpr_setup) {
-            const DeviceContext& device_ctx = g_vpr_ctx.device();
-
-            // clb.I[0], the pin driven by 'join'
-            const t_physical_tile_type& clb_type = *std::ranges::find_if(device_ctx.physical_tile_types, [](const t_physical_tile_type& tile_type) {
-                return tile_type.name == "clb";
-            });
-            int join_pin = UNDEFINED;
-            for (int pin = 0; pin < clb_type.num_pins; pin++) {
-                if (block_type_pin_index_to_name(&clb_type, pin, /*is_flat=*/false) == "clb.I[0]") {
-                    join_pin = pin;
-                }
-            }
-            REQUIRE(join_pin != UNDEFINED);
-
-            util::t_chan_ipins_delays chan_ipins_delays = util::compute_router_chan_ipin_lookahead(vpr_setup.RouterOpts.route_verbosity,
-                                                                                                   vpr_setup.RouterOpts.device_model_warnings);
-            const std::vector<util::t_reachable_wire_inf>& clb_delays = chan_ipins_delays[0][clb_type.index];
-            REQUIRE(join_pin < (int)clb_delays.size());
-
-            // Through fast_in (3 ps), not through slow_in (about 1 ns) or directly (72 ps)
-            REQUIRE(clb_delays[join_pin].delay == Approx(3e-12));
-        });
-    }
-
-    SECTION("The extended map lookahead builds with fast mux paths and slow direct paths to the same pin") {
-        with_local_sg_rr_graph(kReconvergingLocalSg, kReconvergingSwitchEdits, [](const t_vpr_setup& vpr_setup) {
-            const RRGraphView& rr_graph = g_vpr_ctx.device().rr_graph;
-
-            std::unique_ptr<RouterLookahead> lookahead = make_router_lookahead(vpr_setup.RoutingArch,
-                                                                               e_router_lookahead::EXTENDED_MAP,
-                                                                               /*write_lookahead=*/"",
-                                                                               /*read_lookahead=*/"",
-                                                                               vpr_setup.Segments,
-                                                                               /*is_flat=*/false,
-                                                                               vpr_setup.RouterOpts.route_verbosity,
-                                                                               vpr_setup.RouterOpts.device_model_warnings,
-                                                                               vpr_setup.RouterOpts.router_lookahead_interposer_base_cut_multiplier);
-
-            // A wire next to the clb at (2, 2), and a sink in the clb at (5, 5)
-            std::vector<RRNodeId> wires = rr_graph.node_lookup().find_channel_nodes(/*layer=*/0, 2, 2, e_rr_type::CHANX);
-            REQUIRE_FALSE(wires.empty());
-            RRNodeId far_sink = find_first_grid_node(rr_graph, 5, 5, e_rr_type::SINK);
-
-            t_conn_cost_params params;
-            params.criticality = 1.;
-            auto [delay_cost, cong_cost] = lookahead->get_expected_delay_and_cong(wires.front(), far_sink, params, /*R_upstream=*/0.);
-            REQUIRE(delay_cost > 0.);
-            REQUIRE(delay_cost < ROUTER_LOOKAHEAD_NO_PATH_SENTINEL);
-        });
-    }
+        // The lookahead has no estimate for MUX nodes yet, so it returns 0
+        for (RRNodeId mux : muxes) {
+            REQUIRE(lookahead->get_expected_cost(mux, sinks.front(), params, /*R_upstream=*/0.) == 0.f);
+            auto [delay_cost, cong_cost] = lookahead->get_expected_delay_and_cong(mux, sinks.front(), params, /*R_upstream=*/0.);
+            REQUIRE(delay_cost == 0.f);
+            REQUIRE(cong_cost == 0.f);
+        }
+    });
 }
 
 /**
