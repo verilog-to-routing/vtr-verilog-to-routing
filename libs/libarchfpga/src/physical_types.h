@@ -509,13 +509,12 @@ struct t_fc_specification {
 
 /// Defines the default Fc specification for an architecture
 struct t_default_fc_spec {
-    bool specified = false;         ///< Whether or not a default specification exists
-    e_fc_value_type in_value_type;  ///< Type of the input value (frac or abs)
-    float in_value;                 ///< Input Fc value
-    e_fc_value_type out_value_type; ///< Type of the output value (frac or abs)
-    float out_value;                ///< Output Fc value
-    /// Direction of the wires driven by output pins
-    e_fc_dir out_dir = e_fc_dir::BOTH;
+    bool specified = false;            ///< Whether or not a default specification exists
+    e_fc_value_type in_value_type;     ///< Type of the input value (frac or abs)
+    float in_value;                    ///< Input Fc value
+    e_fc_value_type out_value_type;    ///< Type of the output value (frac or abs)
+    float out_value;                   ///< Output Fc value
+    e_fc_dir out_dir = e_fc_dir::BOTH; ///< Direction of the wires driven by output pins
 };
 
 /// @brief Types of switch block connectivity patterns.

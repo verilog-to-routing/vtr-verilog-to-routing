@@ -35,10 +35,12 @@ struct t_clipped_opins {
  * @brief Assigns a direction to each output pin of a tile type, as used by ports with e_fc_dir::ALTERNATE.
  *
  * INC and DEC alternate between the pins that a port has on a side of the tile, separately for each side. The pins
- * are ordered by their position along the side, then by capacity instance, then by bit index. A pin with several
- * positions on a side takes part once, at the first one, and has the same direction at all of them. Opposite sides
- * start with different directions, since they drive the same channel in neighbouring tiles.
+ * are ordered by their position along the side, then by capacity instance, then by bit index. If a pin is listed at
+ * several offsets on the same side (through multiple <loc> tags), it counts only once in this order, at its first
+ * offset, and has the same direction at all of them. Opposite sides start with different directions, since they
+ * drive the same channel in neighbouring tiles.
  *
+ * @param type The tile type, which provides the ports and the locations of their pins.
  * @return [0..num_pins-1][0..width-1][0..height-1][0..3] -> INC or DEC (BOTH where there is no output pin)
  */
 static vtr::NdMatrix<e_fc_dir, 4> get_alternate_opin_dirs(const t_physical_tile_type& type);
@@ -46,6 +48,8 @@ static vtr::NdMatrix<e_fc_dir, 4> get_alternate_opin_dirs(const t_physical_tile_
 /**
  * @brief Resolves the direction of the wires driven by each output pin of each tile type.
  *
+ * @param types All the tile types of the device, with the direction of each pin and segment type in their Fc specifications.
+ * @param num_seg_types Number of segment types in the architecture.
  * @return One entry per tile type, left empty for types whose output pins all use e_fc_dir::BOTH.
  */
 static std::vector<t_opin_dirs> alloc_and_load_opin_dirs(const std::vector<t_physical_tile_type>& types,
@@ -71,7 +75,8 @@ static void build_bidir_rr_opins(RRGraphBuilder& rr_graph_builder,
  * @brief Creates the edges from the output pins on one side of a grid location to unidirectional wires,
  *        and their direct connections to input pins.
  *
- * @param Fc_xofs, Fc_yofs Round-robin counters that spread the connections over the CHANX and CHANY wires. Updated.
+ * @param Fc_xofs, Fc_yofs Counters used to pick the next CHANX and CHANY wires to connect to, so that connections are
+ *                         spread evenly over the wires. They are advanced for each connection that is made.
  * @param created_rr_edges The new edges are appended to it.
  * @param Fc_clipped Set to whether the Fc of any of the pins was clipped.
  * @param opin_dirs Direction of the wires driven by each output pin, for each tile type (see alloc_and_load_opin_dirs()).
@@ -225,7 +230,15 @@ static std::vector<t_opin_dirs> alloc_and_load_opin_dirs(const std::vector<t_phy
     std::vector<t_opin_dirs> opin_dirs(types.size());
 
     for (const t_physical_tile_type& type : types) {
-        if (std::ranges::all_of(type.fc_specs, [](const t_fc_specification& fc_spec) noexcept { return fc_spec.dir == e_fc_dir::BOTH; })) {
+        // Skip tile types that do not specify an Fc direction (all of them in most architectures)
+        bool has_single_dir_pins = false;
+        for (const t_fc_specification& fc_spec : type.fc_specs) {
+            if (fc_spec.dir != e_fc_dir::BOTH) {
+                has_single_dir_pins = true;
+                break;
+            }
+        }
+        if (!has_single_dir_pins) {
             continue;
         }
 
