@@ -23,9 +23,9 @@
 ///        [0..num_pins-1][0..num_segments-1][0..width-1][0..height-1][0..3]
 typedef vtr::NdMatrix<e_fc_dir, 5> t_opin_dirs;
 
-/// @brief Single-direction output pins whose Fc was clipped, collected to report them in one warning.
+/// @brief Clipped Fc requests of single-direction output pins, collected to report them in one warning.
 struct t_clipped_opins {
-    int num_clipped = 0;       ///< Number of clipped pins, counted once per tile side and segment type
+    int num_requests = 0;      ///< Number of clipped Fc requests. A pin has one per location and segment type
     std::string first_pin;     ///< Name of the first clipped pin (including its tile type and port)
     std::string first_segment; ///< Name of the segment type for which the first pin was clipped
 };
@@ -408,11 +408,11 @@ static void build_unidir_rr_opins(RRGraphBuilder& rr_graph_builder,
                 *Fc_clipped = true;
 
                 if (dir != e_fc_dir::BOTH) {
-                    if (clipped_opins.num_clipped == 0) {
+                    if (clipped_opins.num_requests == 0) {
                         clipped_opins.first_pin = block_type_pin_index_to_name(type, pin_index, /*is_flat=*/false);
                         clipped_opins.first_segment = rr_graph.rr_segments(RRSegmentId(iseg)).name;
                     }
-                    ++clipped_opins.num_clipped;
+                    ++clipped_opins.num_requests;
                 }
             }
         }
@@ -930,9 +930,9 @@ void add_opin_chan_edges(RRGraphBuilder& rr_graph_builder,
         Fc_zofs.fill(0);
     }
 
-    if (clipped_opins.num_clipped > 0) {
-        VTR_LOG_WARN("Fc was clipped for %d single-direction output pins (counted per tile side and segment type), since fewer wires start next to them in their direction. "
-                     "The first one is pin '%s' with segment '%s'.\n",
-                     clipped_opins.num_clipped, clipped_opins.first_pin.c_str(), clipped_opins.first_segment.c_str());
+    if (clipped_opins.num_requests > 0) {
+        VTR_LOG_WARN("Clipped %d Fc requests of single-direction output pins (one per pin location and segment type), since fewer wires start next to the pin in its direction. "
+                     "The first one is for pin '%s' and segment '%s'.\n",
+                     clipped_opins.num_requests, clipped_opins.first_pin.c_str(), clipped_opins.first_segment.c_str());
     }
 }
