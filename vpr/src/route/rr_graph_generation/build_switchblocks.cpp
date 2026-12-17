@@ -508,6 +508,21 @@ static void compute_wireconn_connections(e_directionality directionality,
         return;
     }
 
+    // Keep only the source wires selected by from_filter. The kept wires are re-indexed from 0.
+    if (!wireconn.from_filter.empty()) {
+        std::vector<t_wire_switchpoint>& src_wires = scratchpad->potential_src_wires;
+        size_t num_kept = 0;
+        for (size_t t = 0; t < src_wires.size(); ++t) {
+            if (scratchpad->formula_cache.evaluate(wireconn.from_filter, potential_dest_wires.size(), t) != 0) {
+                src_wires[num_kept++] = src_wires[t];
+            }
+        }
+        src_wires.resize(num_kept);
+        if (src_wires.empty()) {
+            return;
+        }
+    }
+
     /* At this point the vectors 'potential_src_wires' and 'potential_dest_wires' contain the indices of the from_type/from_point
      * and to_type/to_point wire segments. Now we compute the connections between them, according to permutation functions */
     size_t src_W = potential_src_wires.size();
