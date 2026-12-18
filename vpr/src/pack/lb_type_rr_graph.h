@@ -69,6 +69,15 @@ inline constexpr std::array<const char*, (size_t)e_lb_rr_type::NUM_TYPES + 1> lb
  *    input and clock pins. The pins of an equivalent port share one sink whose
  *    capacity is the port size. Every other pin has its own sink with capacity 1.
  *
+ * Edges between these node groups. The "..." stands for the pins of the pb types
+ * between the top level and the primitives:
+ * @verbatim
+ *   ext sources ---> top level in/clk pins ---> ... ---> primitive in/clk pins ---> pin sinks
+ *                        ^
+ *                        |
+ *   ext sink <--- ext interconnect <--- top level out pins <--- ... <--- primitive out pins
+ * @endverbatim
+ *
  * Every node has at least one mode. The out edges of a node are stored
  * contiguously, grouped by mode in ascending order, and within one mode in the
  * order of the pb graph pin's output edges. The fan-in nodes of every node,
@@ -194,7 +203,8 @@ class LbTypeRRGraph {
     float min_edge_cost_ = 0;
 
     /// @brief External source of the nets that can enter through any top level
-    ///        input or clock pin. It is the first external source.
+    ///        input or clock pin. It has an edge to every top level input and
+    ///        clock pin. It is the first external source.
     LbRRNodeId any_pin_ext_source_node_;
 
     /// @brief External source of the nets that arrive over general routing.
