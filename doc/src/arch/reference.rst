@@ -3236,6 +3236,8 @@ The full format is documented below.
         Specifies a formula that selects which wires of the source set are used.
         The formula is evaluated once for each wire of the source set, and the wire is kept if the result is not 0.
         It uses the same variables as the ``<func>`` formulas: ``t`` is the index of the wire in the source set (before filtering), and ``W`` is the number of wires in the destination set.
+        ``t`` runs over the whole source set, across all its segment types and switchpoints, in the order they are listed.
+        To filter only one segment type, give it its own ``<wireconn>``.
 
         The kept wires are re-indexed from 0, in the same order.
         ``from`` in ``num_conns`` and ``t`` in the ``<func>`` formulas then refer to the filtered set.

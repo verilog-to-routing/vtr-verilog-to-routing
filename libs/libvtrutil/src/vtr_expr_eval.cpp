@@ -608,6 +608,11 @@ static void handle_comma(const Formula_Object& fobj, vector<Formula_Object>& rpn
 static int parse_rpn_vector(vector<Formula_Object>& rpn_vec) {
     int result = -1;
 
+    // A formula with only whitespace has no entries
+    if (rpn_vec.empty()) {
+        throw vtr::VtrError(vtr::string_fmt("parse_rpn_vector: empty formula\n"), __FILE__, __LINE__);
+    }
+
     /* first entry should always be a number or variable name*/
     if (E_FML_NUMBER != rpn_vec[0].type && E_FML_VARIABLE != rpn_vec[0].type) {
         throw vtr::VtrError(vtr::string_fmt("parse_rpn_vector: first entry is not a number or variable(was %s)\n", rpn_vec[0].to_string().c_str()), __FILE__, __LINE__);

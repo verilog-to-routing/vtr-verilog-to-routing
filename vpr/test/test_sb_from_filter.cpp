@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "arch_error.h"
+#include "arch_util.h"
 #include "globals.h"
 #include "read_xml_arch_file.h"
 #include "vpr_api.h"
@@ -148,6 +149,11 @@ std::string arch_error_message(const std::string& wireconn, const std::string& e
     } catch (const ArchFpgaError& error) {
         message = error.what();
     }
+
+    // The architecture may be partly read when the error is thrown
+    free_type_descriptors(logical_block_types);
+    free_type_descriptors(physical_tile_types);
+    free_arch(&arch);
     std::remove(kTmpArchFile);
     return message;
 }
