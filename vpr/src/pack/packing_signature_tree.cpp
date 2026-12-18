@@ -15,7 +15,8 @@
 
 #include "packing_signature_tree.h"
 
-void PackingSignatureTree::start_packing_signature(const t_logical_block_type* cluster_logical_block_type) {
+void PackingSignatureTree::start_packing_signature(const t_logical_block_type* cluster_logical_block_type,
+                                                   const LbTypeRRGraph& cluster_lb_type_rr_graph) {
     // Reset external IO bookkeeping
     input_nets_.clear();
     output_nets_.clear();
@@ -24,6 +25,8 @@ void PackingSignatureTree::start_packing_signature(const t_logical_block_type* c
     checkpoint_new_output_nets_.clear();
     checkpoint_decremented_output_nets_.clear();
     checkpoint_new_atoms_.clear();
+
+    cluster_lb_type_rr_graph_ = &cluster_lb_type_rr_graph;
 
     for (size_t i = 0; i < branch_logical_block_types_.size(); i++) {
         if (branch_logical_block_types_[i] != cluster_logical_block_type) continue;
@@ -221,12 +224,15 @@ void PackingSignatureTree::add_ecn(e_ecn_legality legality) {
 }
 
 void PackingSignatureTree::populate_ecn(ExternalConnectivityNode* ecn) {
+    const AtomNetlist& atom_netlist = g_vpr_ctx.atom().netlist();
     for (const auto& [input_net_id, input_net_pins] : input_nets_) {
         if (output_nets_.count(input_net_id) != 0) continue; // net is driven from inside cluster; not an external source
+        LbRRNodeId ext_source = cluster_lb_type_rr_graph_->ext_source_node(atom_netlist, input_net_id);
+
         // Copy the pins and sort the copy: the vectors in input_nets_ must keep
         // their insertion order, which rollback_to_checkpoint relies on.
-        ecn->cluster_inputs.push_back(input_net_pins);
-        std::sort(ecn->cluster_inputs.back().begin(), ecn->cluster_inputs.back().end());
+        ecn->cluster_inputs.emplace_back(ext_source, input_net_pins);
+        std::sort(ecn->cluster_inputs.back().second.begin(), ecn->cluster_inputs.back().second.end());
     }
     std::ranges::sort(ecn->cluster_inputs);
 

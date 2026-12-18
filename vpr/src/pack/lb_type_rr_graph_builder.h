@@ -5,12 +5,29 @@
  */
 
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "lb_type_rr_graph.h"
 
+class DirectConnectionLegality;
 class t_pb_graph_node;
 struct t_logical_block_type;
+
+/// @brief The top level input and clock pins through which a net from outside can
+///        enter a block of one type. Every list of pins is in pb graph order.
+struct t_lb_ext_entry_pins {
+    /// @brief Every top level input and clock pin.
+    std::vector<LbRRNodeId> all_pins;
+
+    /// @brief The pins a net that arrives over general routing can enter through.
+    ///        These are the global pins and the pins with Fc_in > 0.
+    std::vector<LbRRNodeId> general_routing_pins;
+
+    /// @brief Each model port that can leave its block through the source pin of
+    ///        a <direct>, with the pins its nets can enter through.
+    std::vector<std::pair<const t_model_ports*, std::vector<LbRRNodeId>>> direct_driver_pins;
+};
 
 /**
  * @brief Builds the LbTypeRRGraph of one logical block type from its pb graph.
@@ -23,13 +40,13 @@ struct t_logical_block_type;
 class LbTypeRRGraphBuilder {
   public:
     /// @brief Builds and returns the graph of lb_type.
-    static LbTypeRRGraph build(const t_logical_block_type& lb_type);
+    static LbTypeRRGraph build(const t_logical_block_type& lb_type, const t_lb_ext_entry_pins& ext_entry_pins);
 
   private:
     LbTypeRRGraphBuilder() = default;
 
     /// @brief Builds the external nodes and every pb graph pin of lb_type into graph_.
-    void build_graph_(const t_logical_block_type& lb_type);
+    void build_graph_(const t_logical_block_type& lb_type, const t_lb_ext_entry_pins& ext_entry_pins);
 
     /// @brief Sets the data of node and opens its edge ranges. The caller then
     ///        calls begin_mode_() num_modes times and end_node_() once.
@@ -47,8 +64,8 @@ class LbTypeRRGraphBuilder {
     /// @brief Appends a sink node with no edges and returns its id.
     LbRRNodeId add_sink_(int capacity);
 
-    /// @brief Appends an edge of the given cost to every top level input pin and then to every top level clock pin.
-    void add_edges_to_top_level_input_pins_(const t_pb_graph_node* pb_graph_head, float cost);
+    /// @brief Appends an edge of the given cost from the open node to each of to_nodes.
+    void add_edges_(const std::vector<LbRRNodeId>& to_nodes, float cost);
 
     /// @brief Builds the node of a pb graph pin with one edge per output edge of the pin, grouped by mode.
     void build_pb_pin_node_(const t_pb_graph_pin& pb_pin, e_lb_rr_type type, int num_modes);
@@ -73,4 +90,4 @@ class LbTypeRRGraphBuilder {
 };
 
 /// @brief Builds the graph of every logical block type, indexed by type index.
-std::vector<LbTypeRRGraph> alloc_and_load_all_lb_type_rr_graph();
+std::vector<LbTypeRRGraph> alloc_and_load_all_lb_type_rr_graph(const DirectConnectionLegality& direct_legality);
