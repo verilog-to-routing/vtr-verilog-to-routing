@@ -286,14 +286,13 @@ void LbTypeRRGraphBuilder::build_graph_(const t_logical_block_type& lb_type, con
     end_node_();
 
     // The external interconnect node is driven by every top level output pin.
-    // It leads to the external sink and, at a high cost, back to every top level
-    // input and clock pin, so feedback through the external interconnect is used
-    // only when nothing else routes. The pins general routing cannot reach are
-    // included so that a constant generator can drive them from inside the block.
+    // It leads to the external sink and, at a high cost, back to the top level
+    // input and clock pins general routing reaches, so feedback through the
+    // external interconnect is used only when nothing else routes.
     begin_node_(graph_.ext_interconnect_node_, e_lb_rr_type::INTERMEDIATE, pb_type->num_output_pins, 1, nullptr);
     begin_mode_();
     add_edge_(graph_.ext_sink_node_, DEFAULT_EDGE_COST);
-    add_edges_(ext_entry_pins.all_pins, EXT_FEEDBACK_EDGE_COST);
+    add_edges_(ext_entry_pins.general_routing_pins, EXT_FEEDBACK_EDGE_COST);
     end_node_();
 
     build_nodes_and_edges_in_subtree_(pb_graph_head);

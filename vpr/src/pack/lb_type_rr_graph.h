@@ -63,8 +63,8 @@ inline constexpr std::array<const char*, (size_t)e_lb_rr_type::NUM_TYPES + 1> lb
  *    interconnect. Its capacity is the number of top level output pins.
  *  - ext_interconnect_node(), which is ext_sink_node() + 1: the external
  *    interconnect. It is driven by every top level output pin and feeds them
- *    to the external sink or back into the block through any top level input
- *    or clock pin. Its capacity is the number of top level output pins.
+ *    to the external sink or back into the block through the pins general
+ *    routing reaches. Its capacity is the number of top level output pins.
  *  - [ext_interconnect_node() + 1, num_nodes()): sinks driven by primitive
  *    input and clock pins. The pins of an equivalent port share one sink whose
  *    capacity is the port size. Every other pin has its own sink with capacity 1.
@@ -74,7 +74,7 @@ inline constexpr std::array<const char*, (size_t)e_lb_rr_type::NUM_TYPES + 1> lb
  * @verbatim
  *   ext sources ---> top level in/clk pins ---> ... ---> primitive in/clk pins ---> pin sinks
  *                        ^
- *                        |
+ *                        | only the pins general routing reaches
  *   ext sink <--- ext interconnect <--- top level out pins <--- ... <--- primitive out pins
  * @endverbatim
  *
@@ -219,7 +219,7 @@ class LbTypeRRGraph {
 
     /// @brief Node that models the interconnect outside the block. It is driven
     ///        by every top level output pin and drives the external sink and
-    ///        every top level input and clock pin.
+    ///        the top level input and clock pins general routing reaches.
     LbRRNodeId ext_interconnect_node_;
 };
 
