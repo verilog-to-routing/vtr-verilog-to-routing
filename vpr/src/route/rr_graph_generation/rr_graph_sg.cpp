@@ -1,7 +1,10 @@
 
 #include "rr_graph_sg.h"
 
+#include <unordered_set>
+
 #include "rr_graph_builder.h"
+#include "rr_graph_cost.h"
 #include "rr_rc_data.h"
 #include "build_scatter_gathers.h"
 #include "globals.h"
@@ -25,6 +28,38 @@ static std::pair<RRNodeId, short> next_chanz_node_for_seg(const std::array<t_phy
                                                           vtr::NdMatrix<int, 3>& Fc_zofs,
                                                           std::vector<std::pair<RRNodeId, short>>& nodes0,
                                                           std::vector<std::pair<RRNodeId, short>>& nodes1);
+
+/**
+ * @brief Returns the RR node of a candidate of a local link (a wire, a tile pin or another local mux), or an
+ *        invalid ID if it has none (e.g. a pin that is on no side of its tile, or a wire removed by an interposer cut).
+ *
+ * @param node_lookup The spatial lookup of the RR graph.
+ * @param candidate The candidate.
+ * @param mux_loc Grid location of the local mux. Local muxes only connect to other local muxes at the same location.
+ * @param is_gather True if the candidate drives the local mux (a gather candidate), false if it is driven by it.
+ */
+static RRNodeId find_local_sg_candidate_node(const RRSpatialLookup& node_lookup,
+                                             const t_sg_candidate& candidate,
+                                             const t_physical_tile_loc& mux_loc,
+                                             bool is_gather);
+
+/**
+ * @brief Sets the fields of the MUX node of a local link (see alloc_and_load_scatter_gather_connections()) and
+ *        records its edges: from each gather candidate to the node, and from the node to each scatter candidate.
+ *
+ * @param rr_graph_builder Reference to the RR graph builder.
+ * @param link The local link (chan_type == MUX).
+ * @param node_id The RR node allocated for the link.
+ * @param chan_details_x Channel details for CHANX segments. Used for the driving switch of scattered wires.
+ * @param chan_details_y Channel details for CHANY segments. Used for the driving switch of scattered wires.
+ * @param rr_edges_to_create The edges are appended to it.
+ */
+static void load_local_sg_link(RRGraphBuilder& rr_graph_builder,
+                               const t_bottleneck_link& link,
+                               RRNodeId node_id,
+                               const t_chan_details& chan_details_x,
+                               const t_chan_details& chan_details_y,
+                               t_rr_edge_info_set& rr_edges_to_create);
 
 //
 // Static Function Definitions
@@ -82,6 +117,90 @@ static std::pair<RRNodeId, short> next_chanz_node_for_seg(const std::array<t_phy
     } else {
         const int idx = offset1++;
         return nodes1[idx % nodes1.size()];
+    }
+}
+
+static RRNodeId find_local_sg_candidate_node(const RRSpatialLookup& node_lookup,
+                                             const t_sg_candidate& candidate,
+                                             const t_physical_tile_loc& mux_loc,
+                                             bool is_gather) {
+    switch (candidate.kind) {
+        case e_sg_conn_kind::WIRE: {
+            const t_physical_tile_loc& chan_loc = candidate.chan_loc.location;
+            return node_lookup.find_node(chan_loc.layer_num, chan_loc.x, chan_loc.y,
+                                         candidate.chan_loc.chan_type, candidate.wire_switchpoint.wire);
+        }
+        case e_sg_conn_kind::PIN: {
+            // A pin on several sides has a single RR node, registered on each of its sides
+            const e_rr_type pin_type = is_gather ? e_rr_type::OPIN : e_rr_type::IPIN;
+            const t_physical_tile_loc& pin_loc = candidate.pin_loc;
+            std::vector<RRNodeId> pin_nodes = node_lookup.find_nodes_at_all_sides(pin_loc.layer_num, pin_loc.x, pin_loc.y,
+                                                                                  pin_type, candidate.pin);
+            return pin_nodes.empty() ? RRNodeId::INVALID() : pin_nodes.front();
+        }
+        case e_sg_conn_kind::SG:
+            return node_lookup.find_node(mux_loc.layer_num, mux_loc.x, mux_loc.y, e_rr_type::MUX, candidate.mux_ptc);
+        default:
+            VTR_ASSERT_MSG(false, "Unknown scatter-gather connection kind");
+            return RRNodeId::INVALID();
+    }
+}
+
+static void load_local_sg_link(RRGraphBuilder& rr_graph_builder,
+                               const t_bottleneck_link& link,
+                               RRNodeId node_id,
+                               const t_chan_details& chan_details_x,
+                               const t_chan_details& chan_details_y,
+                               t_rr_edge_info_set& rr_edges_to_create) {
+    VTR_ASSERT_SAFE(link.chan_type == e_rr_type::MUX);
+    const RRSpatialLookup& node_lookup = rr_graph_builder.node_lookup();
+    const t_physical_tile_loc& loc = link.gather_loc;
+
+    // A local mux has no wire: no metal R/C and no track, only its mux number at the location
+    rr_graph_builder.set_node_type(node_id, e_rr_type::MUX);
+    rr_graph_builder.set_node_layer(node_id, loc.layer_num, loc.layer_num);
+    rr_graph_builder.set_node_coordinates(node_id, loc.x, loc.y, loc.x, loc.y);
+    rr_graph_builder.set_node_capacity(node_id, 1);
+    rr_graph_builder.set_node_cost_index(node_id, RRIndexedDataId(MUX_COST_INDEX));
+    rr_graph_builder.set_node_rc_index(node_id, g_vpr_ctx.mutable_device().rr_rc_data.find_create(0., 0.));
+    rr_graph_builder.set_node_mux_num(node_id, link.mux_ptc);
+
+    // Two connection specifications can select the same wire. Only the first edge between two nodes is kept,
+    // since a second one adds no routing flexibility (and check_rr_graph() rejects it).
+    std::unordered_set<RRNodeId> gather_nodes;
+    std::unordered_set<RRNodeId> scatter_nodes;
+
+    // Gather edges use the link's mux switch unless the connection specification overrides it
+    for (const t_sg_candidate& gather_candidate : link.gather_fanin_connections) {
+        RRNodeId gather_node = find_local_sg_candidate_node(node_lookup, gather_candidate, loc, /*is_gather=*/true);
+        if (!gather_node.is_valid() || !gather_nodes.insert(gather_node).second) {
+            continue;
+        }
+        VTR_ASSERT_SAFE(gather_node != node_id);
+
+        int switch_index = link.arch_wire_switch;
+        if (gather_candidate.switch_override_indx != DEFAULT_SWITCH) {
+            switch_index = gather_candidate.switch_override_indx;
+        }
+        rr_edges_to_create.emplace_back(gather_node, node_id, switch_index, false);
+    }
+
+    // Scatter edges to wires use the wire's driving switch, as in non-local patterns, unless overridden.
+    // Scatter edges to pins always have an override (required by the architecture parser).
+    for (const t_sg_candidate& scatter_candidate : link.scatter_fanout_connections) {
+        RRNodeId scatter_node = find_local_sg_candidate_node(node_lookup, scatter_candidate, loc, /*is_gather=*/false);
+        if (!scatter_node.is_valid() || !scatter_nodes.insert(scatter_node).second) {
+            continue;
+        }
+
+        int switch_index = scatter_candidate.switch_override_indx;
+        if (switch_index == DEFAULT_SWITCH) {
+            VTR_ASSERT(scatter_candidate.kind == e_sg_conn_kind::WIRE);
+            const t_physical_tile_loc& chan_loc = scatter_candidate.chan_loc.location;
+            const t_chan_details& chan_details = (scatter_candidate.chan_loc.chan_type == e_rr_type::CHANX) ? chan_details_x : chan_details_y;
+            switch_index = chan_details[chan_loc.x][chan_loc.y][scatter_candidate.wire_switchpoint.wire].arch_wire_switch();
+        }
+        rr_edges_to_create.emplace_back(node_id, scatter_node, switch_index, false);
     }
 }
 
@@ -387,6 +506,12 @@ void add_and_connect_non_3d_sg_links(RRGraphBuilder& rr_graph_builder,
     for (size_t i = 0; i < num_links; i++) {
 
         const t_bottleneck_link& link = sg_links[i];
+
+        // Local links are mux nodes inside a tile instead of wires
+        if (link.chan_type == e_rr_type::MUX) {
+            load_local_sg_link(rr_graph_builder, link, sg_node_indices[i].first, chan_details_x, chan_details_y, rr_edges_to_create);
+            continue;
+        }
 
         int xlow, xhigh, ylow, yhigh;
         Direction direction;

@@ -377,13 +377,16 @@ void VprTimingGraphResolver::get_detailed_interconnect_components_helper(std::ve
 
     vtr::optional<const RouteTreeNode&> current_node = node;
     while (current_node) {
-        // Process the current interconnect component if it is of type OPIN, CHANX, CHANY, IPIN
-        // Only process SOURCE, SINK in debug report mode
+        // Process the current interconnect component if it is of type OPIN, CHANX, CHANY, CHANZ, MUX, IPIN.
+        // Only process SOURCE, SINK in debug report mode.
+        // Every node with a delay must be reported, since each component's delay is relative to its parent.
         auto rr_type = rr_graph.node_type(RRNodeId(current_node->inode));
         if (rr_type == e_rr_type::OPIN
             || rr_type == e_rr_type::IPIN
             || rr_type == e_rr_type::CHANX
             || rr_type == e_rr_type::CHANY
+            || rr_type == e_rr_type::CHANZ
+            || rr_type == e_rr_type::MUX
             || ((rr_type == e_rr_type::SOURCE || rr_type == e_rr_type::SINK) && (detail_level() == e_timing_report_detail::DEBUG))) {
             tatum::DelayComponent net_component; // declare a new instance of DelayComponent
 

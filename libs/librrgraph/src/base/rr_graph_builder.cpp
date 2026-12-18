@@ -39,6 +39,7 @@ void RRGraphBuilder::add_node_to_all_locs(RRNodeId node) {
                     case e_rr_type::CHANZ:
                     case e_rr_type::CHANY:
                     case e_rr_type::CHANX:
+                    case e_rr_type::MUX:
                         node_lookup_.add_node(node, iz, ix, iy, node_type, node_ptc_num, TOTAL_2D_SIDES[0]);
                         break;
 
