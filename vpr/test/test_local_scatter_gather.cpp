@@ -677,17 +677,20 @@ TEST_CASE("local_sg_rr_graph", "[vpr]") {
     REQUIRE(num_clb_tiles == 6 * 6);
 }
 
-TEST_CASE("local_sg_rr_graph_tall_tile", "[vpr]") {
-    // clb tiles of height 3. clb.I[16:0] are at height offsets 0 and 2 (so their averaged offset, 1, is a location
-    // where they are not), the other pins are at height offset 1. Every grid location of a clb gets its local muxes.
-    const std::vector<std::pair<std::string, std::string>> tall_clb = {
-        {R"(<tile name="clb">)", R"(<tile name="clb" height="3">)"},
-        {R"(<pinlocations pattern="spread"/>)", R"(<pinlocations pattern="custom">
+/**
+ * clb tiles of height 3. clb.I[16:0] are at height offsets 0 and 2 (so their averaged offset, 1, is a location
+ * where they are not), the other pins are at height offset 1. Every grid location of a clb gets its local muxes.
+ */
+static const std::vector<std::pair<std::string, std::string>> kTallClbEdits = {
+    {R"(<tile name="clb">)", R"(<tile name="clb" height="3">)"},
+    {R"(<pinlocations pattern="spread"/>)", R"(<pinlocations pattern="custom">
           <loc side="left" yoffset="0">clb.I[16:0] clb.clk</loc>
           <loc side="left" yoffset="2">clb.I[16:0]</loc>
           <loc side="right" yoffset="1">clb.I[32:17] clb.O</loc>
         </pinlocations>)"}};
-    const t_rr_graph_summary summary = build_rr_graph_summary(kRrLocalSg, tall_clb);
+
+TEST_CASE("local_sg_rr_graph_tall_tile", "[vpr]") {
+    const t_rr_graph_summary summary = build_rr_graph_summary(kRrLocalSg, kTallClbEdits);
 
     std::map<RRNodeId, std::map<e_rr_type, int>> mux_num_fanin;
     std::map<RRNodeId, std::map<e_rr_type, int>> mux_num_fanout;
@@ -721,6 +724,113 @@ TEST_CASE("local_sg_rr_graph_tall_tile", "[vpr]") {
         }
     }
     REQUIRE(num_clb_locations > 0);
+}
+
+/// A connection of a local mux: whether it is a fanin, the type and ptc of the other node, and that node's offset in the tile
+typedef std::tuple<bool, e_rr_type, int, int, int> t_tile_mux_conn;
+
+/// A local mux of a tile: its width and height offsets in the tile, and its ptc
+typedef std::tuple<int, int, int> t_tile_mux;
+
+/**
+ * @brief Returns the pin and mux connections of the local muxes of every clb, by clb root location.
+ *
+ * The connections to wires are left out: they differ between tiles near the edge of the device and the others.
+ */
+static std::map<std::pair<int, int>, std::map<t_tile_mux, std::multiset<t_tile_mux_conn>>> clb_local_mux_conns() {
+    const DeviceContext& device_ctx = g_vpr_ctx.device();
+    const RRGraphView& rr_graph = device_ctx.rr_graph;
+    const DeviceGrid& grid = device_ctx.grid;
+
+    std::map<std::pair<int, int>, std::map<t_tile_mux, std::multiset<t_tile_mux_conn>>> conns_by_clb;
+    auto add_conn = [&](RRNodeId mux, RRNodeId other, bool is_fanin) {
+        const t_physical_tile_loc loc(rr_graph.node_xlow(mux), rr_graph.node_ylow(mux), rr_graph.node_layer_low(mux));
+        if (grid.get_physical_type(loc)->name != "clb") {
+            return;
+        }
+        const int root_x = loc.x - grid.get_width_offset(loc);
+        const int root_y = loc.y - grid.get_height_offset(loc);
+        const t_tile_mux tile_mux(loc.x - root_x, loc.y - root_y, rr_graph.node_ptc_num(mux));
+        conns_by_clb[{root_x, root_y}][tile_mux].emplace(is_fanin, rr_graph.node_type(other), rr_graph.node_ptc_num(other),
+                                                         rr_graph.node_xlow(other) - root_x, rr_graph.node_ylow(other) - root_y);
+    };
+
+    for (RRNodeId from_node : rr_graph.nodes()) {
+        for (t_edge_size edge : rr_graph.edges(from_node)) {
+            RRNodeId to_node = rr_graph.edge_sink_node(from_node, edge);
+            const e_rr_type from_type = rr_graph.node_type(from_node);
+            const e_rr_type to_type = rr_graph.node_type(to_node);
+            if (from_type == e_rr_type::MUX && !is_chanxy(to_type) && to_type != e_rr_type::CHANZ) {
+                add_conn(from_node, to_node, /*is_fanin=*/false);
+            }
+            if (to_type == e_rr_type::MUX && !is_chanxy(from_type) && from_type != e_rr_type::CHANZ) {
+                add_conn(to_node, from_node, /*is_fanin=*/true);
+            }
+        }
+    }
+    return conns_by_clb;
+}
+
+TEST_CASE("local_sg_tall_tile_pin_sharing", "[vpr]") {
+    // clb tiles of height 3, with the local muxes of kRrLocalSg (4 l1 and 4 l2 muxes) at each of their 3 locations.
+    // The muxes of a tile are numbered across the tile, so the muxes at different locations of a tile use
+    // different pins, while every clb tile connects its muxes the same way.
+
+    SECTION("rotate") {
+        with_local_sg_rr_graph(kRrLocalSg, kTallClbEdits, [](const t_vpr_setup& /*vpr_setup*/) {
+            const auto conns_by_clb = clb_local_mux_conns();
+            REQUIRE(conns_by_clb.size() > 1);
+            for (const auto& [root, conns_by_mux] : conns_by_clb) {
+                // Every clb connects its local muxes exactly like the first one
+                REQUIRE(conns_by_mux == conns_by_clb.begin()->second);
+
+                // The 12 l2 muxes each drive one pin of clb.I[32:20] (13 pins): with tile-wide numbering they
+                // drive 12 different pins. With per-location numbering, every location would drive the same 4 pins.
+                std::set<int> l2_pins;
+                int num_l2_pin_conns = 0;
+                for (const auto& [tile_mux, conns] : conns_by_mux) {
+                    for (const auto& [is_fanin, type, ptc, dx, dy] : conns) {
+                        if (std::get<2>(tile_mux) >= kNumL1Muxes && !is_fanin && type == e_rr_type::IPIN) {
+                            l2_pins.insert(ptc);
+                            num_l2_pin_conns++;
+                        }
+                    }
+                }
+                REQUIRE(num_l2_pin_conns == 3 * kNumL2Muxes);
+                REQUIRE(l2_pins.size() == 3 * kNumL2Muxes);
+            }
+        });
+    }
+
+    SECTION("shuffle") {
+        std::vector<std::pair<std::string, std::string>> shuffle_edits = kTallClbEdits;
+        shuffle_edits.emplace_back(R"(num="W/25" sg_link_name="local"/>)", R"(num="W/25" sg_link_name="local" distribution="shuffle"/>)");
+        shuffle_edits.emplace_back(R"(num="4" sg_link_name="local"/>)", R"(num="4" sg_link_name="local" distribution="shuffle"/>)");
+        with_local_sg_rr_graph(kRrLocalSg, shuffle_edits, [](const t_vpr_setup& /*vpr_setup*/) {
+            const auto conns_by_clb = clb_local_mux_conns();
+            REQUIRE(conns_by_clb.size() > 1);
+            for (const auto& [root, conns_by_mux] : conns_by_clb) {
+                // Every clb connects its local muxes exactly like the first one
+                REQUIRE(conns_by_mux == conns_by_clb.begin()->second);
+
+                // The random choices continue across the locations of the tile: the l1 muxes at its first two
+                // locations drive different pins (with per-location choices, they would drive the same ones)
+                auto l1_ipins_at = [&conns_by_mux](int height_offset) {
+                    std::vector<std::multiset<int>> pins_by_mux;
+                    for (int ptc = 0; ptc < kNumL1Muxes; ptc++) {
+                        std::multiset<int>& pins = pins_by_mux.emplace_back();
+                        for (const auto& [is_fanin, type, pin, dx, dy] : conns_by_mux.at({0, height_offset, ptc})) {
+                            if (!is_fanin && type == e_rr_type::IPIN) {
+                                pins.insert(pin);
+                            }
+                        }
+                    }
+                    return pins_by_mux;
+                };
+                REQUIRE(l1_ipins_at(0) != l1_ipins_at(1));
+            }
+        });
+    }
 }
 
 TEST_CASE("local_sg_router_lookahead", "[vpr]") {

@@ -278,11 +278,18 @@ static void select_local_sg_candidates(const std::vector<t_sg_candidate>& candid
  * @brief Connects the local muxes created by one <sg_location> at one location to the candidates of one
  *        connection specification, according to the <sg_location>'s distribution.
  *
+ * The local muxes of a tile larger than 1x1 may be at several of its grid locations, which all have the same
+ * pin candidates in the same order. The muxes are numbered across the tile (first_instance_index), so that
+ * they share the candidates as if they were all at one location: 'rotate' continues with the next candidates,
+ * and 'shuffle' continues the random draws.
+ *
  * @param candidates All candidates of the specification at the location, in a random order.
  * @param num_conns Connections per local mux.
  * @param is_gather True for a specification of the <gather> tag (fan-in), false for one of the <scatter> tag (fan-out).
  * @param gathers_from_itself True if the specification is a <sgconn> naming the local muxes' own pattern.
  * @param distribution How the local muxes share the candidates.
+ * @param first_instance_index Index in the tile of the first local mux at this location
+ *        (see local_sg_location_rank_in_tile()). 0 for a 1x1 tile.
  * @param rng Random number generator of the specification.
  * @param links The local links of the local muxes, in instance order. Their connections are appended to.
  */
@@ -291,8 +298,23 @@ static void connect_local_sg_muxes(const std::vector<t_sg_candidate>& candidates
                                    bool is_gather,
                                    bool gathers_from_itself,
                                    e_sg_distribution distribution,
+                                   int first_instance_index,
                                    vtr::RngContainer& rng,
                                    std::span<t_bottleneck_link> links);
+
+/**
+ * @brief Returns the number of grid locations of the tile at loc that come before loc (row by row from the
+ *        tile root) and where an <sg_location> of a local pattern also creates local muxes. 0 for a 1x1 tile.
+ *
+ * @param sg_location The <sg_location> of a local pattern. It must create local muxes at loc.
+ * @param grid The device grid.
+ * @param inter_cluster_rr Flags indicating whether each layer has inter-cluster routing resources.
+ * @param loc The grid location.
+ */
+static int local_sg_location_rank_in_tile(const t_sg_location& sg_location,
+                                          const DeviceGrid& grid,
+                                          const std::vector<bool>& inter_cluster_rr,
+                                          const t_physical_tile_loc& loc);
 
 /**
  * @brief Creates the local links (chan_type == MUX) of all local patterns and appends them to bottleneck_links.
@@ -788,8 +810,20 @@ static void connect_local_sg_muxes(const std::vector<t_sg_candidate>& candidates
                                    bool is_gather,
                                    bool gathers_from_itself,
                                    e_sg_distribution distribution,
+                                   int first_instance_index,
                                    vtr::RngContainer& rng,
                                    std::span<t_bottleneck_link> links) {
+    // Advance rng past the draws of the local muxes at earlier locations of the tile. rng is seeded the same way
+    // at every location (see local_sg_rng_seed()), so without this the muxes at every location of a tile would make
+    // the same 'shuffle' choices. Each earlier mux shuffled the candidates once (see select_local_sg_candidates()),
+    // so the same shuffles are repeated on a copy that is thrown away, leaving rng where those muxes left it.
+    if (distribution == e_sg_distribution::SHUFFLE && !gathers_from_itself && num_conns > 0) {
+        std::vector<t_sg_candidate> discarded_candidates = candidates;
+        for (int i_instance = 0; i_instance < first_instance_index; i_instance++) {
+            vtr::shuffle(discarded_candidates.begin(), discarded_candidates.end(), rng);
+        }
+    }
+
     for (size_t i_instance = 0; i_instance < links.size(); i_instance++) {
         t_bottleneck_link& link = links[i_instance];
         std::vector<t_sg_candidate>& connections = is_gather ? link.gather_fanin_connections : link.scatter_fanout_connections;
@@ -799,9 +833,34 @@ static void connect_local_sg_muxes(const std::vector<t_sg_candidate>& candidates
             std::vector<t_sg_candidate> other_candidates = local_sg_candidates_without_self(candidates, link.mux_ptc);
             select_local_sg_candidates(other_candidates, num_conns, distribution, /*instance_index=*/0, rng, connections);
         } else {
-            select_local_sg_candidates(candidates, num_conns, distribution, i_instance, rng, connections);
+            select_local_sg_candidates(candidates, num_conns, distribution, first_instance_index + (int)i_instance, rng, connections);
         }
     }
+}
+
+static int local_sg_location_rank_in_tile(const t_sg_location& sg_location,
+                                          const DeviceGrid& grid,
+                                          const std::vector<bool>& inter_cluster_rr,
+                                          const t_physical_tile_loc& loc) {
+    const int width_offset = grid.get_width_offset(loc);
+    const int height_offset = grid.get_height_offset(loc);
+    const int tile_width = grid.get_physical_type(loc)->width;
+
+    int rank = 0;
+    for (int dy = 0; dy <= height_offset; dy++) {
+        for (int dx = 0; dx < tile_width; dx++) {
+            if (dy == height_offset && dx == width_offset) {
+                return rank;
+            }
+            const t_physical_tile_loc tile_loc(loc.x - width_offset + dx, loc.y - height_offset + dy, loc.layer_num);
+            if (local_sg_location_matches(sg_location, grid, inter_cluster_rr, tile_loc)) {
+                rank++;
+            }
+        }
+    }
+
+    VTR_ASSERT_MSG(false, "loc is a location of its own tile");
+    return rank;
 }
 
 static void alloc_and_load_local_sg_links(const std::vector<t_scatter_gather_pattern>& sg_patterns,
@@ -874,6 +933,10 @@ static void alloc_and_load_local_sg_links(const std::vector<t_scatter_gather_pat
 
                 // Every connection specification has its own candidates and random number generator. The
                 // candidates are the same for all instances; the distribution decides which ones each instance gets.
+                // The instances are numbered across the tile, so that the locations of a tile larger than 1x1 share
+                // its pins instead of all selecting the same ones.
+                const int first_instance_index = local_sg_location_rank_in_tile(sg_location, grid, inter_cluster_rr, loc)
+                                                 * num_location_instances;
                 for (bool is_gather : {true, false}) {
                     const std::vector<t_sg_conn>& sg_conns = is_gather ? sg_pattern.gather_conns : sg_pattern.scatter_conns;
 
@@ -887,7 +950,8 @@ static void alloc_and_load_local_sg_links(const std::vector<t_scatter_gather_pat
 
                         const int num_conns = formula_parser.parse_formula(sg_conn.wireconn.num_conns_formula, formula_data);
                         const bool gathers_from_itself = (sg_conn.kind == e_sg_conn_kind::SG && sg_conn.sg_name == sg_pattern.name);
-                        connect_local_sg_muxes(candidates, num_conns, is_gather, gathers_from_itself, sg_location.distribution, rng,
+                        connect_local_sg_muxes(candidates, num_conns, is_gather, gathers_from_itself, sg_location.distribution,
+                                               first_instance_index, rng,
                                                std::span<t_bottleneck_link>(bottleneck_links).subspan(first_link_index));
                     }
                 }

@@ -3499,6 +3499,9 @@ A local pattern differs from other patterns as follows:
         * ``shuffle``: each local mux takes ``num_conns`` candidates chosen at random, independently of the other local muxes.
         * ``replicate``: every local mux takes the same ``num_conns`` candidates (as in non-local scatter gather). Not allowed if the pattern gathers from itself.
 
+    In a tile larger than one grid location, the local muxes at all of its locations share the tile's pins as if they were at one location: with ``rotate``, the muxes at a location continue with the pins after those of the muxes at the previous locations of the tile (row by row from the tile's root), and with ``shuffle``, their random choices continue from those of the previous locations.
+    Every tile of the same type connects its local muxes to the same pins.
+
     **Default:** ``rotate``
 
     :opt_param width_offset: For tiles wider than one grid location: only create local muxes at grid locations at this horizontal offset from the tile's root. **Default:** every location the tile covers.
