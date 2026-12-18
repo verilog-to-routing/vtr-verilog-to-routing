@@ -3455,7 +3455,8 @@ A local pattern differs from other patterns as follows:
 
 * Its type must be ``unidir``, and all of its ``<sg_link>`` tags must have zero offsets. A ``<sg_link>`` of a local pattern must set ``mux`` (the switch of the edges into the local mux) and must not set ``seg_type``.
 * ``<gather>`` contains one or more ``<wireconn>``, ``<pinconn>`` and ``<sgconn>`` tags, and ``<scatter>`` contains one or more ``<wireconn>`` and ``<pinconn>`` tags. Each tag adds ``num_conns`` connections to each local mux, so a local mux's fan-in is the sum over the tags of its ``<gather>``.
-* ``<wireconn>`` selects wires at the switch block of the mux's grid location, exactly as in the non-local patterns. It also accepts the ``switch_override`` attribute.
+* ``<wireconn>`` selects wires at the switch block of the mux's grid location with the same attributes as in the non-local patterns (types, switchpoints and sides). It also accepts the ``switch_override`` attribute.
+* The ``num_conns`` of its ``<wireconn>``, ``<pinconn>`` and ``<sgconn>`` tags is an integer or a formula in ``W`` (the channel width). The ``from`` and ``to`` variables of non-local patterns are not defined, and using them is an error.
 * Each ``<sg_location>`` must set ``tile``.
 
 .. arch:tag:: <pinconn num_conns="expr" from_pin="string" to_pin="string" switch_override="string"/>

@@ -9,6 +9,8 @@
 #include "arch_error.h"
 #include "arch_types.h"
 #include "switchblock_types.h"
+#include "vtr_error.h"
+#include "vtr_expr_eval.h"
 #include "vtr_util.h"
 
 /**
@@ -426,6 +428,37 @@ static t_sg_conn parse_sg_sgconn_tag(pugi::xml_node sgconn_tag,
 }
 
 /**
+ * @brief Checks the num_conns formula of a connection specification of a local pattern.
+ *
+ * Local patterns evaluate num_conns with the variable W (the maximum channel width) only: the 'from' and 'to'
+ * variables of non-local patterns are not defined for them. The formula is evaluated once with a sample W, so
+ * that an unknown variable or a malformed formula is reported at its line here, rather than when the RR graph
+ * is built.
+ *
+ * @param num_conns_formula The num_conns formula.
+ * @param conn_tag XML node pointing to the <wireconn>, <pinconn> or <sgconn> tag. Used for error messages.
+ * @param loc_data Points to the location in the architecture file where the parser is reading. Used for printing error messages.
+ */
+static void check_local_sg_num_conns(const std::string& num_conns_formula,
+                                     pugi::xml_node conn_tag,
+                                     const pugiutil::loc_data& loc_data) {
+    vtr::FormulaParser formula_parser;
+    vtr::t_formula_data formula_data;
+    // Only the variables and the syntax of the formula are checked, so any channel width works
+    formula_data.set_var_value("W", 100);
+
+    try {
+        formula_parser.parse_formula(num_conns_formula, formula_data);
+    } catch (const vtr::VtrError& error) {
+        archfpga_throw(loc_data.filename_c_str(), loc_data.line(conn_tag),
+                       "Invalid num_conns '%s' of <%s> in a local scatter-gather pattern: %s"
+                       "In a local pattern, num_conns is an integer or a formula in W "
+                       "('from' and 'to' are only defined for non-local patterns).",
+                       num_conns_formula.c_str(), conn_tag.name(), error.what());
+    }
+}
+
+/**
  * @brief Parses the connection specifications of a <gather> or <scatter> tag.
  *
  * A non-local pattern must have exactly one <wireconn> tag. A local pattern may have any number of <wireconn>
@@ -481,6 +514,7 @@ static std::vector<t_sg_conn> parse_sg_conn_tags(pugi::xml_node conn_list_tag,
             VTR_ASSERT(conn_tag_name == "sgconn");
             sg_conns.push_back(parse_sg_sgconn_tag(conn_tag, switches, loc_data));
         }
+        check_local_sg_num_conns(sg_conns.back().wireconn.num_conns_formula, conn_tag, loc_data);
     }
 
     if (sg_conns.empty()) {

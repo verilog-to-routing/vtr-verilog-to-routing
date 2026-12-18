@@ -274,6 +274,24 @@ TEST_CASE("read_arch_local_sg", "[vpr]") {
                          "must name a switch");
     }
 
+    SECTION("num_conns of a local pattern can only use W") {
+        // 'from' and 'to' are only defined for non-local patterns
+        require_sg_error(valid_local_sg_with(R"(<wireconn num_conns="4" from_type="L4")", R"(<wireconn num_conns="from" from_type="L4")"),
+                         "'from' and 'to' are only defined for non-local patterns");
+        require_sg_error(valid_local_sg_with(R"(<wireconn num_conns="2" to_type="L4")", R"(<wireconn num_conns="2*to" to_type="L4")"),
+                         "Invalid num_conns '2*to' of <wireconn>");
+        require_sg_error(valid_local_sg_with(R"(<pinconn num_conns="2" from_pin="clb.O"/>)", R"(<pinconn num_conns="from" from_pin="clb.O"/>)"),
+                         "Invalid num_conns 'from' of <pinconn>");
+        require_sg_error(valid_local_sg_with(R"(<sgconn num_conns="3" from_sg="l1"/>)", R"(<sgconn num_conns="to" from_sg="l1"/>)"),
+                         "Invalid num_conns 'to' of <sgconn>");
+
+        // A formula in W is valid
+        t_arch arch;
+        std::vector<t_physical_tile_type> physical_tile_types;
+        REQUIRE_NOTHROW(read_arch_with_sg(valid_local_sg_with(R"(<wireconn num_conns="4" from_type="L4")", R"(<wireconn num_conns="W/25" from_type="L4")"),
+                                          arch, physical_tile_types));
+    }
+
     SECTION("An unknown switch is an error") {
         require_sg_error(valid_local_sg_with(R"(switch_override="local_to_ipin")", R"(switch_override="missing")"),
                          "'missing' is not a valid switch name");
