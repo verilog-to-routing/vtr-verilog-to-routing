@@ -304,6 +304,15 @@ TEST_CASE("read_arch_local_sg", "[vpr]") {
                          "Duplicate <sg_link> name 'local'");
     }
 
+    SECTION("Unknown <sg_location> attributes are errors for every type") {
+        // A misspelled attribute
+        require_sg_error(valid_local_sg_with(R"(distribution="shuffle")", R"(distrbution="shuffle")"),
+                         "Unexpected attribute 'distrbution'");
+        // A coordinate attribute is only allowed with type="XY_SPECIFIED"
+        require_sg_error(valid_local_sg_with(R"(num="W/10" sg_link_name="local")", R"(num="W/10" sg_link_name="local" startx="2")"),
+                         "Unexpected attribute 'startx'");
+    }
+
     SECTION("<sg_location> must name an <sg_link> of its pattern") {
         require_sg_error(valid_local_sg_with(R"(num="W/10" sg_link_name="local")", R"(num="W/10" sg_link_name="missing")"),
                          "The sg_link_name 'missing' of <sg_location> is not the name of an <sg_link>");

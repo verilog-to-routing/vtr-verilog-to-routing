@@ -259,16 +259,20 @@ static std::vector<t_sg_location> parse_sg_location_tags(pugi::xml_node sg_patte
             sg_location.type = sg_location_type_iter->second;
         }
 
+        // Checked for every type, so that a misspelled attribute, or a coordinate attribute without
+        // type="XY_SPECIFIED", is reported rather than ignored
+        std::vector<std::string> expected_attributes = {"num", "sg_link_name", "type"};
         if (sg_location.type == e_sb_location::E_XY_SPECIFIED) {
-            std::vector<std::string> expected_attributes = {"num", "sg_link_name", "type",
-                                                            "x", "y",
-                                                            "startx", "endx", "repeatx", "incrx",
-                                                            "starty", "endy", "repeaty", "incry"};
-            if (is_local) {
-                expected_attributes.insert(expected_attributes.end(), LOCAL_SG_LOCATION_ATTRIBUTES.begin(), LOCAL_SG_LOCATION_ATTRIBUTES.end());
-            }
-            pugiutil::expect_only_attributes(node, expected_attributes, loc_data);
+            expected_attributes.insert(expected_attributes.end(), {"x", "y",
+                                                                   "startx", "endx", "repeatx", "incrx",
+                                                                   "starty", "endy", "repeaty", "incry"});
+        }
+        if (is_local) {
+            expected_attributes.insert(expected_attributes.end(), LOCAL_SG_LOCATION_ATTRIBUTES.begin(), LOCAL_SG_LOCATION_ATTRIBUTES.end());
+        }
+        pugiutil::expect_only_attributes(node, expected_attributes, loc_data);
 
+        if (sg_location.type == e_sb_location::E_XY_SPECIFIED) {
             sg_location.region.x = pugiutil::get_attribute(node, "x", loc_data, pugiutil::OPTIONAL).as_int(ARCH_FPGA_UNDEFINED_VAL);
             sg_location.region.y = pugiutil::get_attribute(node, "y", loc_data, pugiutil::OPTIONAL).as_int(ARCH_FPGA_UNDEFINED_VAL);
 
