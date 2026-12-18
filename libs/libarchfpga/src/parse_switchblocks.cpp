@@ -134,6 +134,13 @@ t_wireconn_inf parse_wireconn(pugi::xml_node node,
                               const std::vector<t_arch_switch_inf>& switches,
                               bool can_skip_from_or_to) {
 
+    // Both forms of the tag accept the same attributes. With <from> or <to> children, the
+    // corresponding type and switchpoint attributes are ignored.
+    expect_only_attributes(node,
+                           {"num_conns", "from_type", "to_type", "from_switchpoint",
+                            "to_switchpoint", "from_order", "to_order", "switch_override", "side", "from_filter"},
+                           loc_data);
+
     size_t num_children = count_children(node, "from", loc_data, ReqOpt::OPTIONAL);
     num_children += count_children(node, "to", loc_data, ReqOpt::OPTIONAL);
 
@@ -178,11 +185,6 @@ static t_wireconn_inf parse_wireconn_inline(pugi::xml_node node,
                                             ReqOpt from_to_required) {
 
     // Parse an inline wireconn definition, using attributes
-    expect_only_attributes(node,
-                           {"num_conns", "from_type", "to_type", "from_switchpoint",
-                            "to_switchpoint", "from_order", "to_order", "switch_override", "side", "from_filter"},
-                           loc_data);
-
     t_wireconn_inf wc;
 
     // get the connection style

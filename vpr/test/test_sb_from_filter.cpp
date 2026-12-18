@@ -226,6 +226,11 @@ TEST_CASE("sb_from_filter_errors", "[vpr][sb_from_filter]") {
         CHECK_THAT(message, ContainsSubstring("Could not evaluate from_filter \"t%(W-W)\" (t=0, W="));
         CHECK_THAT(message, ContainsSubstring("modulo by zero"));
     }
+    SECTION("Unknown attribute in a wireconn with <from> and <to> children") {
+        CHECK_THAT(arch_error_message("<wireconn num_conns=\"from\" from_order=\"fixed\" to_order=\"fixed\" from_mask=\"t%4==1\">"
+                                      "<from type=\"L4\" switchpoint=\"0\"/><to type=\"L4\" switchpoint=\"0\"/></wireconn>"),
+                   ContainsSubstring("from_mask"));
+    }
     SECTION("Scatter-gather wireconn") {
         const std::string scatter_gather_list = "<scatter_gather_list><sg_pattern name=\"sg\" type=\"unidir\"><gather>"
                                                 "<wireconn num_conns=\"1\" from_type=\"L4\" from_switchpoint=\"0\" from_order=\"fixed\" from_filter=\"1\" side=\"l\"/>"
