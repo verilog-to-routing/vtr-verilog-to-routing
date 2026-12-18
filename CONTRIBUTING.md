@@ -166,9 +166,9 @@ The following are general tips for making your pull requests easy to review (and
 
     Unrelated changes make it difficult to accept a pull request, since it does more than what the pull request described.
 
-* Match existing code style
-    When modifying existing code, try match the existing coding style.
-    This helps to keep the code consistent and reduces noise in the pull request (e.g. by avoiding re-formatting changes), which makes it easier to review and more likely to be merged.
+* Follow the coding style
+
+    Follow the [coding style](https://github.com/verilog-to-routing/vtr-verilog-to-routing/blob/master/doc/agents/coding.md) in new code and in the lines you change, but avoid re-formatting other code.
 
 ### AI-Assisted Contributions
 
