@@ -1,0 +1,43 @@
+# Circuit for the strong_model_comb_sink_bits regression test.
+# Architecture: arch/reg_test_archs/model_comb_sink_bits.xml.
+#
+# Registers feed a DSP whose out[0] has no timing path from its inputs.
+# That output feeds four inverters and a LUT before reaching another register.
+# The timing graph must not include a path from the input registers through this chain.
+# If VPR ignores the bit range, it adds that path and reports a longer critical path.
+# The regression checks for this change in delay.
+.model top
+.inputs clk ia0 ia1 ib0 ib1 s x1
+.outputs r_m1 r_m2 r_cy r_n5
+
+.latch ia0 ra0 re clk 0
+.latch ia1 ra1 re clk 0
+.latch ib0 rb0 re clk 0
+.latch ib1 rb1 re clk 0
+
+.subckt dsp a[0]=ra0 a[1]=ra1 b[0]=rb0 b[1]=rb1 addsub=s out[0]=m0 out[1]=m1 out[2]=m2 carry=cy
+
+.names m0 n1
+0 1
+.names n1 n2
+0 1
+.names n2 n3
+0 1
+.names n3 n4
+0 1
+.names n4 x1 n5
+10 1
+01 1
+
+.latch m1 r_m1 re clk 0
+.latch m2 r_m2 re clk 0
+.latch cy r_cy re clk 0
+.latch n5 r_n5 re clk 0
+
+.end
+
+.model dsp
+.inputs a[0] a[1] a[2] a[3] a[4] a[5] a[6] a[7] b[0] b[1] b[2] b[3] b[4] b[5] b[6] b[7] addsub
+.outputs out[0] out[1] out[2] out[3] out[4] out[5] out[6] out[7] out[8] out[9] out[10] out[11] out[12] out[13] out[14] out[15] carry
+.blackbox
+.end
