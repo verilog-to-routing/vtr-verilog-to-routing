@@ -3299,6 +3299,9 @@ The number of additional wires or muxes created by scatter-gather specifications
 
 When instantiated, a scatter-gather pattern gathers connections from a switchblock and passes the connection through a multiplexer and the scatter-gather node which is typically a wire segment, then scatters or fans out somewhere else in the device. These patterns can be used to define 3D switchblocks.
 
+.. note:: Scatter-gather patterns, including local patterns, are only supported by the default RR graph generator.
+    They are ignored when the RR graph is built by the tileable RR graph generator (a ``tileable="true"`` layout with unidirectional segments), which the CRR flow also uses.
+
 .. note:: For inter-layer scatter-gather links (``z_offset`` != 0), VPR skips instantiation when either the gather or scatter endpoint has a short switchblock type (``horizontal_short``, ``vertical_short``, or ``straight_short``).
     This models regions such as TSV holes reserved for power delivery, where inter-layer connectivity is not feasible.
     As a result, some scatter-gather links specified by ``<sg_location>`` tags are ignored at those grid locations even though they match the specified region.
