@@ -195,6 +195,8 @@ struct t_wireconn_inf {
                                     *          larger than 'to')
                                     */
 
+    std::string from_filter; ///< Formula selecting which wires of the 'from' set to keep (non-zero = keep). Empty keeps all.
+
     std::unordered_set<e_side> sides; ///< Used for scatter-gather wireconns determining which sides to gather from / scatter to, ignored in other usages.
 };
 

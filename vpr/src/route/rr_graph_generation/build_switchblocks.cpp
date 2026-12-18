@@ -126,6 +126,7 @@
  */
 
 #include <algorithm>
+#include <memory>
 #include <string_view>
 
 #include "vtr_assert.h"
@@ -233,7 +234,8 @@ t_sb_connection_map* alloc_and_load_switchblock_permutations(const t_chan_detail
     // Holds temporary memory for parsing.
     t_wireconn_scratchpad scratchpad;
 
-    t_sb_connection_map* sb_conns = new t_sb_connection_map;
+    // Owned here until returned, so that it is freed if an error is thrown while it is built
+    std::unique_ptr<t_sb_connection_map> sb_conns = std::make_unique<t_sb_connection_map>();
 
     const auto [wire_type_sizes_x, wire_type_sizes_y] = count_wire_type_sizes(chan_details_x, chan_details_y, nodes_per_chan);
 
@@ -258,14 +260,14 @@ t_sb_connection_map* alloc_and_load_switchblock_permutations(const t_chan_detail
                     // Fill appropriate entry of the sb_conns map with vector specifying the wires the current wire will connect to
                     compute_wire_connections(sb_loc, from_side, to_side,
                                              chan_details_x, chan_details_y, sb,
-                                             wire_type_sizes_x, wire_type_sizes_y, directionality, sb_conns,
+                                             wire_type_sizes_x, wire_type_sizes_y, directionality, sb_conns.get(),
                                              rng, &scratchpad);
                 }
             }
         }
     }
 
-    return sb_conns;
+    return sb_conns.release();
 }
 
 /* deallocates switch block connections sparse array */
@@ -465,7 +467,7 @@ static void compute_wireconn_connections(e_directionality directionality,
                           wireconn.to_switchpoint_order, rng, &scratchpad->potential_dest_wires,
                           &scratchpad->scratch_wires);
 
-    const std::vector<t_wire_switchpoint>& potential_src_wires = scratchpad->potential_src_wires;
+    std::vector<t_wire_switchpoint>& potential_src_wires = scratchpad->potential_src_wires;
     const std::vector<t_wire_switchpoint>& potential_dest_wires = scratchpad->potential_dest_wires;
 
 #ifdef VERBOSE_RR
@@ -508,6 +510,27 @@ static void compute_wireconn_connections(e_directionality directionality,
         return;
     }
 
+    // Keep only the source wires selected by from_filter. The kept wires are re-indexed from 0.
+    if (!wireconn.from_filter.empty()) {
+        size_t num_kept = 0;
+        for (size_t t = 0; t < potential_src_wires.size(); ++t) {
+            int keep_wire;
+            try {
+                keep_wire = scratchpad->formula_cache.evaluate(wireconn.from_filter, potential_dest_wires.size(), t);
+            } catch (const vtr::VtrError& error) {
+                VPR_FATAL_ERROR(VPR_ERROR_ARCH, "Could not evaluate from_filter \"%s\" (t=%zu, W=%zu): %s",
+                                wireconn.from_filter.c_str(), t, potential_dest_wires.size(), error.what());
+            }
+            if (keep_wire != 0) {
+                potential_src_wires[num_kept++] = potential_src_wires[t];
+            }
+        }
+        potential_src_wires.resize(num_kept);
+        if (potential_src_wires.empty()) {
+            return;
+        }
+    }
+
     /* At this point the vectors 'potential_src_wires' and 'potential_dest_wires' contain the indices of the from_type/from_point
      * and to_type/to_point wire segments. Now we compute the connections between them, according to permutation functions */
     size_t src_W = potential_src_wires.size();
@@ -524,7 +547,10 @@ static void compute_wireconn_connections(e_directionality directionality,
                                                wireconn.num_conns_formula,
                                                potential_src_wires.size(),
                                                potential_dest_wires.size());
-    VTR_ASSERT_MSG(num_conns >= 0, "Number of switchblock connections to create must be non-negative");
+    if (num_conns < 0) {
+        VPR_FATAL_ERROR(VPR_ERROR_ARCH, "num_conns \"%s\" of a switch block wireconn is negative (%d) with from=%zu and to=%zu",
+                        wireconn.num_conns_formula.c_str(), num_conns, potential_src_wires.size(), potential_dest_wires.size());
+    }
 
     VTR_LOGV(verbose, "  num_conns: %zu\n", num_conns);
 

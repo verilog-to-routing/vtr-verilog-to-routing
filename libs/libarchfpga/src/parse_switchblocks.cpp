@@ -134,6 +134,13 @@ t_wireconn_inf parse_wireconn(pugi::xml_node node,
                               const std::vector<t_arch_switch_inf>& switches,
                               bool can_skip_from_or_to) {
 
+    // Both forms of the tag accept the same attributes. With <from> or <to> children, the
+    // corresponding type and switchpoint attributes are ignored.
+    expect_only_attributes(node,
+                           {"num_conns", "from_type", "to_type", "from_switchpoint",
+                            "to_switchpoint", "from_order", "to_order", "switch_override", "side", "from_filter"},
+                           loc_data);
+
     size_t num_children = count_children(node, "from", loc_data, ReqOpt::OPTIONAL);
     num_children += count_children(node, "to", loc_data, ReqOpt::OPTIONAL);
 
@@ -157,6 +164,23 @@ t_wireconn_inf parse_wireconn(pugi::xml_node node,
         wireconn.sides.insert(CHAR_SIDE_MAP.at(side_char));
     }
 
+    // Parse the optional "from_filter" field of the <wireconn> tag
+    pugi::xml_attribute from_filter_attr = get_attribute(node, "from_filter", loc_data, pugiutil::OPTIONAL);
+    if (from_filter_attr) {
+        wireconn.from_filter = from_filter_attr.as_string();
+        // An empty filter would silently keep every wire
+        if (wireconn.from_filter.find_first_not_of(" \t\r\n") == std::string::npos) {
+            archfpga_throw(loc_data.filename_c_str(), loc_data.line(node), "from_filter must not be empty\n");
+        }
+        // Only scatter-gather patterns can skip the from or to set
+        if (can_skip_from_or_to) {
+            archfpga_throw(loc_data.filename_c_str(), loc_data.line(node), "from_filter is not supported in scatter-gather patterns\n");
+        }
+        if (wireconn.from_switchpoint_order != e_switch_point_order::FIXED) {
+            archfpga_throw(loc_data.filename_c_str(), loc_data.line(node), "from_filter requires from_order=\"fixed\"\n");
+        }
+    }
+
     return wireconn;
 }
 
@@ -166,11 +190,6 @@ static t_wireconn_inf parse_wireconn_inline(pugi::xml_node node,
                                             ReqOpt from_to_required) {
 
     // Parse an inline wireconn definition, using attributes
-    expect_only_attributes(node,
-                           {"num_conns", "from_type", "to_type", "from_switchpoint",
-                            "to_switchpoint", "from_order", "to_order", "switch_override", "side"},
-                           loc_data);
-
     t_wireconn_inf wc;
 
     // get the connection style
