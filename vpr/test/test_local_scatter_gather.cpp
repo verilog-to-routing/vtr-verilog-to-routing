@@ -305,9 +305,9 @@ TEST_CASE("read_arch_local_sg", "[vpr]") {
     }
 
     SECTION("Unknown <sg_location> attributes are errors for every type") {
-        // A misspelled attribute
-        require_sg_error(valid_local_sg_with(R"(distribution="shuffle")", R"(distrbution="shuffle")"),
-                         "Unexpected attribute 'distrbution'");
+        // An unknown attribute (e.g. a misspelling)
+        require_sg_error(valid_local_sg_with(R"(distribution="shuffle")", R"(distribution_mode="shuffle")"),
+                         "Unexpected attribute 'distribution_mode'");
         // A coordinate attribute is only allowed with type="XY_SPECIFIED"
         require_sg_error(valid_local_sg_with(R"(num="W/10" sg_link_name="local")", R"(num="W/10" sg_link_name="local" startx="2")"),
                          "Unexpected attribute 'startx'");
