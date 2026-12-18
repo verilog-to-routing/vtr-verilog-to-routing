@@ -414,5 +414,24 @@ void check_models(t_arch* arch) {
                 port->index = index;
             }
         }
+
+        // The pb_types tell us how many bits each port has.
+        // Now check that the requested output bits exist.
+        for (t_model_ports* port = model.inputs; port != nullptr; port = port->next) {
+            for (const auto& [sink_port_name, bit_range] : port->combinational_sink_port_bits) {
+                const t_model_ports* sink_port = model.outputs;
+                while (sink_port != nullptr && sink_port_name != sink_port->name) {
+                    sink_port = sink_port->next;
+                }
+                VTR_ASSERT_MSG(sink_port != nullptr, "Combinational sink ports are checked to be outputs when the model is read");
+
+                if (bit_range.high >= sink_port->size) {
+                    archfpga_throw(get_arch_file_name(), 0,
+                                   "Model '%s' input port '%s' has combinational sink '%s[%d:%d]', but port '%s' has only %d bits\n",
+                                   model.name.c_str(), port->name, sink_port_name.c_str(), bit_range.high, bit_range.low,
+                                   sink_port_name.c_str(), sink_port->size);
+                }
+            }
+        }
     }
 }

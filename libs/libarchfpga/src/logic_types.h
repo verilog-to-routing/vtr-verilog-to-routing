@@ -50,6 +50,14 @@ enum PORTS {
     ERR_PORT
 };
 
+/**
+ * @brief A range of port bits, including both end bits.
+ */
+struct t_model_port_bit_range {
+    int low = 0;  ///< Smallest bit number.
+    int high = 0; ///< Largest bit number.
+};
+
 struct t_model_ports {
     enum PORTS dir = ERR_PORT;                         /* port direction */
     char* name = nullptr;                              /* name of this port */
@@ -60,9 +68,20 @@ struct t_model_ports {
     std::string clock;                                 /* The clock associated with this pin (if the pin is sequential) */
     std::vector<std::string> combinational_sink_ports; /* The other ports on this model which are combinationally driven by this port */
 
+    std::unordered_map<std::string, t_model_port_bit_range> combinational_sink_port_bits; ///< Bit ranges for output ports written as v[3:1] or v[3].
+
     t_model_ports* next = nullptr; /* next port */
 
     int index = -1; /* indexing for array look-up */
+
+    /**
+     * @brief Returns true if this input drives bit @p sink_bit of output port @p sink_port_name.
+     *
+     * The output port must be listed in combinational_sink_ports. If no range
+     * is stored for that port, all its bits are connected. Otherwise, only bits
+     * between low and high are connected, including both ends.
+     */
+    bool drives_combinational_sink_bit(const std::string& sink_port_name, int sink_bit) const;
 };
 
 /**
