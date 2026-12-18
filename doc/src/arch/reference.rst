@@ -3262,6 +3262,8 @@ The full format is documented below.
 
         The filter applies to all the ``<func>`` entries of the switch block. To filter some of them differently, use a separate ``<switchblock>`` for each filter.
 
+        At switch blocks on the device perimeter, all wires of a type start or end, so the source set is larger and ``t`` selects different wires than in the core (as for ``<func>`` formulas). To use a different pattern there, use a separate ``<switchblock>`` with ``<switchblock_location type="PERIMETER"/>``.
+
         .. note:: ``from_filter`` requires ``from_order="fixed"``, and is not supported in :ref:`scatter_gather_patterns`.
 
         **Default:** All wires of the source set are used.

@@ -14,6 +14,7 @@ circuit_list_add=ch_intrinsics.v
 
 # Add architectures to list to sweep
 arch_list_add=k4_N8_topology-0.85sL2-0.15gL4-on-cb-off-sb_22nm_22nm.xml
+arch_list_add=k4_N8_topology-0.85sL2-0.15gL4-on-cb-off-sb_22nm_22nm_from_filter.xml
 
 # Parse info and how to parse
 parse_file=vpr_fixed_chan_width.txt
