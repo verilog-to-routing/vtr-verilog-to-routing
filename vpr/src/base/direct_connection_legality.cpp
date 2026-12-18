@@ -96,6 +96,8 @@ bool DirectConnectionLegality::is_direct_legal(t_logical_block_type_ptr from_lb,
 
 const std::set<std::pair<int, int>>& DirectConnectionLegality::direct_sinks(t_logical_block_type_ptr from_lb,
                                                                             int from_top_pin) const {
+    // Empty set returned when (from_lb, from_top_pin) drives no direct connection.
+    // It is static so the returned reference stays valid.
     static const std::set<std::pair<int, int>> no_sinks;
 
     if (from_lb == nullptr || from_lb->index < 0

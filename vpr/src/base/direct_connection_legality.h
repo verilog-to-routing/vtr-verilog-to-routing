@@ -34,7 +34,14 @@ class DirectConnectionLegality {
     DirectConnectionLegality(const std::vector<t_direct_inf>& directs, const DeviceContext& device_ctx);
 
     /**
-     * @brief Returns true if the given source pin and sink pin are connected by a <direct>.
+     * @brief Checks whether the given source pin and sink pin are connected by a <direct>.
+     *
+     * A pin is identified by a logical block type (lb) and a top-level pin of that
+     * type (top_pin), given as its pin_count_in_cluster.
+     *
+     * @param from_lb,from_top_pin Specifies the source pin.
+     * @param to_lb,to_top_pin Specifies the sink pin.
+     * @return True if a <direct> connects the source pin to the sink pin.
      */
     bool is_direct_legal(t_logical_block_type_ptr from_lb,
                          int from_top_pin,
