@@ -373,8 +373,8 @@ class RRGraphView {
             start_x = " (" + std::to_string(node_xhigh(node)) + ","; //start and end coordinates are the same for OPINs and IPINs
             start_y = std::to_string(node_yhigh(node)) + ",";
             start_layer_str = std::to_string(node_layer_low(node)) + ")";
-        } else if (node_type(node) == e_rr_type::SOURCE || node_type(node) == e_rr_type::SINK) {
-            // For SOURCE and SINK the starting and ending coordinate are identical, so just use start
+        } else if (node_type(node) == e_rr_type::SOURCE || node_type(node) == e_rr_type::SINK || node_type(node) == e_rr_type::MUX) {
+            // For SOURCE, SINK and MUX the starting and ending coordinate are identical, so just use start
             start_x = " (" + std::to_string(node_xhigh(node)) + ",";
             start_y = std::to_string(node_yhigh(node)) + ",";
             start_layer_str = std::to_string(node_layer_low(node)) + ")";
