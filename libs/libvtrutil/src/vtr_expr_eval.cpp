@@ -682,6 +682,9 @@ static int apply_rpn_op(const Formula_Object& arg1, const Formula_Object& arg2, 
             result = arg1.data.num * arg2.data.num;
             break;
         case E_OP_DIV:
+            if (arg2.data.num == 0) {
+                throw vtr::VtrError(vtr::string_fmt("in apply_rpn_op: division by zero\n"), __FILE__, __LINE__);
+            }
             result = arg1.data.num / arg2.data.num;
             break;
         case E_OP_MAX:
@@ -718,6 +721,9 @@ static int apply_rpn_op(const Formula_Object& arg1, const Formula_Object& arg2, 
             result = arg1.data.num == arg2.data.num;
             break;
         case E_OP_MOD:
+            if (arg2.data.num == 0) {
+                throw vtr::VtrError(vtr::string_fmt("in apply_rpn_op: modulo by zero\n"), __FILE__, __LINE__);
+            }
             result = arg1.data.num % arg2.data.num;
             break;
         case E_OP_AA:

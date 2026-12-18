@@ -512,7 +512,14 @@ static void compute_wireconn_connections(e_directionality directionality,
     if (!wireconn.from_filter.empty()) {
         size_t num_kept = 0;
         for (size_t t = 0; t < potential_src_wires.size(); ++t) {
-            if (scratchpad->formula_cache.evaluate(wireconn.from_filter, potential_dest_wires.size(), t) != 0) {
+            int keep_wire;
+            try {
+                keep_wire = scratchpad->formula_cache.evaluate(wireconn.from_filter, potential_dest_wires.size(), t);
+            } catch (const vtr::VtrError& error) {
+                VPR_FATAL_ERROR(VPR_ERROR_ARCH, "Could not evaluate from_filter \"%s\" (t=%zu, W=%zu): %s",
+                                wireconn.from_filter.c_str(), t, potential_dest_wires.size(), error.what());
+            }
+            if (keep_wire != 0) {
                 potential_src_wires[num_kept++] = potential_src_wires[t];
             }
         }

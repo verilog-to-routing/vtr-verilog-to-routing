@@ -24,6 +24,7 @@
 #include "globals.h"
 #include "read_xml_arch_file.h"
 #include "vpr_api.h"
+#include "vpr_error.h"
 
 namespace {
 
@@ -158,6 +159,31 @@ std::string arch_error_message(const std::string& wireconn, const std::string& e
     return message;
 }
 
+/// @brief Builds the RR graph with the given <wireconn> and returns the message of the expected RR graph build error.
+std::string rr_graph_error_message(const std::string& wireconn) {
+    write_arch_variant(wireconn);
+
+    // Value-initialized: vpr_init does not set every option (e.g. doAP when a stage is given)
+    t_vpr_setup vpr_setup = t_vpr_setup();
+    t_arch arch = t_arch();
+    t_options options = t_options();
+    const char* argv[] = {"test_vpr", kTmpArchFile, kCircuitFile, "--device", "no_cut", "--route_chan_width", "160", "--route"};
+    reset_netlist_contexts();
+    vpr_init(sizeof(argv) / sizeof(argv[0]), argv, &options, &vpr_setup, &arch);
+
+    std::string message;
+    try {
+        vpr_create_device(vpr_setup, arch);
+    } catch (const VprError& error) {
+        message = error.what();
+    }
+
+    vpr_free_all(arch, vpr_setup);
+    reset_netlist_contexts();
+    std::remove(kTmpArchFile);
+    return message;
+}
+
 TEST_CASE("sb_from_filter_edges", "[vpr][sb_from_filter]") {
     // Source wires 1, 2, 5, 6, ..., 18 are kept, and drive destination wires 0 to 9 in order
     const std::set<t_sb_edge> filtered_edges = {{1, 0}, {2, 1}, {5, 2}, {6, 3}, {9, 4}, {10, 5}, {13, 6}, {14, 7}, {17, 8}, {18, 9}};
@@ -188,6 +214,17 @@ TEST_CASE("sb_from_filter_errors", "[vpr][sb_from_filter]") {
     SECTION("Shuffled from_order") {
         CHECK_THAT(arch_error_message(inline_wireconn("num_conns=\"from\" from_order=\"shuffled\" from_filter=\"1\"")),
                    ContainsSubstring("from_filter requires from_order=\"fixed\""));
+    }
+    SECTION("Filter that cannot be evaluated") {
+        // 'i' is not a variable of the filter: reported when the RR graph is built
+        std::string message = rr_graph_error_message(inline_wireconn("num_conns=\"from\" from_order=\"fixed\" from_filter=\"i%2\""));
+        CHECK_THAT(message, ContainsSubstring("Could not evaluate from_filter \"i%2\" (t=0, W="));
+        CHECK_THAT(message, ContainsSubstring("No value found for variable 'i'"));
+    }
+    SECTION("Filter with a modulo by zero") {
+        std::string message = rr_graph_error_message(inline_wireconn("num_conns=\"from\" from_order=\"fixed\" from_filter=\"t%(W-W)\""));
+        CHECK_THAT(message, ContainsSubstring("Could not evaluate from_filter \"t%(W-W)\" (t=0, W="));
+        CHECK_THAT(message, ContainsSubstring("modulo by zero"));
     }
     SECTION("Scatter-gather wireconn") {
         const std::string scatter_gather_list = "<scatter_gather_list><sg_pattern name=\"sg\" type=\"unidir\"><gather>"
