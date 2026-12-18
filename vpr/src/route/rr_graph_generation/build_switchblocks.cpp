@@ -126,6 +126,7 @@
  */
 
 #include <algorithm>
+#include <memory>
 #include <string_view>
 
 #include "vtr_assert.h"
@@ -233,7 +234,8 @@ t_sb_connection_map* alloc_and_load_switchblock_permutations(const t_chan_detail
     // Holds temporary memory for parsing.
     t_wireconn_scratchpad scratchpad;
 
-    t_sb_connection_map* sb_conns = new t_sb_connection_map;
+    // Owned here until returned, so that it is freed if an error is thrown while it is built
+    std::unique_ptr<t_sb_connection_map> sb_conns = std::make_unique<t_sb_connection_map>();
 
     const auto [wire_type_sizes_x, wire_type_sizes_y] = count_wire_type_sizes(chan_details_x, chan_details_y, nodes_per_chan);
 
@@ -258,14 +260,14 @@ t_sb_connection_map* alloc_and_load_switchblock_permutations(const t_chan_detail
                     // Fill appropriate entry of the sb_conns map with vector specifying the wires the current wire will connect to
                     compute_wire_connections(sb_loc, from_side, to_side,
                                              chan_details_x, chan_details_y, sb,
-                                             wire_type_sizes_x, wire_type_sizes_y, directionality, sb_conns,
+                                             wire_type_sizes_x, wire_type_sizes_y, directionality, sb_conns.get(),
                                              rng, &scratchpad);
                 }
             }
         }
     }
 
-    return sb_conns;
+    return sb_conns.release();
 }
 
 /* deallocates switch block connections sparse array */
@@ -545,7 +547,10 @@ static void compute_wireconn_connections(e_directionality directionality,
                                                wireconn.num_conns_formula,
                                                potential_src_wires.size(),
                                                potential_dest_wires.size());
-    VTR_ASSERT_MSG(num_conns >= 0, "Number of switchblock connections to create must be non-negative");
+    if (num_conns < 0) {
+        VPR_FATAL_ERROR(VPR_ERROR_ARCH, "num_conns \"%s\" of a switch block wireconn is negative (%d) with from=%zu and to=%zu",
+                        wireconn.num_conns_formula.c_str(), num_conns, potential_src_wires.size(), potential_dest_wires.size());
+    }
 
     VTR_LOGV(verbose, "  num_conns: %zu\n", num_conns);
 

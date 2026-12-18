@@ -165,8 +165,13 @@ t_wireconn_inf parse_wireconn(pugi::xml_node node,
     }
 
     // Parse the optional "from_filter" field of the <wireconn> tag
-    wireconn.from_filter = get_attribute(node, "from_filter", loc_data, pugiutil::OPTIONAL).as_string();
-    if (!wireconn.from_filter.empty()) {
+    pugi::xml_attribute from_filter_attr = get_attribute(node, "from_filter", loc_data, pugiutil::OPTIONAL);
+    if (from_filter_attr) {
+        wireconn.from_filter = from_filter_attr.as_string();
+        // An empty filter would silently keep every wire
+        if (wireconn.from_filter.find_first_not_of(" \t\r\n") == std::string::npos) {
+            archfpga_throw(loc_data.filename_c_str(), loc_data.line(node), "from_filter must not be empty\n");
+        }
         // Only scatter-gather patterns can skip the from or to set
         if (can_skip_from_or_to) {
             archfpga_throw(loc_data.filename_c_str(), loc_data.line(node), "from_filter is not supported in scatter-gather patterns\n");

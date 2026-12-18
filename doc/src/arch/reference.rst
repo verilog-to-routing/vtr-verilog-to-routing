@@ -3262,9 +3262,18 @@ The full format is documented below.
 
         The filter applies to all the ``<func>`` entries of the switch block. To filter some of them differently, use a separate ``<switchblock>`` for each filter.
 
-        At switch blocks on the device perimeter, all wires of a type start or end, so the source set is larger and ``t`` selects different wires than in the core (as for ``<func>`` formulas). To use a different pattern there, use a separate ``<switchblock>`` with ``<switchblock_location type="PERIMETER"/>``.
+        At switch blocks on the device perimeter, every wire on a side whose channel ends at the device edge starts or ends there, so it is at switchpoint 0 (wires on the other sides pass through as usual).
+        The source set can therefore be larger, smaller or even empty on such a side (for example, if it only uses ``from_switchpoint="1"``), and ``t`` selects different wires than in the core (as for ``<func>`` formulas).
+        To use a different pattern there, give the core and the perimeter their own ``<switchblock>``, with ``<switchblock_location type="CORE"/>`` and ``<switchblock_location type="PERIMETER"/>``.
+        A ``PERIMETER`` switch block added next to an ``EVERYWHERE`` one adds its connections to those of the ``EVERYWHERE`` one: it does not replace them.
 
-        .. note:: ``from_filter`` requires ``from_order="fixed"``, and is not supported in :ref:`scatter_gather_patterns`.
+        The filter only limits the connections this ``<wireconn>`` makes from its source wires.
+        A wire that the filter drops can still drive other wires through other ``<wireconn>`` or ``<switchblock>`` entries, and at ``horizontal_short``, ``vertical_short`` and ``straight_short`` switch block locations (see ``<sb_loc>``), where same-track electrical shorts are made instead of the custom switch block connections.
+
+        In a bidirectional switch block, each connection that the filter keeps is also made in the reverse direction, so a dropped wire loses both directions of its connections from this ``<wireconn>``.
+        The filter is only evaluated on the source set as written: ``t`` indexes those wires, never the wires of the reverse direction.
+
+        .. note:: ``from_filter`` must not be empty, requires ``from_order="fixed"``, and is not supported in :ref:`scatter_gather_patterns`.
 
         **Default:** All wires of the source set are used.
 

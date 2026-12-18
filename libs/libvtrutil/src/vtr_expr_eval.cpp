@@ -635,6 +635,11 @@ static int parse_rpn_vector(vector<Formula_Object>& rpn_vec) {
                 }
             } while (E_FML_OPERATOR != rpn_vec[ivec].type);
 
+            // A binary operator needs two operands before it (e.g. "t==", "t%" or the unsupported unary "-1")
+            if (ivec < 2) {
+                throw vtr::VtrError(vtr::string_fmt("parse_rpn_vector: operator '%s' is missing an operand\n", rpn_vec[ivec].to_string().c_str()), __FILE__, __LINE__);
+            }
+
             /* now we apply the selected operation to the two previous entries */
             /* the result is stored in the object that used to be the operation */
             rpn_vec[ivec].data.num = apply_rpn_op(rpn_vec[ivec - 2], rpn_vec[ivec - 1], rpn_vec[ivec]);

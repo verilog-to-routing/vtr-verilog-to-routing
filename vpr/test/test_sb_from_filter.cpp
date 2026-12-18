@@ -221,10 +221,23 @@ TEST_CASE("sb_from_filter_errors", "[vpr][sb_from_filter]") {
         CHECK_THAT(message, ContainsSubstring("Could not evaluate from_filter \"i%2\" (t=0, W="));
         CHECK_THAT(message, ContainsSubstring("No value found for variable 'i'"));
     }
+    SECTION("Filter that makes num_conns negative") {
+        // Only one source wire is kept, so from-2 is -1
+        CHECK_THAT(rr_graph_error_message(inline_wireconn("num_conns=\"from-2\" from_order=\"fixed\" from_filter=\"t==0\"")),
+                   ContainsSubstring("num_conns \"from-2\" of a switch block wireconn is negative (-1) with from=1"));
+    }
     SECTION("Filter with a modulo by zero") {
         std::string message = rr_graph_error_message(inline_wireconn("num_conns=\"from\" from_order=\"fixed\" from_filter=\"t%(W-W)\""));
         CHECK_THAT(message, ContainsSubstring("Could not evaluate from_filter \"t%(W-W)\" (t=0, W="));
         CHECK_THAT(message, ContainsSubstring("modulo by zero"));
+    }
+    SECTION("Empty filter") {
+        CHECK_THAT(arch_error_message(inline_wireconn("num_conns=\"from\" from_order=\"fixed\" from_filter=\"\"")),
+                   ContainsSubstring("from_filter must not be empty"));
+    }
+    SECTION("Whitespace-only filter") {
+        CHECK_THAT(arch_error_message(inline_wireconn("num_conns=\"from\" from_order=\"fixed\" from_filter=\"  \"")),
+                   ContainsSubstring("from_filter must not be empty"));
     }
     SECTION("Unknown attribute in a wireconn with <from> and <to> children") {
         CHECK_THAT(arch_error_message("<wireconn num_conns=\"from\" from_order=\"fixed\" to_order=\"fixed\" from_mask=\"t%4==1\">"

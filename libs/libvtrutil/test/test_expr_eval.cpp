@@ -97,6 +97,17 @@ TEST_CASE("Empty Expressions", "[vtr_expr_eval]") {
     REQUIRE_THROWS_AS(parser.parse_formula("  ", vars), vtr::VtrError);
 }
 
+TEST_CASE("Missing Operands", "[vtr_expr_eval]") {
+    vtr::FormulaParser parser;
+    vtr::t_formula_data vars;
+    vars.set_var_value("t", 0);
+
+    REQUIRE_THROWS_AS(parser.parse_formula("t==", vars), vtr::VtrError);
+    REQUIRE_THROWS_AS(parser.parse_formula("t%", vars), vtr::VtrError);
+    REQUIRE_THROWS_AS(parser.parse_formula("-1", vars), vtr::VtrError); // Unary minus is unsupported
+    REQUIRE_THROWS_AS(parser.parse_formula("1 + + 2", vars), vtr::VtrError);
+}
+
 TEST_CASE("Division by Zero", "[vtr_expr_eval]") {
     vtr::FormulaParser parser;
     vtr::t_formula_data vars;
