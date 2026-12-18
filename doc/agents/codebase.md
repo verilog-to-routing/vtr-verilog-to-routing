@@ -19,8 +19,8 @@
 
 | Subdirectory | Responsibility |
 |--------------|---------------|
-| `base/` | Core data structures: atom netlist, clustered netlist, device grid. **Start here when exploring data structures** — `vpr_context.h` defines all major contexts and `globals.h` exposes the global `g_vpr_ctx` accessor. |
-| `pack/` | Technology mapping and clustering (LUT/FF packing into CLBs). Entry point: `pack.h` / `try_pack()` |
+| `base/` | Core data structures: atom netlist, clustered netlist, block locations. `vpr_context.h` defines all major contexts and `globals.h` exposes the global `g_vpr_ctx` accessor. |
+| `pack/` | Prepacking and clustering (LUT/FF packing into CLBs). Entry point: `pack.h` / `try_pack()` |
 | `place/` | Simulated annealing placement. Entry point: `place.h` / `try_place()`. Subdirectories: `delay_model/` (placement delay models), `move_generators/` (SA move types), `timing/` (placement timing criticalities) |
 | `route/` | Maze routing and connection router. Entry point: `route.h` / `route()`. Subdirectories: `router_lookahead/` (lookahead cost computation), `rr_graph_generation/` (building the routing resource graph) |
 | `timing/` | Static timing analysis integration (uses Tatum library in `libs/EXTERNAL/libtatum`) |
@@ -54,7 +54,7 @@ All major VPR data structures are held in contexts accessible via `g_vpr_ctx` (d
 
 | Library | Purpose |
 |---------|---------|
-| `libarchfpga` | FPGA architecture XML parser and data structures (`arch_types.h`) |
+| `libarchfpga` | FPGA architecture XML parser (`read_xml_arch_file.h`) and data structures (`physical_types.h`) |
 | `libvtrutil` | Common utilities: logging, data structures (`vtr_vector`, `vtr_ndmatrix`, etc.) |
 | `librrgraph` | Routing resource graph (RRG) data structures and serialization |
 | `libpugiutil` | XML parsing helpers wrapping pugixml |
@@ -62,15 +62,21 @@ All major VPR data structures are held in contexts accessible via `g_vpr_ctx` (d
 | `liblog` | Logging infrastructure |
 | `librtlnumber` | RTL number representation |
 
-## External Subtrees (`libs/EXTERNAL/`)
+## External Code (`libs/EXTERNAL/`)
 
-`libs/EXTERNAL/` contains code pulled in from upstream repositories via `git subtree`: `libargparse`, `libblifparse`, `libsdcparse`, and `libtatum`. Do not modify files under `libs/EXTERNAL/` directly — changes must be made in the upstream repository and then synced into VTR using `dev/external_subtrees.py`. The `abc/` directory at the repo root is similarly external and should not be modified directly.
+`libs/EXTERNAL/` holds third-party code. Do not modify it directly. Make changes in the upstream repository, then bring them into VTR:
+
+- **Git submodules:** `eigen`, `libcatch2`, `libezgl`, `libsdcparse`, `sockpp`, `yaml-cpp`, `yosys` and `yosys-slang`.
+- **Git subtrees**, synced with `dev/external_subtrees.py`: `libargparse`, `libblifparse`, `libtatum` and `capnproto`.
+- **Copied in manually:** `libpugixml`.
+
+The `abc/` directory at the repo root is also a subtree and should not be modified directly.
 
 ## VTR Flow (`vtr_flow/`)
 
 | Subdirectory | Content |
 |---|---|
-| `scripts/` | Python flow orchestration (`run_vtr_flow.py`, `run_vtr_task.py`, `parse_vtr_task.py`) |
+| `scripts/` | Python flow orchestration (`run_vtr_flow.py`, `run_vtr_task.py`, `python_libs/vtr/parse_vtr_task.py`) |
 | `tasks/regression_tests/` | Regression task configs and golden results |
 | `arch/` | FPGA architecture XML files |
 | `benchmarks/` | Benchmark circuits (Verilog, BLIF) including VTR, Koios, Titan |
