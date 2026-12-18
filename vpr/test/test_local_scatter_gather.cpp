@@ -292,6 +292,18 @@ TEST_CASE("read_arch_local_sg", "[vpr]") {
                                           arch, physical_tile_types));
     }
 
+    SECTION("Pattern names must be unique") {
+        require_sg_error(valid_local_sg_with(R"(<sg_pattern name="l2" type="unidir">)", R"(<sg_pattern name="l1" type="unidir">)"),
+                         "Duplicate scatter-gather pattern name 'l1'");
+    }
+
+    SECTION("<sg_link> names must be unique within a pattern") {
+        require_sg_error(valid_local_sg_with(R"(<sg_link name="local" mux="local_mux"/>)",
+                                             R"(<sg_link name="local" mux="local_mux"/>
+        <sg_link name="local" mux="local_mux"/>)"),
+                         "Duplicate <sg_link> name 'local'");
+    }
+
     SECTION("<sg_location> must name an <sg_link> of its pattern") {
         require_sg_error(valid_local_sg_with(R"(num="W/10" sg_link_name="local")", R"(num="W/10" sg_link_name="missing")"),
                          "The sg_link_name 'missing' of <sg_location> is not the name of an <sg_link>");

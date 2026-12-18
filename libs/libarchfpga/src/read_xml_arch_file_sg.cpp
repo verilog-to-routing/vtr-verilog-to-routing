@@ -14,7 +14,7 @@
 #include "vtr_util.h"
 
 /**
- * @brief Parses all <sg_link> tags under a <sg_link_list> tag.
+ * @brief Parses all <sg_link> tags under a <sg_link_list> tag. Their names must be unique.
  * 
  * @param sg_link_list_tag XML node pointing to the <sg_link_list> tag.
  * @param loc_data Points to the location in the architecture file where the parser is reading. Used for printing error messages.
@@ -31,6 +31,16 @@ static std::vector<t_sg_link> parse_sg_link_tags(pugi::xml_node sg_link_list_tag
 
         t_sg_link sg_link;
         sg_link.name = pugiutil::get_attribute(node, "name", loc_data).as_string();
+
+        // <sg_location> tags refer to the links by name
+        bool is_duplicate = std::ranges::any_of(sg_link_list, [&sg_link](const t_sg_link& other) noexcept {
+            return other.name == sg_link.name;
+        });
+        if (is_duplicate) {
+            archfpga_throw(loc_data.filename_c_str(), loc_data.line(node),
+                           "Duplicate <sg_link> name '%s': each <sg_link> of a <sg_pattern> must have a unique name.",
+                           sg_link.name.c_str());
+        }
 
         std::string_view mux_name = pugiutil::get_attribute(node, "mux", loc_data, pugiutil::OPTIONAL).as_string();
         if (!mux_name.empty()) {
@@ -635,6 +645,17 @@ void process_sg_tag(pugi::xml_node sg_list_tag,
         t_scatter_gather_pattern sg;
 
         sg.name = pugiutil::get_attribute(sg_tag, "name", loc_data).as_string();
+
+        // Patterns are referred to by name (<sgconn>, <interdie_wire>), and local patterns seed their random
+        // choices with their name
+        bool is_duplicate = std::ranges::any_of(sg_patterns, [&sg](const t_scatter_gather_pattern& other) noexcept {
+            return other.name == sg.name;
+        });
+        if (is_duplicate) {
+            archfpga_throw(loc_data.filename_c_str(), loc_data.line(sg_tag),
+                           "Duplicate scatter-gather pattern name '%s': each <sg_pattern> must have a unique name.",
+                           sg.name.c_str());
+        }
 
         std::string sg_tag_type = pugiutil::get_attribute(sg_tag, "type", loc_data).as_string();
         if (sg_tag_type == "unidir") {
