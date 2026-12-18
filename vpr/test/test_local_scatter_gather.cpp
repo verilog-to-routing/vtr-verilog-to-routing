@@ -277,7 +277,7 @@ TEST_CASE("read_arch_local_sg", "[vpr]") {
     SECTION("num_conns of a local pattern can only use W") {
         // 'from' and 'to' are only defined for non-local patterns
         require_sg_error(valid_local_sg_with(R"(<wireconn num_conns="4" from_type="L4")", R"(<wireconn num_conns="from" from_type="L4")"),
-                         "'from' and 'to' are only defined for non-local patterns");
+                         "'from' and 'to' are only defined for the num_conns of non-local patterns");
         require_sg_error(valid_local_sg_with(R"(<wireconn num_conns="2" to_type="L4")", R"(<wireconn num_conns="2*to" to_type="L4")"),
                          "Invalid num_conns '2*to' of <wireconn>");
         require_sg_error(valid_local_sg_with(R"(<pinconn num_conns="2" from_pin="clb.O"/>)", R"(<pinconn num_conns="from" from_pin="clb.O"/>)"),
@@ -290,6 +290,23 @@ TEST_CASE("read_arch_local_sg", "[vpr]") {
         std::vector<t_physical_tile_type> physical_tile_types;
         REQUIRE_NOTHROW(read_arch_with_sg(valid_local_sg_with(R"(<wireconn num_conns="4" from_type="L4")", R"(<wireconn num_conns="W/25" from_type="L4")"),
                                           arch, physical_tile_types));
+    }
+
+    SECTION("<sg_location> must name an <sg_link> of its pattern") {
+        require_sg_error(valid_local_sg_with(R"(num="W/10" sg_link_name="local")", R"(num="W/10" sg_link_name="missing")"),
+                         "The sg_link_name 'missing' of <sg_location> is not the name of an <sg_link>");
+    }
+
+    SECTION("num of a local <sg_location> must be a formula in W") {
+        require_sg_error(valid_local_sg_with(R"(num="W/10")", R"(num="from")"),
+                         "Invalid num 'from' of <sg_location>");
+        require_sg_error(valid_local_sg_with(R"(num="W/10")", R"(num="W/")"),
+                         "Invalid num 'W/' of <sg_location>");
+
+        // Whether num is negative depends on W, so it is checked when the RR graph is built, not by the parser
+        t_arch arch;
+        std::vector<t_physical_tile_type> physical_tile_types;
+        REQUIRE_NOTHROW(read_arch_with_sg(valid_local_sg_with(R"(num="W/10")", R"(num="W-150")"), arch, physical_tile_types));
     }
 
     SECTION("An unknown switch is an error") {

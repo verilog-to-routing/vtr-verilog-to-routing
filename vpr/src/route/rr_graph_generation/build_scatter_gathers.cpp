@@ -597,8 +597,14 @@ static int assign_local_sg_ptcs(const std::vector<t_scatter_gather_pattern>& sg_
                 continue;
             }
 
+            // The parser checks the syntax of num, but its value depends on the channel width, known only here
             const int num = formula_parser.parse_formula(sg_location.num, formula_data);
-            VTR_ASSERT(num >= 0);
+            if (num < 0) {
+                VPR_FATAL_ERROR(VPR_ERROR_ARCH,
+                                "The num '%s' of <sg_location> %zu of scatter-gather pattern '%s' is %d at channel width W=%d: "
+                                "it must not be negative.\n",
+                                sg_location.num.c_str(), i_location, sg_pattern.name.c_str(), num, formula_data.get_var_value("W"));
+            }
             num_instances[i_pattern][i_location] = num;
             next_ptc += num;
         }

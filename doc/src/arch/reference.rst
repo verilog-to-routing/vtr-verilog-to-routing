@@ -3388,9 +3388,9 @@ An example is shown below:
 
     Instantiates the scatter-gather pattern with the specified sg_link.
 
-    :req_param num: Number of scatter-gather instances per matching location (e.g. per switch block). May be an integer or a formula; the variable ``W`` denotes the routing channel width when the expression is evaluated.
-    
-    :req_param sg_link_name: Name of the ``sg_link`` used in the instantiation
+    :req_param num: Number of scatter-gather instances per matching location (e.g. per switch block). May be an integer or a formula; the variable ``W`` denotes the routing channel width when the expression is evaluated. It must not be negative.
+
+    :req_param sg_link_name: Name of the ``sg_link`` used in the instantiation. It must be the name of one of the ``<sg_link>`` tags of the pattern.
 
     :req_param type: Can be one of the following strings:
         * ``EVERYWHERE`` – at each switch block of the FPGA

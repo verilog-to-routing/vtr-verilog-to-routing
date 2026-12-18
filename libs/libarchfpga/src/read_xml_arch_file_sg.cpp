@@ -160,9 +160,43 @@ static void parse_local_sg_location_attributes(pugi::xml_node node,
 }
 
 /**
+ * @brief Checks a formula of a local pattern: the num of an <sg_location>, or the num_conns of a connection specification.
+ *
+ * Local patterns evaluate these formulas with the variable W (the maximum channel width) only: the 'from' and 'to'
+ * variables of the num_conns of non-local patterns are not defined for them. The formula is evaluated once with a
+ * sample W, so that an unknown variable or a malformed formula is reported at its line here, rather than when the
+ * RR graph is built. Its value is not checked, since it depends on the actual W.
+ *
+ * @param formula The formula.
+ * @param attribute_name The name of the attribute holding the formula. Used for error messages.
+ * @param tag XML node pointing to the tag holding the formula. Used for error messages.
+ * @param loc_data Points to the location in the architecture file where the parser is reading. Used for printing error messages.
+ */
+static void check_local_sg_formula(const std::string& formula,
+                                   const char* attribute_name,
+                                   pugi::xml_node tag,
+                                   const pugiutil::loc_data& loc_data) {
+    vtr::FormulaParser formula_parser;
+    vtr::t_formula_data formula_data;
+    // Only the variables and the syntax of the formula are checked, so any channel width works
+    formula_data.set_var_value("W", 100);
+
+    try {
+        formula_parser.parse_formula(formula, formula_data);
+    } catch (const vtr::VtrError& error) {
+        archfpga_throw(loc_data.filename_c_str(), loc_data.line(tag),
+                       "Invalid %s '%s' of <%s> in a local scatter-gather pattern: %s"
+                       "In a local pattern, %s is an integer or a formula in W "
+                       "('from' and 'to' are only defined for the num_conns of non-local patterns).",
+                       attribute_name, formula.c_str(), tag.name(), error.what(), attribute_name);
+    }
+}
+
+/**
  * @brief Parses all <sg_location> tags under a <sg_pattern> tag.
  * 
  * @param sg_pattern_tag XML node pointing to the <sg_pattern> tag.
+ * @param sg_links The parsed <sg_link> tags of the pattern. Each 'sg_link_name' must name one of them.
  * @param is_local True if the pattern is local (all of its links have zero offsets). Only local patterns may
  *        use the attributes in LOCAL_SG_LOCATION_ATTRIBUTES.
  * @param physical_tile_types All physical tile types of the architecture. Used to resolve the 'tile' attribute.
@@ -170,6 +204,7 @@ static void parse_local_sg_location_attributes(pugi::xml_node node,
  * @return std::vector<t_sg_location> contains information of scatter gather locations.
  */
 static std::vector<t_sg_location> parse_sg_location_tags(pugi::xml_node sg_pattern_tag,
+                                                         const std::vector<t_sg_link>& sg_links,
                                                          bool is_local,
                                                          const std::vector<t_physical_tile_type>& physical_tile_types,
                                                          const pugiutil::loc_data& loc_data) {
@@ -192,6 +227,19 @@ static std::vector<t_sg_location> parse_sg_location_tags(pugi::xml_node sg_patte
 
         sg_location.num = pugiutil::get_attribute(node, "num", loc_data).as_string();
         sg_location.sg_link_name = pugiutil::get_attribute(node, "sg_link_name", loc_data).as_string();
+
+        bool has_sg_link = std::ranges::any_of(sg_links, [&sg_location](const t_sg_link& sg_link) noexcept {
+            return sg_link.name == sg_location.sg_link_name;
+        });
+        if (!has_sg_link) {
+            archfpga_throw(loc_data.filename_c_str(), loc_data.line(node),
+                           "The sg_link_name '%s' of <sg_location> is not the name of an <sg_link> of its <sg_pattern>.",
+                           sg_location.sg_link_name.c_str());
+        }
+
+        if (is_local) {
+            check_local_sg_formula(sg_location.num, "num", node, loc_data);
+        }
 
         auto sg_location_type_iter = SB_LOCATION_STRING_MAP.find(pugiutil::get_attribute(node, "type", loc_data).as_string());
         if (sg_location_type_iter == SB_LOCATION_STRING_MAP.end()) {
@@ -428,37 +476,6 @@ static t_sg_conn parse_sg_sgconn_tag(pugi::xml_node sgconn_tag,
 }
 
 /**
- * @brief Checks the num_conns formula of a connection specification of a local pattern.
- *
- * Local patterns evaluate num_conns with the variable W (the maximum channel width) only: the 'from' and 'to'
- * variables of non-local patterns are not defined for them. The formula is evaluated once with a sample W, so
- * that an unknown variable or a malformed formula is reported at its line here, rather than when the RR graph
- * is built.
- *
- * @param num_conns_formula The num_conns formula.
- * @param conn_tag XML node pointing to the <wireconn>, <pinconn> or <sgconn> tag. Used for error messages.
- * @param loc_data Points to the location in the architecture file where the parser is reading. Used for printing error messages.
- */
-static void check_local_sg_num_conns(const std::string& num_conns_formula,
-                                     pugi::xml_node conn_tag,
-                                     const pugiutil::loc_data& loc_data) {
-    vtr::FormulaParser formula_parser;
-    vtr::t_formula_data formula_data;
-    // Only the variables and the syntax of the formula are checked, so any channel width works
-    formula_data.set_var_value("W", 100);
-
-    try {
-        formula_parser.parse_formula(num_conns_formula, formula_data);
-    } catch (const vtr::VtrError& error) {
-        archfpga_throw(loc_data.filename_c_str(), loc_data.line(conn_tag),
-                       "Invalid num_conns '%s' of <%s> in a local scatter-gather pattern: %s"
-                       "In a local pattern, num_conns is an integer or a formula in W "
-                       "('from' and 'to' are only defined for non-local patterns).",
-                       num_conns_formula.c_str(), conn_tag.name(), error.what());
-    }
-}
-
-/**
  * @brief Parses the connection specifications of a <gather> or <scatter> tag.
  *
  * A non-local pattern must have exactly one <wireconn> tag. A local pattern may have any number of <wireconn>
@@ -514,7 +531,7 @@ static std::vector<t_sg_conn> parse_sg_conn_tags(pugi::xml_node conn_list_tag,
             VTR_ASSERT(conn_tag_name == "sgconn");
             sg_conns.push_back(parse_sg_sgconn_tag(conn_tag, switches, loc_data));
         }
-        check_local_sg_num_conns(sg_conns.back().wireconn.num_conns_formula, conn_tag, loc_data);
+        check_local_sg_formula(sg_conns.back().wireconn.num_conns_formula, "num_conns", conn_tag, loc_data);
     }
 
     if (sg_conns.empty()) {
@@ -645,7 +662,7 @@ void process_sg_tag(pugi::xml_node sg_list_tag,
         pugi::xml_node scatter_node = pugiutil::get_single_child(sg_tag, "scatter", loc_data);
         sg.scatter_conns = parse_sg_conn_tags(scatter_node, /*is_gather=*/false, is_local, switches, physical_tile_types, sg_tag, loc_data);
 
-        sg.sg_locations = parse_sg_location_tags(sg_tag, is_local, physical_tile_types, loc_data);
+        sg.sg_locations = parse_sg_location_tags(sg_tag, sg.sg_links, is_local, physical_tile_types, loc_data);
 
         if (is_local) {
             check_local_sg_pattern(sg, physical_tile_types, sg_tag, loc_data);
