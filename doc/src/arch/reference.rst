@@ -3327,6 +3327,7 @@ The full format is documented below.
     The 'to' set is all L4 switchpoint 0's.
     Note that since different switchpoints are selected from different segment types it is not possible to specify this without using ``<from>`` sub-tags.
 
+
 .. _scatter_gather_patterns:
 
 Scatter-Gather Patterns
