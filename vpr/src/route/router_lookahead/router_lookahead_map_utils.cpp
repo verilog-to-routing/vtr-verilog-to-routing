@@ -917,6 +917,14 @@ static void dijkstra_flood_to_wires(int itile,
                     continue;
                 }
 
+                // Don't expand IPINs fed by a MUX. A SINK reached through them would be recorded as a direct
+                // connection, which the lookahead gives no wire cost whatever the distance. Local muxes only feed
+                // pins of their own tile, so such a path would make the estimate of this SOURCE/OPIN to any
+                // target near zero. Paths through MUX nodes to wires are still recorded.
+                if (curr_rr_type == e_rr_type::MUX && rr_graph.node_type(next_node) == e_rr_type::IPIN) {
+                    continue;
+                }
+
                 t_pq_entry next;
                 next.congestion = curr.congestion + incr_cong; // Of current node
                 next.delay = curr.delay + incr_delay;          // To reach next node

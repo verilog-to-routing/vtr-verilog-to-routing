@@ -8,6 +8,8 @@
 #include "physical_types_util.h"
 #include "rr_graph_cost.h"
 #include "router_lookahead.h"
+#include "router_lookahead_constants.h"
+#include "router_lookahead_map_utils.h"
 #include "connection_router_interface.h"
 #include "vpr_api.h"
 
@@ -17,6 +19,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <ranges>
 #include <set>
 #include <sstream>
 #include <string>
@@ -734,6 +737,70 @@ TEST_CASE("local_sg_router_lookahead", "[vpr]") {
             REQUIRE(delay_cost == 0.f);
             REQUIRE(cong_cost == 0.f);
         }
+    });
+}
+
+TEST_CASE("local_sg_router_lookahead_src_opin", "[vpr]") {
+    // OPIN -> MUX -> IPIN paths are not direct connections in the SOURCE/OPIN lookahead.
+    // kValidLocalSg gathers clb outputs into muxes that drive clb inputs of the same tile.
+    with_local_sg_rr_graph(kValidLocalSg, {}, [](const t_vpr_setup& vpr_setup) {
+        const DeviceContext& device_ctx = g_vpr_ctx.device();
+        const RRGraphView& rr_graph = device_ctx.rr_graph;
+
+        // Find an OPIN of the clb at (2, 2) that drives a mux that drives an IPIN, and the delay of that path
+        RRNodeId feedback_opin;
+        float feedback_path_delay = 0.;
+        for (RRNodeId opin : rr_graph.node_lookup().find_grid_nodes_at_all_sides(/*layer=*/0, 2, 2, e_rr_type::OPIN)) {
+            for (t_edge_size opin_edge : rr_graph.edges(opin)) {
+                RRNodeId mux = rr_graph.edge_sink_node(opin, opin_edge);
+                if (rr_graph.node_type(mux) != e_rr_type::MUX) {
+                    continue;
+                }
+                for (t_edge_size mux_edge : rr_graph.edges(mux)) {
+                    if (rr_graph.node_type(rr_graph.edge_sink_node(mux, mux_edge)) == e_rr_type::IPIN) {
+                        feedback_opin = opin;
+                        feedback_path_delay = rr_graph.rr_switch_inf(RRSwitchId(rr_graph.edge_switch(opin, opin_edge))).Tdel_max
+                                              + rr_graph.rr_switch_inf(RRSwitchId(rr_graph.edge_switch(mux, mux_edge))).Tdel_max;
+                    }
+                }
+            }
+        }
+        REQUIRE(feedback_opin.is_valid());
+        REQUIRE(feedback_path_delay > 0.);
+
+        // No SOURCE/OPIN of the clb reaches a SINK, since the clb has no direct connections.
+        // Each still reaches wires, possibly through the muxes.
+        const t_physical_tile_type_ptr clb_type = device_ctx.grid.get_physical_type({2, 2, 0});
+        util::t_src_opin_delays src_opin_delays = util::compute_router_src_opin_lookahead(/*is_flat=*/false,
+                                                                                          vpr_setup.RouterOpts.route_verbosity,
+                                                                                          vpr_setup.RouterOpts.device_model_warnings);
+        for (const std::vector<std::map<int, util::t_reachable_wire_inf>>& ptc_delays : src_opin_delays[0][clb_type->index]) {
+            for (const std::map<int, util::t_reachable_wire_inf>& layer_delays : ptc_delays) {
+                for (const util::t_reachable_wire_inf& reachable_wire_inf : layer_delays | std::views::values) {
+                    REQUIRE(reachable_wire_inf.wire_rr_type != e_rr_type::SINK);
+                }
+            }
+        }
+        const int feedback_ptc = rr_graph.node_ptc_num(feedback_opin);
+        REQUIRE_FALSE(src_opin_delays[0][clb_type->index][feedback_ptc][0].empty());
+
+        // The estimate from the OPIN to a sink in another tile costs more than the feedback path
+        std::unique_ptr<RouterLookahead> lookahead = make_router_lookahead(vpr_setup.RoutingArch,
+                                                                           e_router_lookahead::MAP,
+                                                                           /*write_lookahead=*/"",
+                                                                           /*read_lookahead=*/"",
+                                                                           vpr_setup.Segments,
+                                                                           /*is_flat=*/false,
+                                                                           vpr_setup.RouterOpts.route_verbosity,
+                                                                           vpr_setup.RouterOpts.device_model_warnings,
+                                                                           vpr_setup.RouterOpts.router_lookahead_interposer_base_cut_multiplier);
+        t_conn_cost_params params;
+        params.criticality = 1.;
+        std::vector<RRNodeId> far_sinks = rr_graph.node_lookup().find_grid_nodes_at_all_sides(/*layer=*/0, 5, 5, e_rr_type::SINK);
+        REQUIRE_FALSE(far_sinks.empty());
+        auto [far_delay_cost, far_cong_cost] = lookahead->get_expected_delay_and_cong(feedback_opin, far_sinks.front(), params, /*R_upstream=*/0.);
+        REQUIRE(far_delay_cost > feedback_path_delay);
+        REQUIRE(far_delay_cost < ROUTER_LOOKAHEAD_NO_PATH_SENTINEL);
     });
 }
 
