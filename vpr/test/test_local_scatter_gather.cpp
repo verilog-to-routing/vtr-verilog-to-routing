@@ -487,12 +487,19 @@ static void with_local_sg_rr_graph(const std::string& sg_list_xml,
             "--route_chan_width",
             "100"};
         vpr_init(sizeof(argv) / sizeof(argv[0]), argv, &options, &vpr_setup, &arch);
-        vpr_create_device(vpr_setup, arch);
-        // vpr_create_device() does not build the RR graph in every flow (e.g. a fixed device with the
-        // analytical placement flow), so build it explicitly
-        vpr_create_rr_graph(vpr_setup, arch, /*chan_width_fac=*/100, /*is_flat=*/false);
+        try {
+            vpr_create_device(vpr_setup, arch);
+            // vpr_create_device() does not build the RR graph in every flow (e.g. a fixed device with the
+            // analytical placement flow), so build it explicitly
+            vpr_create_rr_graph(vpr_setup, arch, /*chan_width_fac=*/100, /*is_flat=*/false);
 
-        body(vpr_setup);
+            body(vpr_setup);
+        } catch (...) {
+            // Leave no state behind for the next test, also when a test expects building to fail
+            vpr_free_all(arch, vpr_setup);
+            std::remove(kRrArchFile);
+            throw;
+        }
 
         vpr_free_all(arch, vpr_setup);
     }
@@ -1064,6 +1071,20 @@ TEST_CASE("local_sg_rr_graph_isolation", "[vpr]") {
 
         check_local_sg_isolation(base_sg_list_xml, local_sg_list_xml, kInterposerEdits, num_local_muxes);
     }
+}
+
+TEST_CASE("local_sg_tileable_rr_graph", "[vpr]") {
+    // The tileable RR graph generator (also used by CRR) does not build scatter-gather patterns, so using
+    // them with it is an error rather than silently building a graph without them
+    const std::vector<std::pair<std::string, std::string>> tileable_layout = {{"<layout>", R"(<layout tileable="true">)"}};
+
+    // Without patterns, the tileable layout builds
+    with_local_sg_rr_graph("\n</architecture>", tileable_layout, [](const t_vpr_setup& /*vpr_setup*/) {
+        REQUIRE_FALSE(g_vpr_ctx.device().rr_graph.empty());
+    });
+
+    REQUIRE_THROWS_WITH(with_local_sg_rr_graph(kRrLocalSg, tileable_layout, [](const t_vpr_setup& /*vpr_setup*/) noexcept {}),
+                        ContainsSubstring("not supported by the tileable RR graph generator"));
 }
 
 } // namespace

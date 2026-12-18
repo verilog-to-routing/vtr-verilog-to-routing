@@ -420,6 +420,14 @@ void create_rr_graph(e_graph_type graph_type,
                                router_opts.route_verbosity,
                                router_opts.device_model_warnings);
             } else {
+                // The tileable builder (also used by CRR) does not build scatter-gather patterns
+                if (!device_ctx.arch->scatter_gather_patterns.empty()) {
+                    VPR_FATAL_ERROR(VPR_ERROR_ARCH,
+                                    "Scatter-gather patterns (<scatter_gather_list>) are not supported by the tileable RR graph generator, "
+                                    "which is used for a tileable=\"true\" layout with unidirectional segments and by CRR. "
+                                    "Remove the patterns or use a non-tileable layout.\n");
+                }
+
                 // Note: We do not support dedicated network for clocks in tileable rr_graph generation
                 build_tileable_unidir_rr_graph(block_types,
                                                grid,
