@@ -322,7 +322,7 @@ static void process_models(pugi::xml_node node, t_arch* arch, const pugiutil::lo
 static void process_model_ports(pugi::xml_node port_group, t_model& model, std::set<std::string>& port_names, const pugiutil::loc_data& loc_data);
 
 /**
- * @brief Reads the output connections in combinational_sink_ports into @p model_port.
+ * @brief Reads the output connections listed in combinational_sink_ports.
  *
  * A port name alone connects all bits. For example, "v[3:1]" connects bits
  * 3, 2, and 1, while "v[3]" connects only bit 3. List each port only once.

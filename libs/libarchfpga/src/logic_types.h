@@ -75,7 +75,7 @@ struct t_model_ports {
     int index = -1; /* indexing for array look-up */
 
     /**
-     * @brief Returns true if this input drives bit @p sink_bit of output port @p sink_port_name.
+     * @brief Returns true if this input drives the given output bit.
      *
      * The output port must be listed in combinational_sink_ports. If no range
      * is stored for that port, all its bits are connected. Otherwise, only bits
