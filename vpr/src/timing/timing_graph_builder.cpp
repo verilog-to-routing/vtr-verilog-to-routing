@@ -216,6 +216,7 @@
  * for convenience (i.e. both map to the same tnode).
  *
  */
+#include <algorithm>
 #include <set>
 
 #include "logic_types.h"
@@ -396,11 +397,12 @@ void TimingGraphBuilder::add_block_to_timing_graph(const AtomBlockId blk) {
     create_block_internal_clock_timing_edges(blk, clock_generator_tnodes);
 }
 
-//Constructs the timing graph nodes for the specified block
+// Constructs the timing graph nodes for the specified block.
 //
-//Returns the set of created tnodese which are clock generators
+// Returns the set of created timing nodes which are clock generators.
 std::set<tatum::NodeId> TimingGraphBuilder::create_block_timing_nodes(const AtomBlockId blk) {
-    std::set<std::string> output_ports_used_as_combinational_sinks;
+    // Connected input ports that have timing paths to outputs.
+    std::set<const t_model_ports*> combinational_input_ports;
 
     //Create the tnodes corresponding to input pins
     for (AtomPinId input_pin : netlist_.block_input_pins(blk)) {
@@ -432,11 +434,11 @@ std::set<tatum::NodeId> TimingGraphBuilder::create_block_timing_nodes(const Atom
             }
         }
 
-        //Record any output port which will be used as a combinational sink
-        // This is used to determine (when creating output pin tnodes) whether we also need to
-        // create an internal SINK tnode.
-        output_ports_used_as_combinational_sinks.insert(model_port->combinational_sink_ports.begin(),
-                                                        model_port->combinational_sink_ports.end());
+        // Save these ports so we can check which bits of a registered output
+        // also have timing paths from data inputs.
+        if (!model_port->combinational_sink_ports.empty()) {
+            combinational_input_ports.insert(model_port);
+        }
 
         //Save the pin to external tnode mapping
         netlist_lookup_.set_atom_pin_tnode(input_pin, tnode, BlockTnode::EXTERNAL);
@@ -499,7 +501,15 @@ std::set<tatum::NodeId> TimingGraphBuilder::create_block_timing_nodes(const Atom
                 //Has an associated clock => sequential output
                 tnode = tg_->add_node(NodeType::SOURCE);
 
-                if (output_ports_used_as_combinational_sinks.count(model_port->name)) {
+                // A registered output bit also needs a SINK node if a connected
+                // data input has a timing path to it.
+                const BitIndex output_bit = netlist_.pin_port_bit(output_pin);
+                const bool is_combinational_sink = std::any_of(combinational_input_ports.begin(), combinational_input_ports.end(),
+                                                               [&](const t_model_ports* input_model_port) {
+                                                                   return input_model_port->drives_combinational_sink_bit(model_port->name, output_bit);
+                                                               });
+
+                if (is_combinational_sink) {
                     //There is a combinational path within the primitive terminating at this sequential output
 
                     //Create the internal sink node
@@ -584,9 +594,10 @@ void TimingGraphBuilder::create_block_internal_clock_timing_edges(const AtomBloc
             AtomPortId sink_port = netlist_.find_port(blk, sink_port_name);
             if (!sink_port) continue; //Port may not be connected
 
-            //We now need to create edges between the source pin, and all the pins in the
-            //output port
+            // Connect the clock input only to the output bits listed in the model.
             for (AtomPinId sink_pin : netlist_.port_pins(sink_port)) {
+                if (!model_port->drives_combinational_sink_bit(sink_port_name, netlist_.pin_port_bit(sink_pin))) continue;
+
                 //Get the tnode of the sink
                 NodeId sink_tnode = netlist_lookup_.atom_pin_tnode(sink_pin, BlockTnode::EXTERNAL);
 
@@ -626,9 +637,10 @@ void TimingGraphBuilder::create_block_internal_data_timing_edges(const AtomBlock
             AtomPortId sink_port = netlist_.find_port(blk, sink_port_name);
             if (!sink_port) continue; //Port may not be connected
 
-            //We now need to create edges between the source pin, and all the pins in the
-            //output port
+            // Connect the data input only to the output bits listed in the model.
             for (AtomPinId sink_pin : netlist_.port_pins(sink_port)) {
+                if (!model_port->drives_combinational_sink_bit(sink_port_name, netlist_.pin_port_bit(sink_pin))) continue;
+
                 //Get the tnode of the sink
                 NodeId sink_tnode = netlist_lookup_.atom_pin_tnode(sink_pin, BlockTnode::INTERNAL);
 
