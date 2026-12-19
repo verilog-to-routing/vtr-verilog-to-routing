@@ -16,18 +16,21 @@ make -j8 vpr
 make CMAKE_PARAMS="-DVTR_ENABLE_SANITIZE=true"
 ```
 
-Build artifacts go in `build/`. CMake options are sticky — once set, subsequent `make` calls reuse them until explicitly changed.
+Build artifacts go in `build/`, shared by all build types. Options passed in `CMAKE_PARAMS` stay in the CMake cache until changed or until `make distclean`. `BUILD_TYPE` does not. Every `make` call, including `make test` and `make format`, reconfigures as `release` unless `BUILD_TYPE=debug` is passed again.
 
-## Optional Dependencies
+## Dependencies
 
-VPR has several optional system libraries that are auto-detected at configure time via `find_package`. When a library is not found, the features it enables are compiled out behind an `#ifdef` — no CMake flag is needed, and no error is raised. Look for `Found` / `Not Found` lines in the CMake output to confirm what was detected.
+Eigen and Cap'n Proto are bundled, so no system package is needed for either.
 
-| Library | Feature gated | System package (Debian/Ubuntu) |
-|---------|--------------|-------------------------------|
-| Eigen3 | LP/QP analytical solvers in AP (`EIGEN_INSTALLED`) | `libeigen3-dev` |
-| Cap'n Proto | Binary RR graph serialization (`VTR_ENABLE_CAPNPROTO`) | `libcapnp-dev capnproto` |
+- **Eigen** is a git submodule and is required. Configure fails with a fatal error if it is missing, so run `git submodule update --init`.
+- **Cap'n Proto** is built from the in-tree copy. It is controlled by the CMake option `VTR_ENABLE_CAPNPROTO`, default ON. With OFF, binary RR graph, lookahead and delay model I/O is compiled out and fails at runtime if used.
 
-If a feature appears missing at runtime or a code path is `#ifdef`-gated and inactive, check whether its library was found during configuration.
+VPR looks for these system libraries at configure time:
+
+- **Qt6:** when `VPR_USE_EZGL` is `auto`, graphics are enabled only if Qt6 is found.
+- **TBB and OpenMP:** dropped quietly when missing.
+- **ZLIB:** always linked, so it is required.
+- **ortools:** only with `VPR_ENABLE_NOC_SAT_ROUTING`.
 
 ## Key CMake Options
 
