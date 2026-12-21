@@ -12,6 +12,7 @@
 
 #include <fstream>
 #include <ranges>
+#include <unordered_map>
 #include "globals.h"
 #include "physical_types.h"
 #include "physical_types_util.h"
@@ -344,7 +345,8 @@ std::pair<int, int> get_adjusted_rr_position(const RRNodeId rr) {
     } else if (is_src_sink(rr_type)) {
         return get_adjusted_rr_src_sink_position(rr);
     } else {
-        VTR_ASSERT_SAFE(is_chanz(rr_type));
+        // CHANZ and MUX nodes are at a single (x, y) location, so their position needs no adjustment
+        VTR_ASSERT_SAFE(is_chanz(rr_type) || rr_type == e_rr_type::MUX);
         return {rr_graph.node_xlow(rr), rr_graph.node_ylow(rr)};
     }
 }
@@ -843,6 +845,11 @@ static void dijkstra_flood_to_wires(int itile,
     //
     // and there is a small number of fixed hops from SOURCE/OPIN to CHANX/CHANY or
     // to a SINK (via a direct-connect), so this runs very fast (i.e. O(1))
+    //
+    // MUX nodes (VIB muxes and local scatter-gather muxes) can also be on these paths, and local muxes
+    // can feed each other in cycles. To terminate, a MUX node is only expanded again if it is reached
+    // with a lower delay than before. Graphs without MUX nodes are unaffected.
+    std::unordered_map<RRNodeId, float> mux_best_delay;
 
     pq.push(root);
     while (!pq.empty()) {
@@ -885,6 +892,16 @@ static void dijkstra_flood_to_wires(int itile,
             }
 
         } else if (curr_rr_type == e_rr_type::SOURCE || curr_rr_type == e_rr_type::OPIN || curr_rr_type == e_rr_type::IPIN || curr_rr_type == e_rr_type::MUX) {
+            if (curr_rr_type == e_rr_type::MUX) {
+                auto [best_delay_it, first_visit] = mux_best_delay.try_emplace(curr.node, curr.delay);
+                if (!first_visit) {
+                    if (curr.delay >= best_delay_it->second) {
+                        continue;
+                    }
+                    best_delay_it->second = curr.delay;
+                }
+            }
+
             // We allow expansion through SOURCE/OPIN/IPIN types
             RRIndexedDataId cost_index = rr_graph.node_cost_index(curr.node);
             float incr_cong = device_ctx.rr_indexed_data[cost_index].base_cost; // Current nodes congestion cost
@@ -897,6 +914,14 @@ static void dijkstra_flood_to_wires(int itile,
                 // For the time being, we decide to not let the lookahead explore the node inside the clusters
                 if (!is_inter_cluster_node(rr_graph, next_node)) {
                     // Don't go inside the clusters
+                    continue;
+                }
+
+                // Don't expand IPINs fed by a MUX. A SINK reached through them would be recorded as a direct
+                // connection, which the lookahead gives no wire cost whatever the distance. Local muxes only feed
+                // pins of their own tile, so such a path would make the estimate of this SOURCE/OPIN to any
+                // target near zero. Paths through MUX nodes to wires are still recorded.
+                if (curr_rr_type == e_rr_type::MUX && rr_graph.node_type(next_node) == e_rr_type::IPIN) {
                     continue;
                 }
 

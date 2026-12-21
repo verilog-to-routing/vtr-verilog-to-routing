@@ -326,6 +326,9 @@ std::pair<float, float> MapLookahead::get_expected_delay_and_cong_flat_router(RR
             return {0., 0.};
         }
         return cost_to_sink_in_other_tile(current_node, target_node, params);
+    } else if (from_rr_type == e_rr_type::MUX) {
+        // TODO: Estimate the cost from MUX nodes (local scatter-gather muxes). As in non-flat routing, it is 0 for now.
+        return {0., 0.};
     } else {
         VTR_ASSERT(from_rr_type == e_rr_type::SINK);
         return {0., 0.};
