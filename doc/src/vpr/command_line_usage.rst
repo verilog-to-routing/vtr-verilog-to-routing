@@ -2104,6 +2104,14 @@ VPR uses a negotiated congestion algorithm (based on Pathfinder) to perform rout
 
     **Default:** ``on``
 
+.. option:: --correct_rr_sink_locs {on | off}
+
+    Controls whether VTR adjusts the locations of RR graph SINK nodes to the average coordinate of their connected cluster-edge IPINs (rather than spanning the entire tile).
+
+    Skipping this correction (``off``) makes sense if you are loading an externally generated RR graph (using :option:`--read_rr_graph`) and you do not want VTR to change the position of the SINK nodes. Otherwise, this correction speeds up routing.
+
+    **Default:** ``on``
+
 .. _timing_driven_router_options:
 
 Timing-Driven Router Options
