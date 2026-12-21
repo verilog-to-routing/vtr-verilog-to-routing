@@ -1091,7 +1091,7 @@ RouteStatus vpr_route_flow(const RoutingNetlist& net_list,
 
         int chan_width = router_opts.fixed_channel_width;
 
-        t_net_delays net_delays(net_list);
+        t_net_delays net_delays(net_list, router_opts.hold_analysis);
 
         //Initialize the delay calculator
         std::shared_ptr<SetupHoldTimingInfo> timing_info = nullptr;
@@ -1302,8 +1302,11 @@ RouteStatus vpr_load_routing(const RoutingNetlist& net_list,
                                filename_opts.verify_file_digests);
     if (vpr_setup.Timing.timing_analysis_enabled) {
         //Update timing info
-        load_net_delay_from_routing(net_list,
-                                    net_delays);
+        if (vpr_setup.RouterOpts.hold_analysis) {
+            load_net_delay_from_routing(net_list, net_delays);
+        } else {
+            load_net_delay_from_routing(net_list, net_delays.max);
+        }
         timing_info->update();
     }
     init_draw_coords(fixed_channel_width, g_vpr_ctx.placement().blk_loc_registry());
@@ -1616,7 +1619,7 @@ void vpr_analysis(const RoutingNetlist& net_list,
     if (vpr_setup.TimingEnabled) {
         //Load the net delays
 
-        t_net_delays net_delays(net_list);
+        t_net_delays net_delays(net_list, /*with_min_delays=*/true);
         load_net_delay_from_routing(net_list, net_delays);
 
         //Do final timing analysis

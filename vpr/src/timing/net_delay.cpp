@@ -70,6 +70,7 @@ void load_net_delay_from_routing(const RoutingNetlist& net_list, NetPinsMatrix<f
 
 void load_net_delay_from_routing(const RoutingNetlist& net_list, t_net_delays& net_delays) {
     // Same as above, but also loads the min delays
+    VTR_ASSERT(!net_delays.min.empty());
 
     load_net_delay_from_routing(net_list, net_delays.max);
 

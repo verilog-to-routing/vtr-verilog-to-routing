@@ -41,21 +41,19 @@ size_t calculate_wirelength_available();
 /** Calculate wirelength for the current routing and populate a WirelengthInfo */
 WirelengthInfo calculate_wirelength_info(const RoutingNetlist& net_list, size_t available_wirelength);
 
-/** Checks that the net delays computed incrementally during timing driven
- * routing match those computed from scratch by the net_delay.cpp module. */
-bool check_net_delays(const RoutingNetlist& net_list, NetPinsMatrix<float>& net_delay);
-
 /**
- * @brief Checks that the min and max net delays loaded during timing driven routing match
- *        those computed from scratch by the net_delay.cpp module.
+ * @brief Checks that the net delays loaded during timing driven routing match those computed
+ *        from scratch by the net_delay.cpp module.
  *
- * Errors out on a mismatch. Copies every route tree, so it is only meant for debug checks.
+ * Errors out on a mismatch. Checking the min delays copies every route tree, so it is only
+ * meant for debug checks.
  *
- * @param net_list   The netlist being routed.
- * @param net_delays The net delays loaded during routing.
+ * @param net_list         The netlist being routed.
+ * @param net_delays       The net delays loaded during routing.
+ * @param check_min_delays Whether to also check the min delays (otherwise only the max delays).
  * @return True (so it can be used in an assertion).
  */
-bool check_net_delays(const RoutingNetlist& net_list, const t_net_delays& net_delays);
+bool check_net_delays(const RoutingNetlist& net_list, const t_net_delays& net_delays, bool check_min_delays);
 
 /**
  * @brief Grow the bounding box of each rerouted net whose routing touches its boundary.

@@ -92,7 +92,7 @@ int binary_search_place_and_route(const ClusteredNetlist& placement_net_list,
     }
 
     VTR_ASSERT(!net_delays.max.empty());
-    VTR_ASSERT(!net_delays.min.empty());
+    VTR_ASSERT(net_delays.min.empty() != router_opts.hold_analysis);
 
     if (det_routing_arch.directionality == BI_DIRECTIONAL)
         udsd_multiplier = 1;

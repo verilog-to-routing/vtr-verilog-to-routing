@@ -50,12 +50,13 @@ NetPinsMatrix<T> make_net_pins_matrix(const RoutingNetlist& nlist, T default_val
  */
 struct t_net_delays {
     /**
-     * @brief Allocates both matrices for the connections of net_list, with zero delays.
+     * @brief Allocates the max delays, and the min delays only if with_min_delays, for the
+     *        connections of net_list, with zero delays.
      */
-    explicit t_net_delays(const RoutingNetlist& net_list)
-        : min(make_net_pins_matrix<float>(net_list))
+    t_net_delays(const RoutingNetlist& net_list, bool with_min_delays)
+        : min(with_min_delays ? make_net_pins_matrix<float>(net_list) : NetPinsMatrix<float>())
         , max(make_net_pins_matrix<float>(net_list)) {}
 
-    NetPinsMatrix<float> min; ///< Min routing delay of each connection, indexed by [net][net pin index]
+    NetPinsMatrix<float> min; ///< Min routing delay of each connection, indexed by [net][net pin index]. Empty if not needed.
     NetPinsMatrix<float> max; ///< Max routing delay of each connection, indexed by [net][net pin index]
 };

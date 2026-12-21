@@ -48,38 +48,33 @@ static void check_net_delays_match(const RoutingNetlist& net_list,
 
     for (RoutingNetId net_id : net_list.nets()) {
         for (size_t ipin = 1; ipin < net_list.net_pins(net_id).size(); ipin++) {
-            if (net_delay_check[net_id][ipin] == 0.) { /* Should be only GLOBAL nets */
-                if (fabs(net_delay[net_id][ipin]) > ERROR_TOL) {
-                    VPR_ERROR(VPR_ERROR_ROUTE,
-                              "in timing_driven_check_net_delays: net %zu pin %zu.\n"
-                              "\tIncremental calc. %s net_delay is %g, but from scratch net delay is %g.\n",
-                              size_t(net_id), ipin, delay_name, net_delay[net_id][ipin], net_delay_check[net_id][ipin]);
-                }
-            } else {
-                float error = fabs(1.0 - net_delay[net_id][ipin] / net_delay_check[net_id][ipin]);
-                if (error > ERROR_TOL) {
-                    VPR_ERROR(VPR_ERROR_ROUTE,
-                              "in timing_driven_check_net_delays: net %zu pin %zu.\n"
-                              "\tIncremental calc. %s net_delay is %g, but from scratch net delay is %g.\n",
-                              size_t(net_id), ipin, delay_name, net_delay[net_id][ipin], net_delay_check[net_id][ipin]);
-                }
+            float delay = net_delay[net_id][ipin];
+            float delay_check = net_delay_check[net_id][ipin];
+            // A from-scratch delay of 0 should only be a GLOBAL net
+            bool mismatch = (delay_check == 0.) ? fabs(delay) > ERROR_TOL
+                                                : fabs(1.0 - delay / delay_check) > ERROR_TOL;
+            if (mismatch) {
+                VPR_ERROR(VPR_ERROR_ROUTE,
+                          "in timing_driven_check_net_delays: net %zu pin %zu.\n"
+                          "\tIncremental calc. %s net_delay is %g, but from scratch net delay is %g.\n",
+                          size_t(net_id), ipin, delay_name, delay, delay_check);
             }
         }
     }
 }
 
-bool check_net_delays(const RoutingNetlist& net_list, NetPinsMatrix<float>& net_delay) {
-    NetPinsMatrix<float> net_delay_check = make_net_pins_matrix<float>(net_list);
-    load_net_delay_from_routing(net_list, net_delay_check);
-    check_net_delays_match(net_list, net_delay, net_delay_check, "max");
-    return true;
-}
+bool check_net_delays(const RoutingNetlist& net_list, const t_net_delays& net_delays, bool check_min_delays) {
+    t_net_delays net_delays_check(net_list, check_min_delays);
+    if (check_min_delays) {
+        load_net_delay_from_routing(net_list, net_delays_check);
+    } else {
+        load_net_delay_from_routing(net_list, net_delays_check.max);
+    }
 
-bool check_net_delays(const RoutingNetlist& net_list, const t_net_delays& net_delays) {
-    t_net_delays net_delays_check(net_list);
-    load_net_delay_from_routing(net_list, net_delays_check);
     check_net_delays_match(net_list, net_delays.max, net_delays_check.max, "max");
-    check_net_delays_match(net_list, net_delays.min, net_delays_check.min, "min");
+    if (check_min_delays) {
+        check_net_delays_match(net_list, net_delays.min, net_delays_check.min, "min");
+    }
     return true;
 }
 

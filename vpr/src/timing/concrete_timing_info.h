@@ -464,8 +464,8 @@ class SetupOnlyTimingInfo : public SetupHoldTimingInfo {
     explicit SetupOnlyTimingInfo(std::unique_ptr<SetupTimingInfo> setup_timing_info)
         : setup_timing_(std::move(setup_timing_info)) {}
 
-  public: //Accessors
-    //Setup related
+  public: // Accessors
+    // Setup related
     std::vector<tatum::TimingPathInfo> critical_paths() const override { return setup_timing_->critical_paths(); }
     tatum::TimingPathInfo least_slack_critical_path() const override { return setup_timing_->least_slack_critical_path(); }
     tatum::TimingPathInfo longest_critical_path() const override { return setup_timing_->longest_critical_path(); }
@@ -481,19 +481,19 @@ class SetupOnlyTimingInfo : public SetupHoldTimingInfo {
 
     std::shared_ptr<const tatum::SetupTimingAnalyzer> setup_analyzer() const override { return setup_timing_->setup_analyzer(); }
 
-    //Hold related
-    float hold_total_negative_slack() const override { no_hold_analysis(); }
-    float hold_worst_negative_slack() const override { no_hold_analysis(); }
+    // Hold related
+    float hold_total_negative_slack() const override { no_hold_analysis_(); }
+    float hold_worst_negative_slack() const override { no_hold_analysis_(); }
 
-    float hold_pin_slack(AtomPinId /*pin*/) const override { no_hold_analysis(); }
-    float hold_pin_criticality(AtomPinId /*pin*/) const override { no_hold_analysis(); }
+    float hold_pin_slack(AtomPinId /*pin*/) const override { no_hold_analysis_(); }
+    float hold_pin_criticality(AtomPinId /*pin*/) const override { no_hold_analysis_(); }
 
-    std::shared_ptr<const tatum::HoldTimingAnalyzer> hold_analyzer() const override { no_hold_analysis(); }
+    std::shared_ptr<const tatum::HoldTimingAnalyzer> hold_analyzer() const override { no_hold_analysis_(); }
 
-    //Combined setup-hold related
-    std::shared_ptr<const tatum::SetupHoldTimingAnalyzer> setup_hold_analyzer() const override { no_hold_analysis(); }
+    // Combined setup-hold related
+    std::shared_ptr<const tatum::SetupHoldTimingAnalyzer> setup_hold_analyzer() const override { no_hold_analysis_(); }
 
-    //TimingInfo related
+    // TimingInfo related
     std::shared_ptr<const tatum::TimingAnalyzer> analyzer() const override { return setup_timing_->analyzer(); }
     std::shared_ptr<const tatum::TimingGraph> timing_graph() const override { return setup_timing_->timing_graph(); }
     std::shared_ptr<const tatum::DelayCalculator> delay_calculator() const override { return setup_timing_->delay_calculator(); }
@@ -501,15 +501,15 @@ class SetupOnlyTimingInfo : public SetupHoldTimingInfo {
 
     void set_warn_unconstrained(bool val) override { setup_timing_->set_warn_unconstrained(val); }
 
-  public: //Mutators
+  public: // Mutators
     void invalidate_delay(const tatum::EdgeId edge) override { setup_timing_->invalidate_delay(edge); }
 
     void update() override { setup_timing_->update(); }
-    void update_hold() override { no_hold_analysis(); }
+    void update_hold() override { no_hold_analysis_(); }
     void update_setup() override { setup_timing_->update_setup(); }
 
   private:
-    [[noreturn]] static void no_hold_analysis() {
+    [[noreturn]] static void no_hold_analysis_() {
         VPR_FATAL_ERROR(VPR_ERROR_TIMING, "Hold results were requested from a setup-only timing analysis.\n");
     }
 

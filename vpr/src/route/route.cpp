@@ -96,6 +96,9 @@ bool route(const RoutingNetlist& net_list,
 
     float high_effort_congestion_mode_iteration_threshold = router_opts.congested_routing_iteration_threshold_frac * router_opts.max_router_iterations;
 
+    // Only hold analysis reads the min delays
+    VTR_ASSERT(net_delays.min.empty() != router_opts.hold_analysis);
+
     // Set delay of ignored connections to zero. The delays of the other connections are set by
     // update_net_delays_from_route_tree() when a net is routed and, for the min delays, by
     // update_net_min_delays_from_route_tree() after each routing iteration (see below).
@@ -103,7 +106,9 @@ bool route(const RoutingNetlist& net_list,
         for (RoutingPinId pin_id : net_list.net_sinks(net_id)) {
             if (net_list.pin_is_ignored(pin_id)) {
                 net_delays.max[net_id][net_list.pin_net_index(pin_id)] = 0.;
-                net_delays.min[net_id][net_list.pin_net_index(pin_id)] = 0.;
+                if (router_opts.hold_analysis) {
+                    net_delays.min[net_id][net_list.pin_net_index(pin_id)] = 0.;
+                }
             }
         }
     }
@@ -197,7 +202,9 @@ bool route(const RoutingNetlist& net_list,
                                       net_delays.max,
                                       device_ctx.rr_graph);
         // The lookahead only estimates one delay per connection
-        net_delays.min = net_delays.max;
+        if (router_opts.hold_analysis) {
+            net_delays.min = net_delays.max;
+        }
 
         //Run STA to get estimated criticalities
         timing_info->update();
@@ -325,11 +332,7 @@ bool route(const RoutingNetlist& net_list,
         critical_path = timing_info->least_slack_critical_path();
 
         if (router_opts.with_timing_analysis) {
-            if (router_opts.hold_analysis) {
-                VTR_ASSERT_SAFE(check_net_delays(net_list, net_delays));
-            } else {
-                VTR_ASSERT_SAFE(check_net_delays(net_list, net_delays.max));
-            }
+            VTR_ASSERT_SAFE(check_net_delays(net_list, net_delays, router_opts.hold_analysis));
         }
 
         if (itry == 1 && router_opts.with_timing_analysis) {
@@ -387,7 +390,7 @@ bool route(const RoutingNetlist& net_list,
 
                 //Update best metrics
                 if (router_opts.with_timing_analysis) {
-                    check_net_delays(net_list, net_delays.max);
+                    check_net_delays(net_list, net_delays, false);
                     best_routing_metrics.sTNS = timing_info->setup_total_negative_slack();
                     best_routing_metrics.sWNS = timing_info->setup_worst_negative_slack();
                     if (router_opts.hold_analysis) {
@@ -596,7 +599,9 @@ bool route(const RoutingNetlist& net_list,
             for (auto net_id : net_list.nets()) {
                 for (unsigned int ipin = 1; ipin < net_list.net_pins(net_id).size(); ++ipin) {
                     net_delays.max[net_id][ipin] = 0.;
-                    net_delays.min[net_id][ipin] = 0.;
+                    if (router_opts.hold_analysis) {
+                        net_delays.min[net_id][ipin] = 0.;
+                    }
                 }
             }
         }
