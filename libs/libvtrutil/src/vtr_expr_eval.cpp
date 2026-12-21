@@ -422,30 +422,37 @@ static int get_fobj_precedence(const Formula_Object& fobj) {
     } else if (E_FML_OPERATOR == fobj.type) {
         t_operator op = fobj.data.op;
         switch (op) {
-            case E_OP_AND: //fallthrough
-            case E_OP_OR:  //fallthrough
+            // The relative precedence of these operators is the same as in C
+            case E_OP_OR:
                 precedence = 1;
                 break;
-            case E_OP_ADD: //fallthrough
-            case E_OP_SUB: //fallthrough
+            case E_OP_AND:
+                precedence = 2;
+                break;
+            case E_OP_EQ: //fallthrough
+            case E_OP_AA: // Despite its name, "a += b" is an equality test: has a increased by b?
+                precedence = 3;
+                break;
             case E_OP_GT:  //fallthrough
             case E_OP_LT:  //fallthrough
-            case E_OP_EQ:  //fallthrough
             case E_OP_GTE: //fallthrough
-            case E_OP_LTE: //fallthrough
-            case E_OP_AA:  //falthrough
-                precedence = 2;
+            case E_OP_LTE:
+                precedence = 4;
+                break;
+            case E_OP_ADD: //fallthrough
+            case E_OP_SUB:
+                precedence = 5;
                 break;
             case E_OP_MULT: //fallthrough
             case E_OP_DIV:  //fallthrough
             case E_OP_MOD:
-                precedence = 3;
+                precedence = 6;
                 break;
             case E_OP_MIN: //fallthrough
             case E_OP_MAX: //fallthrough
             case E_OP_LCM: //fallthrough
             case E_OP_GCD:
-                precedence = 4;
+                precedence = 7;
                 break;
             default:
                 throw vtr::VtrError(vtr::string_fmt("in get_fobj_precedence: unrecognized operator: %d\n", op), __FILE__, __LINE__);

@@ -3271,13 +3271,16 @@ The full format is documented below.
 
             uses the first half of the L16 wires, followed by L4 wires 1, 2, 5, 6, 9, 10, ..., as the source set.
 
-            In addition to the operators listed for ``<func>``, the formula can use:
+            The operators that can be used in the formula are listed below, from highest to lowest precedence (the same order as in C):
 
-            * Modulo (``%``), with the same precedence as ``*`` and ``/``
-            * Comparisons (``==``, ``<``, ``>``, ``<=``, ``>=``), with the same precedence as ``+`` and ``-``. There is no ``!=`` operator.
-            * Logical and (``&&``) and or (``||``), which have the same (lowest) precedence
+            * Multiplication (``*``), division (``/``) and modulo (``%``)
+            * Addition (``+``) and subtraction (``-``)
+            * Comparisons (``<``, ``>``, ``<=``, ``>=``)
+            * Equality (``==``). There is no ``!=`` operator.
+            * Logical and (``&&``)
+            * Logical or (``||``)
 
-            Operators of equal precedence are evaluated left to right, so use brackets where needed (e.g. ``t==(W-1)``, not ``t==W-1``).
+            Operators of equal precedence are evaluated left to right. Brackets ``(`` and ``)`` can be used to change the order.
             In XML, ``<`` must be written as ``&lt;`` and ``&&`` as ``&amp;&amp;``.
 
             The filter applies to all the ``<func>`` entries of the switch block. To filter some of them differently, use a separate ``<switchblock>`` for each filter.

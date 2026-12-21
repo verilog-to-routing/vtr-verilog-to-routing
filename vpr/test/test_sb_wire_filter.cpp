@@ -210,6 +210,11 @@ TEST_CASE("sb_wire_filter_edges", "[vpr][sb_wire_filter]") {
         const std::set<t_sb_edge> expected_edges = {{0, 0}, {1, 1}, {2, 2}, {3, 3}, {4, 4}, {5, 0}, {6, 1}, {7, 2}, {8, 3}, {9, 4}};
         CHECK(build_sb_edges(multinode_wireconn("from", wire_set_tag("from", "filter=\"t &lt; (W/2)\"") + wire_set_tag("to", "filter=\"t &lt; (W/4)\""))) == expected_edges);
     }
+    SECTION("Arithmetic is evaluated before comparisons") {
+        // Only the last source wire is kept
+        const std::set<t_sb_edge> expected_edges = {{19, 0}};
+        CHECK(build_sb_edges(multinode_wireconn("from", wire_set_tag("from", "filter=\"t==W-1\"") + wire_set_tag("to"))) == expected_edges);
+    }
     SECTION("Each <from> has its own filter and indices") {
         const std::set<t_sb_edge> expected_edges = {{3, 0}, {0, 1}, {1, 2}};
         CHECK(build_sb_edges(multinode_wireconn("from", wire_set_tag("from", "filter=\"t==3\"") + wire_set_tag("from", "filter=\"t &lt; 2\"") + wire_set_tag("to")))
