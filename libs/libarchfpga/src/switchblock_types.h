@@ -166,6 +166,7 @@ enum class e_switch_point_order {
 struct t_wire_switchpoints {
     std::string segment_name;      ///< The type of segment
     std::vector<int> switchpoints; ///< The indices of wire points along the segment
+    std::string filter;            ///< Formula selecting which of these wires to keep (non-zero = keep). Empty keeps all.
 };
 
 /**
@@ -194,8 +195,6 @@ struct t_wireconn_inf {
                                     *          larger than 'from'), or some 'from' elements driving to 'to' elements (if 'from' is
                                     *          larger than 'to')
                                     */
-
-    std::string from_filter; ///< Formula selecting which wires of the 'from' set to keep (non-zero = keep). Empty keeps all.
 
     std::unordered_set<e_side> sides; ///< Used for scatter-gather wireconns determining which sides to gather from / scatter to, ignored in other usages.
 };

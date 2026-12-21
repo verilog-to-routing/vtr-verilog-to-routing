@@ -13,7 +13,7 @@
       * Custom switch block descriptions have been elongated somewhat to expose more of the format features.
       * See VTR documentation for more info on the enhanced inter-LB interconnect specifications.
 
-  * Compared to other versions of the architecture, this version uses the from_filter attribute of <wireconn>
+  * Compared to other versions of the architecture, this version uses the filter attribute of <from>
     in the core switch blocks, so that only some of the source wires of two turn wireconns make the turn.
  -->
 <architecture>
@@ -233,11 +233,14 @@
       </switchfuncs>
       <wireconn from_type="l2s" to_type="l2s" from_switchpoint="0" to_switchpoint="0" num_conns="from"/>
       <!-- Only every other l2s wire turns from its midpoint -->
-      <wireconn from_type="l2s" to_type="l2s" from_switchpoint="1" to_switchpoint="0" num_conns="from" from_order="fixed" from_filter="t%2==0"/>
+      <wireconn num_conns="from" from_order="fixed">
+        <from type="l2s" switchpoint="1" filter="t%2==0"/>
+        <to type="l2s" switchpoint="0"/>
+      </wireconn>
       <wireconn from_type="l4g" to_type="l4g" from_switchpoint="0" to_switchpoint="0" num_conns="from"/>
       <!-- Only l4g wires 1, 2, 5, 6, 9, 10, ... of the source set turn onto l2s wires -->
-      <wireconn num_conns="from" from_order="fixed" from_filter="t%4&gt;0 &amp;&amp; t%4&lt;3">
-        <from type="l4g" switchpoint="0"/>
+      <wireconn num_conns="from" from_order="fixed">
+        <from type="l4g" switchpoint="0" filter="t%4&gt;0 &amp;&amp; t%4&lt;3"/>
         <to type="l2s" switchpoint="0"/>
       </wireconn>
     </switchblock>

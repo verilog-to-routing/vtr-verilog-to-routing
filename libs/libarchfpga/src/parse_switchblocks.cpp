@@ -138,7 +138,7 @@ t_wireconn_inf parse_wireconn(pugi::xml_node node,
     // corresponding type and switchpoint attributes are ignored.
     expect_only_attributes(node,
                            {"num_conns", "from_type", "to_type", "from_switchpoint",
-                            "to_switchpoint", "from_order", "to_order", "switch_override", "side", "from_filter"},
+                            "to_switchpoint", "from_order", "to_order", "switch_override", "side"},
                            loc_data);
 
     size_t num_children = count_children(node, "from", loc_data, ReqOpt::OPTIONAL);
@@ -164,20 +164,14 @@ t_wireconn_inf parse_wireconn(pugi::xml_node node,
         wireconn.sides.insert(CHAR_SIDE_MAP.at(side_char));
     }
 
-    // Parse the optional "from_filter" field of the <wireconn> tag
-    pugi::xml_attribute from_filter_attr = get_attribute(node, "from_filter", loc_data, pugiutil::OPTIONAL);
-    if (from_filter_attr) {
-        wireconn.from_filter = from_filter_attr.as_string();
-        // An empty filter would silently keep every wire
-        if (wireconn.from_filter.find_first_not_of(" \t\r\n") == std::string::npos) {
-            archfpga_throw(loc_data.filename_c_str(), loc_data.line(node), "from_filter must not be empty\n");
-        }
-        // Only scatter-gather patterns can skip the from or to set
-        if (can_skip_from_or_to) {
-            archfpga_throw(loc_data.filename_c_str(), loc_data.line(node), "from_filter is not supported in scatter-gather patterns\n");
-        }
-        if (wireconn.from_switchpoint_order != e_switch_point_order::FIXED) {
-            archfpga_throw(loc_data.filename_c_str(), loc_data.line(node), "from_filter requires from_order=\"fixed\"\n");
+    // Only scatter-gather patterns can skip the from or to set
+    if (can_skip_from_or_to) {
+        for (const std::vector<t_wire_switchpoints>* switchpoint_set : {&wireconn.from_switchpoint_set, &wireconn.to_switchpoint_set}) {
+            for (const t_wire_switchpoints& wire_switchpoints : *switchpoint_set) {
+                if (!wire_switchpoints.filter.empty()) {
+                    archfpga_throw(loc_data.filename_c_str(), loc_data.line(node), "filter is not supported in scatter-gather patterns\n");
+                }
+            }
         }
     }
 
@@ -279,14 +273,7 @@ static t_wireconn_inf parse_wireconn_multinode(pugi::xml_node node,
 }
 
 static t_wire_switchpoints parse_wireconn_from_to_node(pugi::xml_node node, const pugiutil::loc_data& loc_data) {
-    expect_only_attributes(node, {"type", "switchpoint"}, loc_data);
-
-    size_t attribute_count = count_attributes(node, loc_data);
-
-    if (attribute_count != 2) {
-        archfpga_throw(loc_data.filename_c_str(), loc_data.line(node), "Expected only 2 attributes on node '%s'",
-                       node.name());
-    }
+    expect_only_attributes(node, {"type", "switchpoint", "filter"}, loc_data);
 
     t_wire_switchpoints wire_switchpoints;
     wire_switchpoints.segment_name = get_attribute(node, "type", loc_data).value();
@@ -300,6 +287,15 @@ static t_wire_switchpoints parse_wireconn_from_to_node(pugi::xml_node node, cons
     if (wire_switchpoints.switchpoints.empty()) {
         archfpga_throw(loc_data.filename_c_str(), loc_data.line(node), "Empty switchpoint specification",
                        node.name());
+    }
+
+    pugi::xml_attribute filter_attr = get_attribute(node, "filter", loc_data, ReqOpt::OPTIONAL);
+    if (filter_attr) {
+        wire_switchpoints.filter = filter_attr.as_string();
+        // An empty filter would silently keep every wire
+        if (wire_switchpoints.filter.find_first_not_of(" \t\r\n") == std::string::npos) {
+            archfpga_throw(loc_data.filename_c_str(), loc_data.line(node), "filter of <%s> must not be empty\n", node.name());
+        }
     }
 
     return wire_switchpoints;

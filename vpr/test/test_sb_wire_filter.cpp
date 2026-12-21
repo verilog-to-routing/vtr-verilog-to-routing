@@ -1,7 +1,7 @@
 /**
  * @file
- * @brief Unit tests for the from_filter attribute of <wireconn>: switch block edges in the
- *        RR graph and architecture errors.
+ * @brief Unit tests for the filter attribute of the <from> and <to> tags of <wireconn>: switch
+ *        block edges in the RR graph and architecture errors.
  *
  * The tests use test_direct_cut_arch.xml (one unidirectional L4 segment, 10x26 fixed layout
  * 'no_cut') with its switch block replaced by a custom one.
@@ -32,7 +32,7 @@ using Catch::Matchers::ContainsSubstring;
 
 constexpr const char kArchFile[] = "test_direct_cut_arch.xml";
 constexpr const char kCircuitFile[] = "test_direct_cut_chain.blif";
-constexpr const char kTmpArchFile[] = "test_sb_from_filter_tmp_arch.xml";
+constexpr const char kTmpArchFile[] = "test_sb_wire_filter_tmp_arch.xml";
 
 /// @brief A switch block edge: (index in source set, index in destination set), both before filtering.
 using t_sb_edge = std::pair<int, int>;
@@ -80,6 +80,16 @@ void write_arch_variant(const std::string& wireconn, const std::string& extra_ta
 /// @brief An inline L4 to L4 <wireconn> with the given additional attributes.
 std::string inline_wireconn(const std::string& attributes) {
     return "<wireconn from_type=\"L4\" to_type=\"L4\" from_switchpoint=\"0\" to_switchpoint=\"0\" to_order=\"fixed\" " + attributes + "/>";
+}
+
+/// @brief A <from> or <to> tag (given by `name`) for the L4 wires at switchpoint 0, with the given additional attributes.
+std::string wire_set_tag(const std::string& name, const std::string& attributes = "") {
+    return "<" + name + " type=\"L4\" switchpoint=\"0\" " + attributes + "/>";
+}
+
+/// @brief A <wireconn> with the given <from> and <to> tags, which uses fixed orders unless `from_order` is given.
+std::string multinode_wireconn(const std::string& num_conns, const std::string& tags, const std::string& from_order = "fixed") {
+    return "<wireconn num_conns=\"" + num_conns + "\" from_order=\"" + from_order + "\" to_order=\"fixed\">" + tags + "</wireconn>";
 }
 
 /**
@@ -184,72 +194,89 @@ std::string rr_graph_error_message(const std::string& wireconn) {
     return message;
 }
 
-TEST_CASE("sb_from_filter_edges", "[vpr][sb_from_filter]") {
-    // Source wires 1, 2, 5, 6, ..., 18 are kept, and drive destination wires 0 to 9 in order
-    const std::set<t_sb_edge> filtered_edges = {{1, 0}, {2, 1}, {5, 2}, {6, 3}, {9, 4}, {10, 5}, {13, 6}, {14, 7}, {17, 8}, {18, 9}};
-
-    SECTION("Inline wireconn") {
-        CHECK(build_sb_edges(inline_wireconn("num_conns=\"from\" from_order=\"fixed\" from_filter=\"t%4==1 || t%4==2\"")) == filtered_edges);
+TEST_CASE("sb_wire_filter_edges", "[vpr][sb_wire_filter]") {
+    SECTION("Filter on <from>") {
+        // Source wires 1, 2, 5, 6, ..., 18 are kept, and drive destination wires 0 to 9 in order
+        const std::set<t_sb_edge> expected_edges = {{1, 0}, {2, 1}, {5, 2}, {6, 3}, {9, 4}, {10, 5}, {13, 6}, {14, 7}, {17, 8}, {18, 9}};
+        CHECK(build_sb_edges(multinode_wireconn("from", wire_set_tag("from", "filter=\"t%4==1 || t%4==2\"") + wire_set_tag("to"))) == expected_edges);
     }
-    SECTION("Wireconn with <from> and <to> children") {
-        CHECK(build_sb_edges("<wireconn num_conns=\"from\" from_order=\"fixed\" to_order=\"fixed\" from_filter=\"t%4==1 || t%4==2\">"
-                             "<from type=\"L4\" switchpoint=\"0\"/><to type=\"L4\" switchpoint=\"0\"/></wireconn>")
-              == filtered_edges);
+    SECTION("Filter on <to>") {
+        // Source wires 0 to 9 drive the odd destination wires in order
+        const std::set<t_sb_edge> expected_edges = {{0, 1}, {1, 3}, {2, 5}, {3, 7}, {4, 9}, {5, 11}, {6, 13}, {7, 15}, {8, 17}, {9, 19}};
+        CHECK(build_sb_edges(multinode_wireconn("to", wire_set_tag("from") + wire_set_tag("to", "filter=\"t%2==1\""))) == expected_edges);
+    }
+    SECTION("W is the number of wires of the tag itself") {
+        // The first 10 source wires drive the first 5 destination wires, wrapping around
+        const std::set<t_sb_edge> expected_edges = {{0, 0}, {1, 1}, {2, 2}, {3, 3}, {4, 4}, {5, 0}, {6, 1}, {7, 2}, {8, 3}, {9, 4}};
+        CHECK(build_sb_edges(multinode_wireconn("from", wire_set_tag("from", "filter=\"t &lt; (W/2)\"") + wire_set_tag("to", "filter=\"t &lt; (W/4)\""))) == expected_edges);
+    }
+    SECTION("Each <from> has its own filter and indices") {
+        const std::set<t_sb_edge> expected_edges = {{3, 0}, {0, 1}, {1, 2}};
+        CHECK(build_sb_edges(multinode_wireconn("from", wire_set_tag("from", "filter=\"t==3\"") + wire_set_tag("from", "filter=\"t &lt; 2\"") + wire_set_tag("to")))
+              == expected_edges);
+    }
+    SECTION("Shuffled from_order") {
+        // The filter is applied before shuffling: the kept wires are known, but not which destination each one drives
+        std::set<int> src_indices;
+        std::set<int> dest_indices;
+        for (const auto& [src_idx, dest_idx] : build_sb_edges(multinode_wireconn("from", wire_set_tag("from", "filter=\"t%4==1\"") + wire_set_tag("to"), "shuffled"))) {
+            src_indices.insert(src_idx);
+            dest_indices.insert(dest_idx);
+        }
+        CHECK(src_indices == std::set<int>{1, 5, 9, 13, 17});
+        CHECK(dest_indices == std::set<int>{0, 1, 2, 3, 4});
     }
     SECTION("Filter that keeps every wire") {
         std::set<t_sb_edge> unfiltered_edges = build_sb_edges(inline_wireconn("num_conns=\"from\" from_order=\"fixed\""));
         CHECK(unfiltered_edges.size() == 20);
-        CHECK(build_sb_edges(inline_wireconn("num_conns=\"from\" from_order=\"fixed\" from_filter=\"1\"")) == unfiltered_edges);
+        CHECK(build_sb_edges(multinode_wireconn("from", wire_set_tag("from", "filter=\"1\"") + wire_set_tag("to", "filter=\"1\""))) == unfiltered_edges);
     }
-    SECTION("Filter that keeps no wire") {
-        CHECK(build_sb_edges(inline_wireconn("num_conns=\"to\" from_order=\"fixed\" from_filter=\"0\"")).empty());
+    SECTION("Filter on <from> that keeps no wire") {
+        CHECK(build_sb_edges(multinode_wireconn("to", wire_set_tag("from", "filter=\"0\"") + wire_set_tag("to"))).empty());
+    }
+    SECTION("Filter on <to> that keeps no wire") {
+        CHECK(build_sb_edges(multinode_wireconn("from", wire_set_tag("from") + wire_set_tag("to", "filter=\"0\""))).empty());
     }
 }
 
-TEST_CASE("sb_from_filter_errors", "[vpr][sb_from_filter]") {
-    SECTION("Default from_order") {
-        CHECK_THAT(arch_error_message(inline_wireconn("num_conns=\"from\" from_filter=\"1\"")),
-                   ContainsSubstring("from_filter requires from_order=\"fixed\""));
-    }
-    SECTION("Shuffled from_order") {
-        CHECK_THAT(arch_error_message(inline_wireconn("num_conns=\"from\" from_order=\"shuffled\" from_filter=\"1\"")),
-                   ContainsSubstring("from_filter requires from_order=\"fixed\""));
-    }
-    SECTION("Filter that cannot be evaluated") {
+TEST_CASE("sb_wire_filter_errors", "[vpr][sb_wire_filter]") {
+    SECTION("Filter on <from> that cannot be evaluated") {
         // 'i' is not a variable of the filter: reported when the RR graph is built
-        std::string message = rr_graph_error_message(inline_wireconn("num_conns=\"from\" from_order=\"fixed\" from_filter=\"i%2\""));
-        CHECK_THAT(message, ContainsSubstring("Could not evaluate from_filter \"i%2\" (t=0, W="));
+        std::string message = rr_graph_error_message(multinode_wireconn("from", wire_set_tag("from", "filter=\"i%2\"") + wire_set_tag("to")));
+        CHECK_THAT(message, ContainsSubstring("Could not evaluate the filter \"i%2\" of a switch block <from> (t=0, W="));
         CHECK_THAT(message, ContainsSubstring("No value found for variable 'i'"));
+    }
+    SECTION("Filter on <to> with a modulo by zero") {
+        std::string message = rr_graph_error_message(multinode_wireconn("from", wire_set_tag("from") + wire_set_tag("to", "filter=\"t%(W-W)\"")));
+        CHECK_THAT(message, ContainsSubstring("Could not evaluate the filter \"t%(W-W)\" of a switch block <to> (t=0, W="));
+        CHECK_THAT(message, ContainsSubstring("modulo by zero"));
     }
     SECTION("Filter that makes num_conns negative") {
         // Only one source wire is kept, so from-2 is -1
-        CHECK_THAT(rr_graph_error_message(inline_wireconn("num_conns=\"from-2\" from_order=\"fixed\" from_filter=\"t==0\"")),
+        CHECK_THAT(rr_graph_error_message(multinode_wireconn("from-2", wire_set_tag("from", "filter=\"t==0\"") + wire_set_tag("to"))),
                    ContainsSubstring("num_conns \"from-2\" of a switch block wireconn is negative (-1) with from=1"));
     }
-    SECTION("Filter with a modulo by zero") {
-        std::string message = rr_graph_error_message(inline_wireconn("num_conns=\"from\" from_order=\"fixed\" from_filter=\"t%(W-W)\""));
-        CHECK_THAT(message, ContainsSubstring("Could not evaluate from_filter \"t%(W-W)\" (t=0, W="));
-        CHECK_THAT(message, ContainsSubstring("modulo by zero"));
-    }
     SECTION("Empty filter") {
-        CHECK_THAT(arch_error_message(inline_wireconn("num_conns=\"from\" from_order=\"fixed\" from_filter=\"\"")),
-                   ContainsSubstring("from_filter must not be empty"));
+        CHECK_THAT(arch_error_message(multinode_wireconn("from", wire_set_tag("from", "filter=\"\"") + wire_set_tag("to"))),
+                   ContainsSubstring("filter of <from> must not be empty"));
     }
     SECTION("Whitespace-only filter") {
-        CHECK_THAT(arch_error_message(inline_wireconn("num_conns=\"from\" from_order=\"fixed\" from_filter=\"  \"")),
-                   ContainsSubstring("from_filter must not be empty"));
+        CHECK_THAT(arch_error_message(multinode_wireconn("from", wire_set_tag("from") + wire_set_tag("to", "filter=\"  \""))),
+                   ContainsSubstring("filter of <to> must not be empty"));
+    }
+    SECTION("Filter on an inline wireconn") {
+        CHECK_THAT(arch_error_message(inline_wireconn("num_conns=\"from\" filter=\"1\"")), ContainsSubstring("filter"));
     }
     SECTION("Unknown attribute in a wireconn with <from> and <to> children") {
-        CHECK_THAT(arch_error_message("<wireconn num_conns=\"from\" from_order=\"fixed\" to_order=\"fixed\" from_mask=\"t%4==1\">"
-                                      "<from type=\"L4\" switchpoint=\"0\"/><to type=\"L4\" switchpoint=\"0\"/></wireconn>"),
+        CHECK_THAT(arch_error_message("<wireconn num_conns=\"from\" from_mask=\"t%4==1\">" + wire_set_tag("from") + wire_set_tag("to") + "</wireconn>"),
                    ContainsSubstring("from_mask"));
     }
     SECTION("Scatter-gather wireconn") {
         const std::string scatter_gather_list = "<scatter_gather_list><sg_pattern name=\"sg\" type=\"unidir\"><gather>"
-                                                "<wireconn num_conns=\"1\" from_type=\"L4\" from_switchpoint=\"0\" from_order=\"fixed\" from_filter=\"1\" side=\"l\"/>"
-                                                "</gather></sg_pattern></scatter_gather_list>";
+                                                "<wireconn num_conns=\"1\" from_order=\"fixed\" side=\"l\">"
+                                                + wire_set_tag("from", "filter=\"1\"") + "</wireconn></gather></sg_pattern></scatter_gather_list>";
         CHECK_THAT(arch_error_message(inline_wireconn("num_conns=\"from\""), scatter_gather_list),
-                   ContainsSubstring("from_filter is not supported in scatter-gather patterns"));
+                   ContainsSubstring("filter is not supported in scatter-gather patterns"));
     }
 }
 

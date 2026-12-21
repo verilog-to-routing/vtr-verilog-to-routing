@@ -3116,7 +3116,7 @@ The full format is documented below.
     Defined under the ``<switchfuncs>`` XML node, one or more ``<func...>`` entries is used to specify permutation functions that connect different sides of a switch block.
 
 
-.. arch:tag:: <wireconn num_conns="expr" from_type="string, string, string, ..." to_type="string, string, string, ..." from_switchpoint="int, int, int, ..." to_switchpoint="int, int, int, ..." from_order="{fixed | shuffled}" to_order="{fixed | shuffled}" switch_override="string" side="string" from_filter="string"/>
+.. arch:tag:: <wireconn num_conns="expr" from_type="string, string, string, ..." to_type="string, string, string, ..." from_switchpoint="int, int, int, ..." to_switchpoint="int, int, int, ..." from_order="{fixed | shuffled}" to_order="{fixed | shuffled}" switch_override="string" side="string"/>
 
     :req_param num_conns:
         Specifies how many connections should be created between the from_type/from_switchpoint set and the to_type/to_switchpoint set.
@@ -3232,52 +3232,7 @@ The full format is documented below.
        Specifies the sides that connections are gathered from or scattered to. Valid sides are right, left, top and bottom and are represented by characters 'r', 'l', 't' and 'b'.
        For example, to select connections from right, left and bottom set this attribute to "rlb". Note that this attribute is used only for :ref:`scatter_gather_patterns` and does not do anything for other usages of this tag. 
 
-    :opt_param from_filter:
-        Specifies a formula that selects which wires of the source set are used.
-        The formula is evaluated once for each wire of the source set, and the wire is kept if the result is not 0.
-        It uses the same variables as the ``<func>`` formulas: ``t`` is the index of the wire in the source set (before filtering), and ``W`` is the number of wires in the destination set.
-        ``t`` runs over the whole source set, across all its segment types and switchpoints, in the order they are listed.
-        To filter only one segment type, give it its own ``<wireconn>``.
-
-        The kept wires are re-indexed from 0, in the same order.
-        ``from`` in ``num_conns`` and ``t`` in the ``<func>`` formulas then refer to the filtered set.
-        If no wire is kept, no connections are made.
-
-        For example,
-
-        .. code-block:: xml
-
-            <wireconn num_conns="from" from_type="L4" to_type="L4" from_switchpoint="0" to_switchpoint="0" from_order="fixed" to_order="fixed" from_filter="t%4==1 || t%4==2"/>
-
-        keeps wires 1, 2, 5, 6, 9, 10, ... of the source set. With ``<func type="lr" formula="t"/>``, they connect to destination wires 0, 1, 2, 3, 4, 5, ... respectively.
-
-        In addition to the operators listed for ``<func>``, the formula can use:
-
-        * Modulo (``%``), with the same precedence as ``*`` and ``/``
-        * Comparisons (``==``, ``<``, ``>``, ``<=``, ``>=``), with the same precedence as ``+`` and ``-``. There is no ``!=`` operator.
-        * Logical and (``&&``) and or (``||``), which have the same (lowest) precedence
-
-        Operators of equal precedence are evaluated left to right, so use brackets where needed (e.g. ``t==(W-1)``, not ``t==W-1``).
-        In XML, ``<`` must be written as ``&lt;`` and ``&&`` as ``&amp;&amp;``.
-
-        The filter applies to all the ``<func>`` entries of the switch block. To filter some of them differently, use a separate ``<switchblock>`` for each filter.
-
-        At switch blocks on the device perimeter, every wire on a side whose channel ends at the device edge starts or ends there, so it is at switchpoint 0 (wires on the other sides pass through as usual).
-        The source set can therefore be larger, smaller or even empty on such a side (for example, if it only uses ``from_switchpoint="1"``), and ``t`` selects different wires than in the core (as for ``<func>`` formulas).
-        To use a different pattern there, give the core and the perimeter their own ``<switchblock>``, with ``<switchblock_location type="CORE"/>`` and ``<switchblock_location type="PERIMETER"/>``.
-        A ``PERIMETER`` switch block added next to an ``EVERYWHERE`` one adds its connections to those of the ``EVERYWHERE`` one: it does not replace them.
-
-        The filter only limits the connections this ``<wireconn>`` makes from its source wires.
-        A wire that the filter drops can still drive other wires through other ``<wireconn>`` or ``<switchblock>`` entries, and at ``horizontal_short``, ``vertical_short`` and ``straight_short`` switch block locations (see ``<sb_loc>``), where same-track electrical shorts are made instead of the custom switch block connections.
-
-        In a bidirectional switch block, each connection that the filter keeps is also made in the reverse direction, so a dropped wire loses both directions of its connections from this ``<wireconn>``.
-        The filter is only evaluated on the source set as written: ``t`` indexes those wires, never the wires of the reverse direction.
-
-        .. note:: ``from_filter`` must not be empty, requires ``from_order="fixed"``, and is not supported in :ref:`scatter_gather_patterns`.
-
-        **Default:** All wires of the source set are used.
-
-    .. arch:tag:: <from type="string" switchpoint="int, int, int, ..."/>
+    .. arch:tag:: <from type="string" switchpoint="int, int, int, ..." filter="string"/>
 
         :req_param type:
 
@@ -3289,6 +3244,61 @@ The full format is documented below.
 
             .. note:: In a unidirectional architecture wires can only be driven at their start point so ``to_switchpoint="0"`` is the only legal specification in this case.
 
+        :opt_param filter:
+
+            Specifies a formula that selects which wires of this tag are used.
+            The formula is evaluated once for each wire that matches ``type`` and ``switchpoint``, and the wire is kept if the result is not 0.
+            It uses two variables, which only refer to the wires of this tag (before filtering), and not to those of other ``<from>`` or ``<to>`` tags:
+
+            * ``t``: the index of the wire. Wires are ordered by switchpoint, in the order listed in ``switchpoint``, and then by their position in the channel.
+            * ``W``: the number of wires.
+
+            .. note:: ``W`` is different in the ``<func>`` formulas, where it is the size of the whole destination set.
+
+            Each ``<from>`` and ``<to>`` tag can have its own filter.
+            Filters are applied before the sets are ordered according to ``from_order`` and ``to_order``, so they can be used with both ``fixed`` and ``shuffled``.
+            The source and destination sets then only contain the kept wires, indexed from 0.
+            ``from`` and ``to`` in ``num_conns``, and ``t`` and ``W`` in the ``<func>`` formulas, refer to these filtered sets.
+            If either set is empty after filtering, no connections are made.
+
+            For example,
+
+            .. code-block:: xml
+
+                <wireconn num_conns="from" from_order="fixed" to_order="fixed">
+                    <from type="L16" switchpoint="0" filter="t &lt; W/2"/>
+                    <from type="L4" switchpoint="0" filter="t%4==1 || t%4==2"/>
+                    <to type="L4" switchpoint="0"/>
+                </wireconn>
+
+            uses the first half of the L16 wires, followed by L4 wires 1, 2, 5, 6, 9, 10, ..., as the source set.
+
+            In addition to the operators listed for ``<func>``, the formula can use:
+
+            * Modulo (``%``), with the same precedence as ``*`` and ``/``
+            * Comparisons (``==``, ``<``, ``>``, ``<=``, ``>=``), with the same precedence as ``+`` and ``-``. There is no ``!=`` operator.
+            * Logical and (``&&``) and or (``||``), which have the same (lowest) precedence
+
+            Operators of equal precedence are evaluated left to right, so use brackets where needed (e.g. ``t==(W-1)``, not ``t==W-1``).
+            In XML, ``<`` must be written as ``&lt;`` and ``&&`` as ``&amp;&amp;``.
+
+            The filter applies to all the ``<func>`` entries of the switch block. To filter some of them differently, use a separate ``<switchblock>`` for each filter.
+
+            At switch blocks on the device perimeter, every wire on a side whose channel ends at the device edge starts or ends there, so it is at switchpoint 0 (wires on the other sides pass through as usual).
+            A tag can therefore match more, fewer or even no wires on such a side (for example, if it only uses ``switchpoint="1"``), and ``t`` selects different wires than in the core (as for ``<func>`` formulas).
+            To use a different pattern there, give the core and the perimeter their own ``<switchblock>``, with ``<switchblock_location type="CORE"/>`` and ``<switchblock_location type="PERIMETER"/>``.
+            A ``PERIMETER`` switch block added next to an ``EVERYWHERE`` one adds its connections to those of the ``EVERYWHERE`` one: it does not replace them.
+
+            The filter only limits the connections made by its own ``<wireconn>``.
+            A wire that the filter drops can still be connected through other ``<wireconn>`` or ``<switchblock>`` entries, and at ``horizontal_short``, ``vertical_short`` and ``straight_short`` switch block locations (see ``<sb_loc>``), where same-track electrical shorts are made instead of the custom switch block connections.
+
+            In a bidirectional switch block, each connection between the filtered sets is also made in the reverse direction.
+            The filters are not evaluated again for the reverse direction.
+
+            .. note:: ``filter`` must not be empty, and is not supported in :ref:`scatter_gather_patterns`. It is only available on ``<from>`` and ``<to>`` tags, not with the ``from_type``/``to_type`` attributes of ``<wireconn>``.
+
+            **Default:** All wires that match ``type`` and ``switchpoint`` are used.
+
         Specifies a subset of *source* wire switchpoints.
 
         This tag can be specified multiple times.
@@ -3297,9 +3307,9 @@ The full format is documented below.
         .. note::
             ``<from>`` sub-tags and the ``from_type``/``from_switchpoint`` attributes are mutually exclusive on a given ``<wireconn>``.
             If ``<from>`` sub-tags are present, the ``from_type`` and ``from_switchpoint`` attributes are ignored.
-            Use sub-tags when you need to specify different switchpoints for different segment types; use attributes when all types share the same switchpoints.
+            Use sub-tags when you need to filter the wires or to specify different switchpoints for different segment types; use attributes when all types share the same switchpoints.
 
-    .. arch:tag:: <to type="string" switchpoint="int, int, int, ..."/>
+    .. arch:tag:: <to type="string" switchpoint="int, int, int, ..." filter="string"/>
 
         Specifies a subset of *destination* wire switchpoints.
 
