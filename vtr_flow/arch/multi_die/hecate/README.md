@@ -15,6 +15,30 @@ cd interposer
 python generate_hecate_interposer_archs.py
 ```
 
+#### Fixing sweep parameters
+
+Each sweep parameter can be fixed on the command line. Parameters that are not specified are swept:
+
+```bash
+# Sweep only the wire length and num for 2-die, variable-length, unidirectional architectures
+python generate_hecate_interposer_archs.py --length-type varlen --directionality unidir --dies 2x1 --scatter-size 32 --gather-size 64
+```
+
+| Option | Values | Default sweep |
+|---|---|---|
+| `--length-type` | `fixedlen`, `varlen` | both |
+| `--directionality` | `unidir`, `bidir` | both |
+| `--dies` | `2x1`, `4x1`, `2x2` | all (`4x1` outputs are tagged `1x4`) |
+| `--num` | raw `interdie_wire` `num` (links per direction per tile) | not swept directly, set by the bump pitch |
+| `--bump-pitch` | `10um`, `5um` | all |
+| `-L`, `--length` | wire length in tiles (`Max_L` for `varlen`) | `L2`-`L34`, `Max_L12`-`Max_L34` |
+| `--scatter-size`, `--gather-size` | scatter fan-out, gather fan-in | `4`, `8`, `16`, `32`, `64` |
+
+* **Scatter/gather:** If neither size is given, they are swept together with equal sizes. If one is given, the other is swept independently. Driver delays depend only on the gather size.
+* **`--num` and `--bump-pitch`:** Mutually exclusive. `--bump-pitch` sets both `num` and the driver delays. `--num` sets the raw `num` and uses the `10um` delays, so `10um` appears in the output names.
+* **`--length`:** Must be one of the lengths in the delay tables (even, `2`-`34` for `fixedlen` and `12`-`34` for `varlen`). A length available for only one length type generates only that type.
+* **Output names:** `_num_[NUM]` is added before `_fanin_` when `--num` is given, and `_fanout_[SCATTER]` is added at the end when the scatter and gather sizes differ.
+
 ### 3D switch-block architectures
 
 Run the following command to generate the 3D switch-block architecture variants:

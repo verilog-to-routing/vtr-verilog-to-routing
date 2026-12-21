@@ -21,6 +21,30 @@ Because the base Titan XML files are large (~3–5 MB each), generating the full
 python3 vtr_flow/arch/multi_die/titan_interposer/generate_titan_interposer_archs.py --yes
 ```
 
+### Fixing Sweep Parameters
+
+Each sweep parameter can be fixed on the command line. Parameters that are not specified are swept:
+
+```bash
+# Sweep only the wire length and num for 2-die, variable-length, unidirectional architectures
+python3 generate_titan_interposer_archs.py --length-type varlen --directionality unidir --dies 2x1 --scatter-size 32 --gather-size 64
+```
+
+| Option | Values | Default sweep |
+|---|---|---|
+| `--length-type` | `fixedlen`, `varlen` | both |
+| `--directionality` | `unidir`, `bidir` | both |
+| `--dies` | `2x1`, `4x1`, `2x2` | all (`4x1` outputs are tagged `1x4`) |
+| `--num` | raw `interdie_wire` `num` (links per direction per tile) | not swept directly, set by the bump pitch |
+| `--bump-pitch` | `40um`, `25um` (Stratix IV), `16um`, `10um` (Stratix 10) | all |
+| `-L`, `--length` | wire length in tiles (`Max_L` for `varlen`) | `L2`-`L34`, `Max_L12`-`Max_L34` |
+| `--scatter-size`, `--gather-size` | scatter fan-out, gather fan-in | `4`, `8`, `16`, `32`, `64` |
+
+* **Scatter/gather:** If neither size is given, they are swept together with equal sizes. If one is given, the other is swept independently. Driver delays depend only on the gather size.
+* **`--num` and `--bump-pitch`:** Mutually exclusive. `--bump-pitch` sets both `num` and the driver delays. A Titan bump pitch only generates the family that has it. `--num` sets the raw `num` and uses the `10um` delays, so `10um` appears in the output names.
+* **`--length`:** Any length of at least 2 is accepted, since delays come from curves. `varlen` requires an even length, so an odd length only generates `fixedlen` architectures.
+* **Output names:** `_num_[NUM]` is added before `_fanin_` when `--num` is given, and `_fanout_[SCATTER]` is added at the end when the scatter and gather sizes differ.
+
 ### Generated Output Directories
 
 `generate_titan_interposer_archs.py` uses the shared generator library in `../utils/interposer_arch_gen.py` and the physical-length quadratic delay curves in `int_delay_curves.json` to emit variants across three die configurations on `auto_layout`:

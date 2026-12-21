@@ -5,6 +5,7 @@ emit fixed-length and variable-length variants across 2-die, 1x4, and 2x2 die
 configurations on ``auto_layout``.
 """
 
+import argparse
 import copy
 import json
 import os
@@ -15,6 +16,13 @@ from lxml import etree
 # pylint: disable=c-extension-no-member
 
 VALID_DIRECTIONALITIES = ("unidir", "bidir")
+VALID_LENGTH_TYPES = ("fixedlen", "varlen")
+
+# Command-line die configuration -> die-grid tag used in filenames and directories.
+DIE_CONFIG_TAGS = {"2x1": "", "4x1": "1x4", "2x2": "2x2"}
+
+# Bump pitch whose delays are used when the wire count is set directly.
+FIXED_NUM_BUMP_PITCH = "10um"
 
 # Scatter-gather pattern -> (sg_link prefix, offset attribute, offset sign).
 SG_PATTERN_DIRECTIONS = {
@@ -81,6 +89,144 @@ class InterposerArchSpec(NamedTuple):
     arch_prefix: str
     bump_pitch_to_num: Mapping[str, str]
     delay_pitch_aliases: Optional[Mapping[str, str]] = None
+
+
+class BumpConfig(NamedTuple):
+    """One (bump pitch, wire count) point of the sweep.
+
+    Attributes:
+        pitch: Bump pitch (selects the driver delays).
+        num: ``interdie_wire/@num`` per tile.
+        name_tag: Filename tag, empty when ``num`` is set by ``pitch``.
+    """
+
+    pitch: str
+    num: int
+    name_tag: str = ""
+
+
+class SweepOptions(NamedTuple):
+    """User-fixed sweep parameters; every parameter left as ``None`` is swept.
+
+    ``num`` and ``bump_pitch`` are mutually exclusive: a bump pitch implies its own wire
+    count, while a fixed ``num`` uses the ``FIXED_NUM_BUMP_PITCH`` delays. When neither is
+    fixed the bump pitches of the architecture family are swept. When neither
+    ``scatter_size`` nor ``gather_size`` is fixed they are swept together (equal sizes).
+    """
+
+    length_type: Optional[str] = None
+    directionality: Optional[str] = None
+    dies: Optional[str] = None
+    num: Optional[int] = None
+    bump_pitch: Optional[str] = None
+    length: Optional[int] = None
+    scatter_size: Optional[int] = None
+    gather_size: Optional[int] = None
+
+    def length_types(self) -> Sequence[str]:
+        """Return the wire length types (``fixedlen``/``varlen``) to generate."""
+        return (self.length_type,) if self.length_type else VALID_LENGTH_TYPES
+
+    def directionalities(self) -> Sequence[str]:
+        """Return the directionalities to generate."""
+        return (self.directionality,) if self.directionality else VALID_DIRECTIONALITIES
+
+    def die_tags(self) -> Sequence[str]:
+        """Return the die-grid tags (see ``DIE_CONFIG_TAGS``) to generate."""
+        return (DIE_CONFIG_TAGS[self.dies],) if self.dies else tuple(DIE_CONFIG_TAGS.values())
+
+    def bump_configs(self, arch_spec: InterposerArchSpec) -> Sequence[BumpConfig]:
+        """Return the bump configurations to generate.
+
+        Empty if the architecture family does not have the fixed ``bump_pitch``.
+        """
+        if self.num is not None:
+            return [BumpConfig(FIXED_NUM_BUMP_PITCH, self.num, f"_num_{self.num}")]
+        return [
+            BumpConfig(pitch, int(num))
+            for pitch, num in arch_spec.bump_pitch_to_num.items()
+            if self.bump_pitch in (None, pitch)
+        ]
+
+    def gather_scatter_sizes(self, fan_in_values: Sequence[str]) -> Sequence[Tuple[str, str]]:
+        """Return the ``(gather, scatter)`` sizes to generate."""
+        if self.gather_size is None and self.scatter_size is None:
+            return [(size, size) for size in fan_in_values]
+        gathers = fan_in_values if self.gather_size is None else [str(self.gather_size)]
+        scatters = fan_in_values if self.scatter_size is None else [str(self.scatter_size)]
+        return [(gather, scatter) for gather in gathers for scatter in scatters]
+
+
+def _int_at_least(minimum: int) -> Any:
+    def parse(text: str) -> int:
+        value = int(text)
+        if value < minimum:
+            raise argparse.ArgumentTypeError(f"must be at least {minimum} (got {value})")
+        return value
+
+    parse.__name__ = "int"  # Shown by argparse for non-integer input.
+    return parse
+
+
+def add_sweep_arguments(parser: argparse.ArgumentParser, bump_pitches: Sequence[str]) -> None:
+    """Add the options that fix individual sweep parameters to ``parser``.
+
+    ``bump_pitches`` lists the pitches accepted by ``--bump-pitch``.
+    """
+    group = parser.add_argument_group(
+        "sweep parameters", "Specified parameters are fixed; unspecified ones are swept."
+    )
+    group.add_argument(
+        "--length-type", choices=VALID_LENGTH_TYPES, help="Fixed- or variable-length wires."
+    )
+    group.add_argument(
+        "--directionality", choices=VALID_DIRECTIONALITIES, help="Interposer link directionality."
+    )
+    group.add_argument(
+        "--dies",
+        choices=tuple(DIE_CONFIG_TAGS),
+        help="Die configuration.",
+    )
+    num_group = group.add_mutually_exclusive_group()
+    num_group.add_argument(
+        "--num",
+        type=_int_at_least(1),
+        help="Raw interdie_wire num (scatter-gather links per direction per tile). Uses "
+        f"{FIXED_NUM_BUMP_PITCH} bump pitch delays.",
+    )
+    num_group.add_argument(
+        "--bump-pitch",
+        choices=tuple(bump_pitches),
+        help="Bump pitch, which sets both num and the driver delays. Swept if neither this nor "
+        "--num is given.",
+    )
+    group.add_argument(
+        "-L",
+        "--length",
+        type=_int_at_least(2),
+        help="Wire length in tiles (maximum length for varlen, which must be even).",
+    )
+    group.add_argument(
+        "--scatter-size", type=_int_at_least(1), help="Scatter fan-out. Does not affect delays."
+    )
+    group.add_argument(
+        "--gather-size",
+        type=_int_at_least(1),
+        help="Gather fan-in, which sets the driver delay. If neither this nor --scatter-size is "
+        "given, both are swept together with equal sizes.",
+    )
+
+
+def parse_sweep_args(parser: argparse.ArgumentParser) -> Tuple[argparse.Namespace, SweepOptions]:
+    """Parse the command line of a ``parser`` set up with ``add_sweep_arguments``.
+
+    Exits with a usage error if the sweep parameters are inconsistent.
+    """
+    args = parser.parse_args()
+    sweep = SweepOptions(**{field: getattr(args, field) for field in SweepOptions._fields})
+    if sweep.length_type == "varlen" and sweep.length is not None and sweep.length % 2 != 0:
+        parser.error(f"--length must be even for varlen (got {sweep.length})")
+    return args, sweep
 
 
 # ---------------------------------------------------------------------------
@@ -279,14 +425,14 @@ def _populate_cut(
 
 
 def _configure_cuts(
-    root: Any, lengths: Sequence[int], num: str, segmented_cuts: bool, centered: bool
+    root: Any, lengths: Sequence[int], num: int, segmented_cuts: bool, centered: bool
 ) -> None:
     """Populate ``<interdie_wire>`` tags under every ``<auto_layout>/<interposer_cut>``."""
     cuts = root.xpath(".//layout/auto_layout/interposer_cut")
     if not cuts:
         raise ValueError("No <interposer_cut> tags found under <auto_layout>.")
     for cut in cuts:
-        _populate_cut(cut, lengths, int(num), segmented_cuts, centered)
+        _populate_cut(cut, lengths, num, segmented_cuts, centered)
 
 
 def _configure_switches(
@@ -350,9 +496,11 @@ def _configure_segments(root: Any, seg_specs: Sequence[Tuple[str, int, str]]) ->
 
 
 def _configure_scatter_gather(
-    root: Any, links: Sequence[Tuple[str, int, str]], fan_in: str, directionality: str
+    root: Any, links: Sequence[Tuple[str, int, str]], sizes: Tuple[str, str], directionality: str
 ) -> None:
-    """Update interposer ``sg_pattern`` tags with ``links`` = ``(suffix, length, seg_type)``."""
+    """Update interposer ``sg_pattern`` tags with ``links`` = ``(suffix, length, seg_type)``
+    and ``sizes`` = ``(gather, scatter)``.
+    """
     matched = False
     for sg_name, (prefix, offset_attr, sign) in SG_PATTERN_DIRECTIONS.items():
         patterns = root.xpath(f".//scatter_gather_list/sg_pattern[@name='{sg_name}']")
@@ -360,8 +508,8 @@ def _configure_scatter_gather(
             continue
         matched = True
         patterns[0].set("type", directionality)
-        _first(patterns[0], "./gather/wireconn").set("num_conns", fan_in)
-        _first(patterns[0], "./scatter/wireconn").set("num_conns", fan_in)
+        _first(patterns[0], "./gather/wireconn").set("num_conns", sizes[0])
+        _first(patterns[0], "./scatter/wireconn").set("num_conns", sizes[1])
 
         sg_link_list = _first(patterns[0], "./sg_link_list")
         for old_link in sg_link_list.findall("sg_link"):
@@ -383,16 +531,17 @@ def _configure_scatter_gather(
 def _write_fanin_variants(
     group_tree: Any,
     links: Sequence[Tuple[str, int, str]],
-    fan_in_values: Sequence[str],
+    gather_scatter_sizes: Sequence[Tuple[str, str]],
     directionality: str,
     path_prefix: str,
 ) -> None:
-    """Emit one XML per fan-in value from a pre-configured ``group_tree``."""
-    for fan_in in fan_in_values:
+    """Emit one XML per ``(gather, scatter)`` size from a pre-configured ``group_tree``."""
+    for gather, scatter in gather_scatter_sizes:
         xml_tree = copy.deepcopy(group_tree)
-        _configure_scatter_gather(xml_tree.getroot(), links, fan_in, directionality)
+        _configure_scatter_gather(xml_tree.getroot(), links, (gather, scatter), directionality)
         etree.indent(_first(xml_tree.getroot(), ".//scatter_gather_list"), space="  ", level=1)
-        out_path = f"{path_prefix}_fanin_{fan_in}.xml"
+        fanout_tag = f"_fanout_{scatter}" if scatter != gather else ""
+        out_path = f"{path_prefix}_fanin_{gather}{fanout_tag}.xml"
         xml_tree.write(out_path, encoding="UTF-8", xml_declaration=True, pretty_print=True)
         print(f"Generated: {out_path}")
 
@@ -407,12 +556,12 @@ def _emit_fixed_variant(
     die_config: DieConfig,
     arch_spec: InterposerArchSpec,
     output_dir: str,
-    params: Tuple[str, Sequence[float], str, str, Sequence[str]],
+    params: Tuple[str, Sequence[float], BumpConfig, str, Sequence[str], Sequence[Tuple[str, str]]],
 ) -> None:
     """Build shared switch/segment/cut state for one fixed-length variant and write fan-ins."""
-    wire_name, delays, pitch, directionality, fan_ins = params
+    wire_name, delays, bump, directionality, fan_ins, sizes = params
     length = _parse_length(wire_name)
-    mux_name = f"{wire_name}_int_driver_{pitch}_bump_{directionality}"
+    mux_name = f"{wire_name}_int_driver_{bump.pitch}_bump_{directionality}"
     tag = f"_{die_config.name_tag}" if die_config.name_tag else ""
 
     group_tree = copy.deepcopy(base_tree)
@@ -421,15 +570,17 @@ def _emit_fixed_variant(
     _configure_cuts(
         group_tree.getroot(),
         [length],
-        arch_spec.bump_pitch_to_num[pitch],
+        bump.num,
         die_config.segmented_cuts,
         False,
     )
 
     prefix = os.path.join(
-        output_dir, f"{arch_spec.arch_prefix}_{wire_name}_int_{pitch}_bump_{directionality}{tag}"
+        output_dir,
+        f"{arch_spec.arch_prefix}_{wire_name}_int_{bump.pitch}_bump_{directionality}{tag}"
+        f"{bump.name_tag}",
     )
-    _write_fanin_variants(group_tree, [("", length, "int_wire")], fan_ins, directionality, prefix)
+    _write_fanin_variants(group_tree, [("", length, "int_wire")], sizes, directionality, prefix)
 
 
 def generate_fixed_interposer_archs(
@@ -437,6 +588,7 @@ def generate_fixed_interposer_archs(
     die_config: DieConfig,
     arch_spec: InterposerArchSpec,
     output_dir: str,
+    sweep: SweepOptions = SweepOptions(),
 ) -> None:
     """Generate fixed-length 2.5D interposer architecture XML variants."""
     data, base_tree = _load_inputs(json_file, die_config.template)
@@ -444,9 +596,11 @@ def generate_fixed_interposer_archs(
     os.makedirs(output_dir, exist_ok=True)
 
     for wire_name, wire_data in data["arches"].items():
-        for pitch in arch_spec.bump_pitch_to_num:
-            delay_pitch = aliases.get(pitch, pitch)
-            for directionality in VALID_DIRECTIONALITIES:
+        if sweep.length is not None and _parse_length(wire_name) != sweep.length:
+            continue
+        for bump in sweep.bump_configs(arch_spec):
+            delay_pitch = aliases.get(bump.pitch, bump.pitch)
+            for directionality in sweep.directionalities():
                 _emit_fixed_variant(
                     base_tree,
                     die_config,
@@ -455,9 +609,10 @@ def generate_fixed_interposer_archs(
                     (
                         wire_name,
                         wire_data[delay_pitch][directionality],
-                        pitch,
+                        bump,
                         directionality,
                         data["fan_in_values"],
+                        sweep.gather_scatter_sizes(data["fan_in_values"]),
                     ),
                 )
 
@@ -467,11 +622,13 @@ def _emit_varlen_variant(
     die_config: DieConfig,
     arch_spec: InterposerArchSpec,
     output_dir: str,
-    params: Tuple[str, Mapping[str, Any], str, str, Sequence[str]],
+    params: Tuple[
+        str, Mapping[str, Any], BumpConfig, str, Sequence[str], Sequence[Tuple[str, str]]
+    ],
 ) -> None:
     """Build shared switch/segment/cut state for one variable-length group and write fan-ins."""
-    max_length, layers, pitch, directionality, fan_ins = params
-    delay_pitch = (arch_spec.delay_pitch_aliases or {}).get(pitch, pitch)
+    max_length, layers, bump, directionality, fan_ins, sizes = params
+    delay_pitch = (arch_spec.delay_pitch_aliases or {}).get(bump.pitch, bump.pitch)
     length_delays = [(_parse_length(k), d[delay_pitch][directionality]) for k, d in layers.items()]
     lengths = [length for length, _ in length_delays]
     if any(length % 2 != 0 for length in lengths):
@@ -481,29 +638,31 @@ def _emit_varlen_variant(
     _configure_cuts(
         group_tree.getroot(),
         lengths,
-        arch_spec.bump_pitch_to_num[pitch],
+        bump.num,
         die_config.segmented_cuts,
         True,
     )
     _configure_switches(
         group_tree.getroot(),
-        [(f"L{l}_int_driver_{pitch}_bump", d) for l, d in length_delays],
+        [(f"L{l}_int_driver_{bump.pitch}_bump", d) for l, d in length_delays],
         directionality,
         fan_ins,
     )
     _configure_segments(
         group_tree.getroot(),
-        [(f"int_wire_L{l}", l, f"L{l}_int_driver_{pitch}_bump") for l in lengths],
+        [(f"int_wire_L{l}", l, f"L{l}_int_driver_{bump.pitch}_bump") for l in lengths],
     )
 
     tag = f"_{die_config.name_tag}" if die_config.name_tag else ""
     _write_fanin_variants(
         group_tree,
         [(f"_L{l}", l, f"int_wire_L{l}") for l in lengths],
-        fan_ins,
+        sizes,
         directionality,
         os.path.join(
-            output_dir, f"{arch_spec.arch_prefix}_{max_length}_{directionality}_{pitch}{tag}"
+            output_dir,
+            f"{arch_spec.arch_prefix}_{max_length}_{directionality}_{bump.pitch}{tag}"
+            f"{bump.name_tag}",
         ),
     )
 
@@ -513,18 +672,28 @@ def generate_varlen_interposer_archs(
     die_config: DieConfig,
     arch_spec: InterposerArchSpec,
     output_dir: str,
+    sweep: SweepOptions = SweepOptions(),
 ) -> None:
     """Generate variable-length 2.5D interposer architecture XML variants."""
     data, base_tree = _load_inputs(json_file, die_config.template)
     os.makedirs(output_dir, exist_ok=True)
 
     for max_length, layers in data["arches"].items():
-        for directionality in VALID_DIRECTIONALITIES:
-            for pitch in arch_spec.bump_pitch_to_num:
+        if sweep.length is not None and _parse_length(max_length) != sweep.length:
+            continue
+        for directionality in sweep.directionalities():
+            for bump in sweep.bump_configs(arch_spec):
                 _emit_varlen_variant(
                     base_tree,
                     die_config,
                     arch_spec,
                     output_dir,
-                    (max_length, layers, pitch, directionality, data["fan_in_values"]),
+                    (
+                        max_length,
+                        layers,
+                        bump,
+                        directionality,
+                        data["fan_in_values"],
+                        sweep.gather_scatter_sizes(data["fan_in_values"]),
+                    ),
                 )
