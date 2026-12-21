@@ -75,17 +75,10 @@ static std::vector<const t_pb_graph_node*> get_sink_hierarchical_parents(t_physi
 
 /**
  * @brief Return whether two pin classes share a sub-block within the cluster.
- *
- * Always returns true when flat routing is disabled.
  */
 static bool classes_in_same_block(t_physical_tile_type_ptr physical_tile,
                                   int first_class_ptc_num,
-                                  int second_class_ptc_num,
-                                  bool is_flat) {
-    if (!is_flat) {
-        return true;
-    }
-
+                                  int second_class_ptc_num) {
     // Require a shared sub-block in addition to the cluster root.
     constexpr int NUM_SIMILAR_PB_NODE_THRESHOLD = 2;
     std::vector<int> first_class_pin_list = get_pin_list_from_class_physical_num(physical_tile, first_class_ptc_num);
@@ -112,19 +105,7 @@ static bool classes_in_same_block(t_physical_tile_type_ptr physical_tile,
         curr_pb_graph_node = curr_pb_graph_node->parent_pb_graph_node;
     }
 
-    if (num_shared_pb_graph_node < NUM_SIMILAR_PB_NODE_THRESHOLD) {
-        return false;
-    } else {
-        return true;
-    }
-}
-
-/**
- * @brief Check classes_in_same_block() for the tile containing blk_id.
- */
-static bool classes_in_same_block(const RoutingNetlist& net_list, RoutingBlockId blk_id, int first_class_ptc_num, int second_class_ptc_num) {
-    t_physical_tile_type_ptr physical_tile = physical_tile_type(net_list, blk_id);
-    return classes_in_same_block(physical_tile, first_class_ptc_num, second_class_ptc_num, net_list.is_flat());
+    return num_shared_pb_graph_node >= NUM_SIMILAR_PB_NODE_THRESHOLD;
 }
 
 /**
@@ -199,6 +180,9 @@ static std::map<int, int> get_sink_choking_points(t_physical_tile_type_ptr physi
 static vtr::vector<RoutingNetId, t_net_sink_groups> load_net_sink_groups(const RRGraphView& rr_graph,
                                                                          const RoutingNetlist& net_list,
                                                                          const vtr::vector<RoutingNetId, std::vector<RRNodeId>>& net_rr_terminals) {
+    // Sink classes are only compared inside a cluster with flat routing.
+    VTR_ASSERT(net_list.is_flat());
+
     vtr::vector<RoutingNetId, t_net_sink_groups> net_sink_groups(net_list.nets().size());
 
     // Search only groups at the sink's location, in creation order, to keep the first match.
@@ -211,7 +195,7 @@ static vtr::vector<RoutingNetId, t_net_sink_groups> load_net_sink_groups(const R
         sink_groups.groups.reserve(num_pins);
         sink_groups.pin_group.resize(num_pins, NetSinkGroupId::INVALID());
         groups_at_loc.clear();
-        for (RoutingPinId pin_id : net_list.net_sinks(net_id)) {
+        for (RoutingPinId pin_id : net_list.net_non_ignored_sinks(net_id)) {
             int pin_index = net_list.pin_net_index(pin_id);
             RRNodeId rr_node_num = net_rr_terminals[net_id][pin_index];
             RoutingBlockId block_id = net_list.pin_block(pin_id);
@@ -221,8 +205,7 @@ static vtr::vector<RoutingNetId, t_net_sink_groups> load_net_sink_groups(const R
             NetSinkGroupId group_id = NetSinkGroupId::INVALID();
             for (NetSinkGroupId curr_grp_id : candidate_groups) {
                 const std::vector<RRNodeId>& curr_grp = sink_groups.groups[curr_grp_id];
-                if (classes_in_same_block(net_list,
-                                          block_id,
+                if (classes_in_same_block(physical_tile_type(net_list, block_id),
                                           rr_graph.node_ptc_num(curr_grp[0]),
                                           sink_ptc_num)) {
                     group_id = curr_grp_id;
@@ -273,7 +256,7 @@ vtr::vector<RoutingNetId, t_net_choke_points> set_nets_choking_spots(const Routi
         if (net_list.net_is_global(net_id)) {
             continue;
         }
-        for (RoutingPinId pin_id : net_list.net_sinks(net_id)) {
+        for (RoutingPinId pin_id : net_list.net_non_ignored_sinks(net_id)) {
             int pin_index = net_list.pin_net_index(pin_id);
             RoutingBlockId block_id = net_list.pin_block(pin_id);
             t_block_loc blk_loc = get_block_loc(net_list, block_id);

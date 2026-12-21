@@ -64,21 +64,6 @@ static int get_pin_logical_num_from_pin_physical_num(t_physical_tile_type_ptr ph
 
 /**
  *
- * @param physical_type physical tile which pin belongs to
- * @param sub_tile  sub_tile in which physical tile located
- * @param logical_block logical block mapped to the sub_tile
- * @param relative_cap relative capacity of the sub_tile
- * @param pin
- * @return physical number of the pins derived the given pin
- */
-static std::vector<int> get_pb_pin_src_pins(t_physical_tile_type_ptr physical_type,
-                                            const t_sub_tile* sub_tile,
-                                            t_logical_block_type_ptr logical_block,
-                                            int relative_cap,
-                                            const t_pb_graph_pin* pin);
-
-/**
- *
  * @param physical_type
  * @param logical_block
  * @param pin_physical_num physical number of the pin *on* the tile. It shouldn't be for a pin inside the tile
@@ -232,34 +217,6 @@ static int get_pin_logical_num_from_pin_physical_num(t_physical_tile_type_ptr ph
     int pin_logical_num = physical_num - offset;
 
     return pin_logical_num;
-}
-
-static std::vector<int> get_pb_pin_src_pins(t_physical_tile_type_ptr physical_type,
-                                            const t_sub_tile* sub_tile,
-                                            t_logical_block_type_ptr logical_block,
-                                            int relative_cap,
-                                            const t_pb_graph_pin* pin) {
-    std::vector<int> driving_pins;
-    const auto& edges = pin->input_edges;
-    int num_edges = pin->num_input_edges;
-    driving_pins.reserve(num_edges);
-
-    for (int edge_idx = 0; edge_idx < num_edges; edge_idx++) {
-        const t_pb_graph_pin* conn_pin = edges[edge_idx]->input_pin();
-        if (conn_pin->is_root_block_pin()) {
-            driving_pins.push_back(get_physical_pin_at_sub_tile_location(physical_type,
-                                                                         logical_block,
-                                                                         sub_tile->capacity.low + relative_cap,
-                                                                         conn_pin->pin_count_in_cluster));
-        } else {
-            driving_pins.push_back(get_pb_pin_physical_num(sub_tile,
-                                                           logical_block,
-                                                           relative_cap,
-                                                           conn_pin));
-        }
-    }
-
-    return driving_pins;
 }
 
 static const t_pb_graph_pin* get_tile_pin_pb_pin(t_physical_tile_type_ptr physical_type,
@@ -941,19 +898,17 @@ std::vector<int> get_flat_tile_pins(t_physical_tile_type_ptr physical_type) {
 std::vector<int> get_physical_pin_src_pins(t_physical_tile_type_ptr physical_type,
                                            t_logical_block_type_ptr logical_block,
                                            int pin_physical_num) {
-    const t_sub_tile* sub_tile;
-    int sub_tile_cap;
-    std::tie(sub_tile, sub_tile_cap) = get_sub_tile_from_pin_physical_num(physical_type,
-                                                                          pin_physical_num);
-    auto pb_pin = get_pb_pin_from_pin_physical_num(physical_type,
-                                                   logical_block,
-                                                   pin_physical_num);
+    auto [sub_tile, sub_tile_cap] = get_sub_tile_from_pin_physical_num(physical_type, pin_physical_num);
+    const t_pb_graph_pin* pb_pin = get_pb_pin_from_pin_physical_num(physical_type, logical_block, pin_physical_num);
 
-    return get_pb_pin_src_pins(physical_type,
-                               sub_tile,
-                               logical_block,
-                               sub_tile_cap,
-                               pb_pin);
+    std::vector<int> driving_pins;
+    driving_pins.reserve(pb_pin->num_input_edges);
+    for (int iedge = 0; iedge < pb_pin->num_input_edges; iedge++) {
+        const t_pb_graph_pin* src_pin = pb_pin->input_edges[iedge]->input_pin();
+        driving_pins.push_back(get_pb_pin_physical_num(sub_tile, logical_block, sub_tile_cap, src_pin));
+    }
+
+    return driving_pins;
 }
 
 int get_pb_pin_physical_num(const t_sub_tile* sub_tile,
@@ -968,20 +923,8 @@ int get_edge_sw_arch_idx(t_physical_tile_type_ptr physical_tile,
                          t_logical_block_type_ptr logical_block,
                          int from_pin_physical_num,
                          int to_pin_physical_num) {
-    const t_pb_graph_pin* from_pb_pin;
-    const t_pb_graph_pin* to_pb_pin;
-    if (is_pin_on_tile(physical_tile, from_pin_physical_num)) {
-        from_pb_pin = get_tile_pin_pb_pin(physical_tile, logical_block, from_pin_physical_num);
-    } else {
-        from_pb_pin = get_pb_pin_from_pin_physical_num(physical_tile, from_pin_physical_num);
-    }
-
-    if (is_pin_on_tile(physical_tile, to_pin_physical_num)) {
-        to_pb_pin = get_tile_pin_pb_pin(physical_tile, logical_block, to_pin_physical_num);
-    } else {
-        to_pb_pin = get_pb_pin_from_pin_physical_num(physical_tile, to_pin_physical_num);
-    }
-
+    const t_pb_graph_pin* from_pb_pin = get_pb_pin_from_pin_physical_num(physical_tile, logical_block, from_pin_physical_num);
+    const t_pb_graph_pin* to_pb_pin = get_pb_pin_from_pin_physical_num(physical_tile, logical_block, to_pin_physical_num);
     return from_pb_pin->edge_to(to_pb_pin)->switch_type_idx;
 }
 
@@ -1013,47 +956,4 @@ int get_tile_num_internal_pin(t_physical_tile_type_ptr tile) {
 
 int get_tile_total_num_pin(t_physical_tile_type_ptr tile) {
     return (int)(tile->num_pins + tile->pin_num_to_pb_pin.size());
-}
-
-bool intra_tile_nodes_connected(t_physical_tile_type_ptr physical_type,
-                                int pin_physical_num,
-                                int sink_physical_num) {
-    if (is_pin_on_tile(physical_type, pin_physical_num)) {
-        const t_sub_tile* from_sub_tile;
-        int from_sub_tile_rel_cap;
-        std::tie(from_sub_tile, from_sub_tile_rel_cap) = get_sub_tile_from_pin_physical_num(physical_type, pin_physical_num);
-        VTR_ASSERT(from_sub_tile != nullptr && from_sub_tile_rel_cap != ARCH_FPGA_UNDEFINED_VAL);
-
-        const t_sub_tile* to_sub_tile;
-        int to_sub_tile_rel_cap;
-        std::tie(to_sub_tile, to_sub_tile_rel_cap) = get_sub_tile_from_class_physical_num(physical_type, sink_physical_num);
-        VTR_ASSERT(to_sub_tile != nullptr && to_sub_tile_rel_cap != ARCH_FPGA_UNDEFINED_VAL);
-
-        return (from_sub_tile_rel_cap == to_sub_tile_rel_cap) && (from_sub_tile == to_sub_tile);
-
-    } else {
-        const t_pb_graph_pin* from_pb_graph_pin = get_pb_pin_from_pin_physical_num(physical_type, pin_physical_num);
-
-        if (!from_pb_graph_pin->connected_sinks_ptc.contains(sink_physical_num)) {
-            return false;
-        } else {
-            return true;
-        }
-    }
-}
-
-float get_pin_primitive_comb_delay(t_physical_tile_type_ptr physical_type,
-                                   t_logical_block_type_ptr logical_block,
-                                   int pin_physical_num) {
-    const t_pb_graph_pin* pb_pin = get_pb_pin_from_pin_physical_num(physical_type,
-                                                                    logical_block,
-                                                                    pin_physical_num);
-    VTR_ASSERT(pb_pin->is_primitive_pin());
-
-    auto it = std::ranges::max_element(pb_pin->pin_timing_del_max);
-    if (it == pb_pin->pin_timing_del_max.end()) {
-        return 0.;
-    } else {
-        return *it;
-    }
 }

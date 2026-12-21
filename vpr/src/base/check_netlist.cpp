@@ -322,6 +322,9 @@ static int check_external_directs_legality(const t_arch& arch) {
             ClusterBlockId offending_sink_cluster_id;
             const t_pb_graph_pin* offending_sink_pin = nullptr;
             for (AtomPinId sink_atom_pin : atom_nlist.net_sinks(net_id)) {
+                // The ignored sinks of a routed net are not routed, so they need no path
+                if (!atom_nlist.net_is_ignored(net_id) && atom_nlist.pin_is_ignored(sink_atom_pin)) continue;
+
                 AtomBlockId sink_blk = atom_nlist.pin_block(sink_atom_pin);
                 if (!sink_blk) continue;
 
