@@ -24,6 +24,11 @@
  variable-length (Max_L12 to Max_L34) variants across 2-die, 1x4, and 2x2 die
  configurations on auto_layout.
 
+ The interposer delays and inter-die routing architecture types are based on
+ "Modeling, Optimizing and Exploring Multi-Die FPGA Routing Architectures" by
+ Amirhossein Poolad, Soheil Gholami Shahrouz, Andrew Boutros, and Vaughn Betz
+ (FPL 2026, https://ieeexplore.ieee.org/document/11754250).
+
  LAB Area and Bump Pitch Scaling (interdie_wire/@num):
  - Stratix 10 LAB area is estimated at ~1,600 um^2 based on COFFE modeling in
    "Math Doesn't Have to be Hard: Logic Block Architectures to Enhance

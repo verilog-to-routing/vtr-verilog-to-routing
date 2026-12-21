@@ -1,6 +1,7 @@
 # Hecate 2.5D and 3D FPGA Architecture Family
 
 This directory contains architectures exploring 2.5D and 3D FPGA integration within the Verilog-to-Routing (VTR) flow.
+The Hecate architectures are introduced in [3].
 Some architectures are already in the folders, but due to the large number of total architectures we auto-generate the
 architectures using the base architectures and connectivity/delay parameters stored in JSON/CSV files.
 
@@ -136,3 +137,4 @@ with 2.5D and 3D architectures.
 ## References
 * **[1]** A. Arora et al., "Koios 2.0: Open-Source Deep Learning Benchmarks for FPGA Architecture and CAD Research," TCAD 2023
 * **[2]** A. Boutros, F. Mahmoudi, A. Mohaghegh, S. More and V. Betz, "Into the Third Dimension: Architecture Exploration Tools for 3D Reconfigurable Acceleration Devices," FPT 2023
+* **[3]** A. Poolad, S. Gholami Shahrouz, A. Boutros and V. Betz, "[Modeling, Optimizing and Exploring Multi-Die FPGA Routing Architectures](https://ieeexplore.ieee.org/document/11754250)," FPL 2026

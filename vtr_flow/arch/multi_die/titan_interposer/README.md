@@ -1,6 +1,6 @@
 # Titan 2.5D Interposer FPGA Architecture Family
 
-This directory extends the Titan Stratix IV (40nm) and Stratix 10 (14nm) FPGA captures into 2.5D multi-die architectures using routing-based interposer connectivity modeled similarly to Hecate 2.5D (see `../hecate/README.md`).
+This directory extends the Titan Stratix IV (40nm) and Stratix 10 (14nm) FPGA captures into 2.5D multi-die architectures using routing-based interposer connectivity modeled similarly to Hecate 2.5D (see `../hecate/README.md`). The interposer delays and inter-die routing architecture types are based on [4].
 
 Two standalone 2-die fixed-length architectures are included directly in this folder and serve as templates for generating the full architecture sweep:
 * `stratixiv_25d_L20_int_40um_bump_unidir_fanin_64.xml` (Stratix IV, 2 dies, `L20`, `40um` pitch, `unidir`, fan-in/fan-out 64)
@@ -107,3 +107,4 @@ For each Titan fabric, the physical interposer wire length $x$ (in $\mu\text{m}$
 * **[1]** "Quantifying the Gap Between FPGA and Custom CMOS to Aid Microarchitectural Design" by Henry Wong, Vaughn Betz, and Jonathan Rose
 * **[2]** "Titan 2.0: Enabling Open-Source CAD Evaluation with a Modern Architecture Capture" by Kimia Talaei Khoozani, Arash Ahmadian Dehkordi, and Vaughn Betz
 * **[3]** "Math Doesn't Have to be Hard: Logic Block Architectures to Enhance Low-Precision Multiply-Accumulate on FPGAs" by Andrew Boutros, Mohamed Eldafrawy, Sadegh Yazdanshenas, and Vaughn Betz
+* **[4]** "[Modeling, Optimizing and Exploring Multi-Die FPGA Routing Architectures](https://ieeexplore.ieee.org/document/11754250)" by Amirhossein Poolad, Soheil Gholami Shahrouz, Andrew Boutros, and Vaughn Betz
