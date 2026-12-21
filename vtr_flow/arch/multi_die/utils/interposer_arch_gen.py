@@ -65,8 +65,8 @@ class DieConfig(NamedTuple):
             density along each cut. When ``False`` (2-die, 1x4), each
             ``<interdie_wire>`` applies uniformly along the cut with ``num``
             wires per direction per tile. When ``True`` (2x2), each wire is
-            split into five ``along_start``/``along_end``/``along_incr`` ranges
-            so tiles in the crossing cut's overlap band receive half of ``num``
+            split into ``along_start``/``along_end``/``along_incr`` ranges so
+            tiles in the crossing cut's overlap band receive half of ``num``
             from each cut, keeping total scatter-gather endpoints per tile at
             ``2 * num`` instead of doubling to ``4 * num``.
     """
@@ -346,29 +346,34 @@ def _offset_expr(base: str, delta: int) -> str:
 def _compute_segmented_ranges(
     dim: str, band_len: int, num: int, sign: int
 ) -> List[Tuple[str, str, Optional[str], int]]:
-    """Compute five ``(start, end, incr, num)`` ranges along an intersecting cut.
+    """Compute ``(start, end, incr, num)`` ranges along an intersecting cut.
 
-    Splits a cut around the crossing cut at ``mid = dim / 2 - 1``:
-      1. ``[0, mid - band_len]``: ``num`` at every tile.
-      2. ``[mid - band_len + 1, mid + band_len - 1]`` (step 2): half of ``num``.
-      3. ``[mid - band_len + 2, mid + band_len - 1]`` (step 2): other half.
-      4. ``mid`` only: tops up to ``num`` (crossing cut's band excludes ``mid``).
-      5. ``[mid + band_len, dim - 1]``: ``num`` at every tile.
+    The crossing cut at ``mid = dim / 2 - 1`` passes through the switch blocks at
+    ``mid``, so no wires are placed there. The other tiles are covered by:
+      - ``[0, mid - band_len]`` and ``[mid + band_len, dim - 1]``: ``num`` at every tile.
+      - The overlap band in between: alternating tiles get the two halves of ``num``.
+        The half whose tiles would include ``mid`` is split into one range on each side.
     """
     half_hi, half_lo = (num + 1) // 2, num // 2
-    num_2, num_3 = (half_hi, half_lo) if sign > 0 else (half_lo, half_hi)
-    half, mid = f"{dim} / 2", -1
-    num_at_mid = num_2 if (band_len - 1) % 2 == 0 else num_3
-    band_end = _offset_expr(half, mid + band_len - 1)
+    num_first, num_second = (half_hi, half_lo) if sign > 0 else (half_lo, half_hi)
+    band_edge = band_len - 1
 
-    ranges = [
-        ("0", _offset_expr(half, mid - band_len), None, num),
-        (_offset_expr(half, mid - band_len + 1), band_end, "2", num_2),
-        (_offset_expr(half, mid - band_len + 2), band_end, "2", num_3),
-        (_offset_expr(half, mid), _offset_expr(half, mid), None, num - num_at_mid),
-        (_offset_expr(half, mid + band_len), f"{dim} - 1", None, num),
+    # (start, end, incr, num), with start/end relative to mid.
+    band_ranges = []
+    for start, range_num in ((-band_edge, num_first), (1 - band_edge, num_second)):
+        if start % 2 == 0:
+            band_ranges += [(start, -2, "2", range_num), (2, band_edge, "2", range_num)]
+        else:
+            band_ranges.append((start, band_edge, "2", range_num))
+
+    def loc(offset: int) -> str:
+        return _offset_expr(f"{dim} / 2", offset - 1)
+
+    return [
+        ("0", loc(-band_len), None, num),
+        *((loc(r[0]), loc(r[1]), r[2], r[3]) for r in band_ranges if r[0] <= r[1] and r[3] > 0),
+        (loc(band_len), f"{dim} - 1", None, num),
     ]
-    return [r for r in ranges if r[3] > 0]
 
 
 def _wire_spec(prefix: str, sign: int, length: int, centered: bool) -> Tuple[str, int, int]:

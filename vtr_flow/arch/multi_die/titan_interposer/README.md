@@ -78,14 +78,14 @@ Microbump counts per LAB are estimated from $\text{LAB area} / \text{pitch}^2$ a
 * **Bump Pitches:**
   * `16um` (256 um²/bump): $1{,}600 / 256 = 6.25 \rightarrow$ 6 symmetric bumps/LAB (`num=3` per direction: 3 outgoing + 3 incoming).
   * `10um` (100 um²/bump): $1{,}600 / 100 = 16.0 \rightarrow$ 16 bumps/LAB (`num=8` per direction: 8 outgoing + 8 incoming).
-* **Intra-Die Scatter-Gather Connectivity:** Because Stratix 10 uses axis-specific intra-die segments (`H*` horizontal, `V*` vertical), scatter-gather patterns gather from all switchpoints (`0, 1, 2, 3`) of both `H4` and `V4` wires on all four sides (`rltb`) and scatter to switchpoint `0` of both `H4` and `V4` wires on all four sides (`rltb`).
+* **Intra-Die Scatter-Gather Connectivity:**  All length 4 wires (H and V) that cross the switch box where a gather point is can contribute input switches and are gathered. At the scatter point, the interposer wire drives the start (switchpoint '0') of the selected number of wires, all of which are drawn from the set of H4 and V4 wires that start on any of the four sides of the switch block.
 
 ## 2. Interposer Connectivity and Naming Scheme
 
 * **Layout Scope:** Interposer cuts are defined on `auto_layout`, the only layout in these architectures (the fixed device layouts of the base Titan captures are not included).
 * **Fixed-Length (`L[WIRE_LENGTH]`):** Sweeps even wire lengths `L2` through `L34` (step 2). Upward/rightward wires start at offsets `-(L - 1)` to `-1` and downward/leftward wires at `+1` to `+(L - 1)`, giving $2(L - 1)\cdot\text{num}$ total interposer wires per tile crossing a cut (e.g., at $W = 300$, ~25% channel-width ratio occurs near `L20` for S4 `40um`, `L8` for S4 `25um`, `L14` for S10 `16um`, and `L6` for S10 `10um`).
 * **Variable-Length (`Max_L[MAX_WIRE_LENGTH]`):** Sweeps `Max_L12` through `Max_L34` (step 2), combining all even lengths `L2` through `Max_L` symmetrically centered on each cut at offsets `±L/2`, giving $\text{Max\_L}\cdot\text{num}$ total interposer wires per tile crossing a cut.
-* **2x2 Segmented Cuts:** Where orthogonal cuts intersect in `2x2` configurations, `<interdie_wire>` tags are split into five `along_start`/`along_end`/`along_incr` ranges so tiles inside the crossing cut's overlap band receive half of `num` from each cut, keeping total scatter-gather endpoints per tile capped at `2 * num`.
+* **2x2 Segmented Cuts:** Where orthogonal cuts intersect in `2x2` configurations, each `<interdie_wire>` tag is split into `along_start`/`along_end`/`along_incr` ranges so tiles inside the crossing cut's overlap band receive half of `num` from each cut (alternating between rounded-up and rounded-down halves when `num` is odd), keeping total scatter-gather endpoints per tile capped at `2 * num`. No interposer wires are placed at the row or column of switch blocks that the crossing cut passes through (`x = W / 2 - 1` for the horizontal cut, `y = H / 2 - 1` for the vertical cut).
 * **Architecture Naming Scheme:**
   * Fixed-length: `[stratixiv|stratix10]_25d_L[WIRE_LENGTH]_int_[BUMP_PITCH]um_bump_[unidir|bidir][_1x4|_2x2]_fanin_[FANIN].xml`
   * Variable-length: `[stratixiv|stratix10]_25d_Max_L[MAX_WIRE_LENGTH]_[unidir|bidir]_[BUMP_PITCH]um[_1x4|_2x2]_fanin_[FANIN].xml`
