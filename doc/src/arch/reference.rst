@@ -3242,8 +3242,6 @@ The full format is documented below.
 
             A comma-separated list of integers that defines switchpoints.
 
-            .. note:: In a unidirectional architecture wires can only be driven at their start point so ``to_switchpoint="0"`` is the only legal specification in this case.
-
         :opt_param filter:
 
             Specifies a formula that selects which wires of this tag are used.
@@ -3315,6 +3313,8 @@ The full format is documented below.
 
         This tag can be specified multiple times.
         The surrounding ``<wireconn>``'s destination set is the union of all contained ``<to>`` tags.
+
+        .. note:: In a unidirectional architecture wires can only be driven at their start point, so ``switchpoint="0"`` is the only legal specification for ``<to>`` in this case.
 
         .. note::
             ``<to>`` sub-tags and the ``to_type``/``to_switchpoint`` attributes are mutually exclusive on a given ``<wireconn>``.
