@@ -462,6 +462,106 @@ int get_switchpoint_of_wire(e_rr_type chan_type,
     return switchpoint;
 }
 
+void get_switchpoint_wires(const t_chan_seg_details* chan_details,
+                           e_rr_type chan_type,
+                           int x,
+                           int y,
+                           e_side side,
+                           const std::vector<t_wire_switchpoints>& wire_switchpoints_vec,
+                           const t_wire_type_sizes& wire_type_sizes,
+                           bool is_dest,
+                           std::vector<t_wire_switchpoint>& output_wires,
+                           std::vector<t_wire_switchpoint>& scratch_wires,
+                           SbFormulaCache* formula_cache) {
+    output_wires.clear();
+
+    int seg_coord = (chan_type == e_rr_type::CHANY) ? y : x;
+
+    for (const t_wire_switchpoints& wire_switchpoints : wire_switchpoints_vec) {
+        std::string_view wire_type = wire_switchpoints.segment_name;
+
+        if (wire_type_sizes.find(wire_type) == wire_type_sizes.end()) {
+            // wire_type_sizes may not contain wire_type if its seg freq is 0
+            continue;
+        }
+
+        // Get the starting index and range of wires belonging to this type
+        const t_wire_info& type_info = wire_type_sizes.at(wire_type);
+        int first_type_wire = type_info.start;
+        int last_type_wire = first_type_wire + type_info.num_wires - 1;
+
+        // Walk through each wire segment of the specified type and compute its switchpoint once.
+        // scratch_wires holds the wires of the current type that pass the direction filter,
+        // each paired with its switchpoint.
+        scratch_wires.clear();
+        for (int iwire = first_type_wire; iwire <= last_type_wire; iwire++) {
+            Direction seg_direction = chan_details[iwire].direction();
+
+            // Unidirectional wires going in the decreasing direction can have an outgoing edge
+            // only from the top or right switch block sides, and an incoming edge only if they are
+            // at the left or bottom sides (analogous for wires going in INC direction)
+            if (side == TOP || side == RIGHT) {
+                if (seg_direction == Direction::DEC && is_dest) {
+                    continue;
+                }
+                if (seg_direction == Direction::INC && !is_dest) {
+                    continue;
+                }
+            } else {
+                VTR_ASSERT(side == LEFT || side == BOTTOM);
+                if (seg_direction == Direction::DEC && !is_dest) {
+                    continue;
+                }
+                if (seg_direction == Direction::INC && is_dest) {
+                    continue;
+                }
+            }
+
+            int wire_switchpoint = get_switchpoint_of_wire(chan_type, chan_details[iwire], seg_coord, side);
+            scratch_wires.push_back({iwire, wire_switchpoint});
+        }
+
+        // Index at which the wires of this entry start in the collected wires
+        const size_t first_collected = output_wires.size();
+
+        // Check which candidate wires belong to one of the specified switchpoints and collect them.
+        // Note that we walk through the points in order, this ensures that returned switchpoints
+        // match the order specified in the architecture, which we assume is a priority order specified
+        // by the architect.
+        for (int valid_switchpoint : wire_switchpoints.switchpoints) {
+            for (const t_wire_switchpoint& wire_candidate : scratch_wires) {
+                if (wire_candidate.switchpoint != valid_switchpoint) {
+                    continue;
+                }
+
+                output_wires.push_back(wire_candidate);
+            }
+        }
+
+        // Keep only the wires selected by the filter of this entry. In the filter, t is the index of the wire
+        // among the wires collected for this entry, and W is the number of these wires.
+        if (!wire_switchpoints.filter.empty()) {
+            VTR_ASSERT_MSG(formula_cache != nullptr, "A formula cache is required to evaluate wire filters");
+            const size_t num_collected = output_wires.size() - first_collected;
+            size_t num_kept = 0;
+            for (size_t t = 0; t < num_collected; ++t) {
+                int keep_wire;
+                try {
+                    keep_wire = formula_cache->evaluate(wire_switchpoints.filter, num_collected, t);
+                } catch (const vtr::VtrError& error) {
+                    VPR_FATAL_ERROR(VPR_ERROR_ARCH, "Could not evaluate the filter \"%s\" of a switch block <%s> (t=%zu, W=%zu): %s",
+                                    wire_switchpoints.filter.c_str(), is_dest ? "to" : "from", t, num_collected, error.what());
+                }
+                if (keep_wire != 0) {
+                    output_wires[first_collected + num_kept] = output_wires[first_collected + t];
+                    ++num_kept;
+                }
+            }
+            output_wires.resize(first_collected + num_kept);
+        }
+    }
+}
+
 int evaluate_num_conns_formula(vtr::FormulaParser& formula_parser,
                                vtr::t_formula_data& formula_data,
                                const std::string& num_conns_formula,

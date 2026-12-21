@@ -19,6 +19,18 @@
 #include "vtr_random.h"
 #include "vpr_error.h"
 
+/**
+ * @brief Reusable scratch buffers for collecting scatter-gather wire candidates across grid locations.
+ */
+struct t_sg_scratchpad {
+    vtr::FormulaParser formula_parser;             ///< Parser for evaluating num_conns and instance count formulas
+    vtr::t_formula_data formula_data;              ///< Variable values passed to the formula parser
+    std::vector<t_chan_loc> gather_channels;       ///< Valid channel locations adjacent to gather_loc
+    std::vector<t_chan_loc> scatter_channels;      ///< Valid channel locations adjacent to scatter_loc
+    std::vector<t_wire_switchpoint> chan_wires;    ///< Matching wires collected for a single channel
+    std::vector<t_wire_switchpoint> scratch_wires; ///< Direction-filtered wire buffer reused by get_switchpoint_wires()
+};
+
 //
 // Static Function Declarations
 //
@@ -49,6 +61,7 @@ static void index_to_correct_sg_channels(const t_wireconn_inf& pattern,
  * @param wire_type_sizes_y Stores the number of wires of each wire segment type and their starting index for vertical routing channels.
  * @param is_dest True if searching for destination (scatter) wires, false for source (gather).
  * @param rng Random number generator used to shuffle wire candidates.
+ * @param scratchpad Reusable per-channel scratch buffers for get_switchpoint_wires().
  * @param candidates Candidate wires that satisfy the switchpoint and direction constraints. To be populated by this function.
  */
 static void find_candidate_wires(const std::vector<t_chan_loc>& channels,
@@ -59,6 +72,7 @@ static void find_candidate_wires(const std::vector<t_chan_loc>& channels,
                                  const t_wire_type_sizes& wire_type_sizes_y,
                                  bool is_dest,
                                  vtr::RngContainer& rng,
+                                 t_sg_scratchpad& scratchpad,
                                  std::vector<t_sg_candidate>& candidates);
 
 /**
@@ -80,11 +94,8 @@ static void find_candidate_wires(const std::vector<t_chan_loc>& channels,
  * @param chan_details_y Details of wire segment types in vertical channels.
  * @param wire_type_sizes_x Indexing information for wire types in CHANX.
  * @param wire_type_sizes_y Indexing information for wire types in CHANY.
- * @param formula_parser Parser used to evaluate the `num_conns` math expressions.
- * @param formula_data Context data (e.g. W) for the formula evaluation.
- * @param gather_channels [out] Populated with the physical channel locations used by the source.
- * @param scatter_channels [out] Populated with the physical channel locations used by the destination.
  * @param rng Random number generator used to shuffle candidates for uniform distribution.
+ * @param scratchpad Reusable scratch buffers and formula parser state.
  * @param gather_wire_candidates [out] The set of physical wire segments matching the gather pattern at the source.
  * @param scatter_wire_candidates [out] The set of physical wire segments matching the scatter pattern at the destination.
  * @param bottleneck_fanin [out] The fanin of each SG link capped by available candidates.
@@ -98,11 +109,8 @@ static void collect_sg_wire_candidates(const t_wireconn_inf& gather_pattern,
                                        const t_chan_details& chan_details_y,
                                        const t_wire_type_sizes& wire_type_sizes_x,
                                        const t_wire_type_sizes& wire_type_sizes_y,
-                                       vtr::FormulaParser& formula_parser,
-                                       vtr::t_formula_data& formula_data,
-                                       std::vector<t_chan_loc>& gather_channels,
-                                       std::vector<t_chan_loc>& scatter_channels,
                                        vtr::RngContainer& rng,
+                                       t_sg_scratchpad& scratchpad,
                                        std::vector<t_sg_candidate>& gather_wire_candidates,
                                        std::vector<t_sg_candidate>& scatter_wire_candidates,
                                        int& bottleneck_fanin,
@@ -229,6 +237,7 @@ static std::optional<std::pair<int, int>> find_tile_pin_offsets(t_physical_tile_
  * @param first_ptc [pattern index][sg_location index] -> ptc of the first local mux at loc (see assign_local_sg_ptcs()).
  * @param num_instances [pattern index][sg_location index] -> number of local muxes at loc.
  * @param rng Random number generator of this specification (see local_sg_rng_seed()).
+ * @param scratchpad Reusable scratch buffers for wire candidate collection.
  * @param candidates Output: the candidates. Each has its switch_override_indx set from the specification.
  */
 static void collect_local_sg_candidates(const t_sg_conn& sg_conn,
@@ -243,6 +252,7 @@ static void collect_local_sg_candidates(const t_sg_conn& sg_conn,
                                         const std::vector<std::vector<int>>& first_ptc,
                                         const std::vector<std::vector<int>>& num_instances,
                                         vtr::RngContainer& rng,
+                                        t_sg_scratchpad& scratchpad,
                                         std::vector<t_sg_candidate>& candidates);
 
 /**
@@ -331,6 +341,7 @@ static int local_sg_location_rank_in_tile(const t_sg_location& sg_location,
  * @param nodes_per_chan Channel width data. The maximum channel width is the variable W of the formulas.
  * @param route_verbosity If > 1 (and device_model_warnings is set), warn about local muxes without fan-in or fan-out.
  * @param device_model_warnings Whether device model warnings are enabled.
+ * @param scratchpad Reusable scratch buffers and formula parser state.
  * @param bottleneck_links Output: the local links are appended to it.
  */
 static void alloc_and_load_local_sg_links(const std::vector<t_scatter_gather_pattern>& sg_patterns,
@@ -342,6 +353,7 @@ static void alloc_and_load_local_sg_links(const std::vector<t_scatter_gather_pat
                                           const t_chan_width& nodes_per_chan,
                                           int route_verbosity,
                                           bool device_model_warnings,
+                                          t_sg_scratchpad& scratchpad,
                                           std::vector<t_bottleneck_link>& bottleneck_links);
 
 //                             //
@@ -418,71 +430,25 @@ static void find_candidate_wires(const std::vector<t_chan_loc>& channels,
                                  const t_wire_type_sizes& wire_type_sizes_y,
                                  bool is_dest,
                                  vtr::RngContainer& rng,
+                                 t_sg_scratchpad& scratchpad,
                                  std::vector<t_sg_candidate>& candidates) {
     // `candidates` is passed by reference to avoid memory re-allocation
     // when this function is called many times. We clear the vector's content
     // that was written to it by the previous call.
     candidates.clear();
 
-    for (const auto [chan_loc, chan_type, chan_side] : channels) {
-        int seg_coord = (chan_type == e_rr_type::CHANY) ? chan_loc.y : chan_loc.x;
+    for (const t_chan_loc& chan : channels) {
+        const t_wire_type_sizes& wire_type_sizes = (chan.chan_type == e_rr_type::CHANX) ? wire_type_sizes_x : wire_type_sizes_y;
+        const t_chan_seg_details* chan_details = (chan.chan_type == e_rr_type::CHANX)
+                                                     ? chan_details_x[chan.location.x][chan.location.y].data()
+                                                     : chan_details_y[chan.location.x][chan.location.y].data();
 
-        const t_wire_type_sizes& wire_type_sizes = (chan_type == e_rr_type::CHANX) ? wire_type_sizes_x : wire_type_sizes_y;
-        const t_chan_seg_details* chan_details = (chan_type == e_rr_type::CHANX) ? chan_details_x[chan_loc.x][chan_loc.y].data() : chan_details_y[chan_loc.x][chan_loc.y].data();
+        get_switchpoint_wires(chan_details, chan.chan_type, chan.location.x, chan.location.y, chan.side,
+                              wire_switchpoints_vec, wire_type_sizes, is_dest,
+                              scratchpad.chan_wires, scratchpad.scratch_wires);
 
-        for (const t_wire_switchpoints& wire_switchpoints : wire_switchpoints_vec) {
-            std::string_view wire_type(wire_switchpoints.segment_name);
-
-            if (wire_type_sizes.count(wire_type) == 0) {
-                // wire_type_sizes may not contain wire_type if its seg freq is 0
-                continue;
-            }
-
-            // Get the number of wires of given type
-            int num_type_wires = wire_type_sizes.at(wire_type).num_wires;
-            // Get the last wire belonging to this type
-            int first_type_wire = wire_type_sizes.at(wire_type).start;
-            int last_type_wire = first_type_wire + num_type_wires - 1;
-
-            // Walk through each wire segment of specified type and check whether it matches one
-            // of the specified switchpoints.
-            // Note that we walk through the points in order, this ensures that returned switchpoints
-            // match the order specified in the architecture, which we assume is a priority order specified
-            // by the architect.
-            for (int valid_switchpoint : wire_switchpoints.switchpoints) {
-                for (int iwire = first_type_wire; iwire <= last_type_wire; iwire++) {
-                    Direction seg_direction = chan_details[iwire].direction();
-
-                    // unidirectional wires going in the decreasing direction can have an outgoing edge
-                    // only from the top or right switch block sides, and an incoming edge only if they are
-                    // at the left or bottom sides (analogous for wires going in INC direction) */
-                    if (chan_side == TOP || chan_side == RIGHT) {
-                        if (seg_direction == Direction::DEC && is_dest) {
-                            continue;
-                        }
-                        if (seg_direction == Direction::INC && !is_dest) {
-                            continue;
-                        }
-                    } else {
-                        VTR_ASSERT(chan_side == LEFT || chan_side == BOTTOM);
-                        if (seg_direction == Direction::DEC && !is_dest) {
-                            continue;
-                        }
-                        if (seg_direction == Direction::INC && is_dest) {
-                            continue;
-                        }
-                    }
-
-                    int wire_switchpoint = get_switchpoint_of_wire(chan_type, chan_details[iwire], seg_coord, chan_side);
-
-                    // Check if this wire belongs to one of the specified switchpoints; add it to our 'wires' vector if so
-                    if (wire_switchpoint != valid_switchpoint) {
-                        continue;
-                    }
-
-                    candidates.push_back({{chan_loc, chan_type, chan_side}, {iwire, wire_switchpoint}});
-                }
-            }
+        for (const t_wire_switchpoint& wire_switchpoint : scratchpad.chan_wires) {
+            candidates.push_back({chan, wire_switchpoint});
         }
     }
 
@@ -498,22 +464,19 @@ static void collect_sg_wire_candidates(const t_wireconn_inf& gather_pattern,
                                        const t_chan_details& chan_details_y,
                                        const t_wire_type_sizes& wire_type_sizes_x,
                                        const t_wire_type_sizes& wire_type_sizes_y,
-                                       vtr::FormulaParser& formula_parser,
-                                       vtr::t_formula_data& formula_data,
-                                       std::vector<t_chan_loc>& gather_channels,
-                                       std::vector<t_chan_loc>& scatter_channels,
                                        vtr::RngContainer& rng,
+                                       t_sg_scratchpad& scratchpad,
                                        std::vector<t_sg_candidate>& gather_wire_candidates,
                                        std::vector<t_sg_candidate>& scatter_wire_candidates,
                                        int& bottleneck_fanin,
                                        int& bottleneck_fanout) {
     // Determine which routing channels are adjacent to the specified sides of the source and destination switch blocks
-    index_to_correct_sg_channels(gather_pattern, gather_loc, chan_details_x, chan_details_y, gather_channels);
-    index_to_correct_sg_channels(scatter_pattern, scatter_loc, chan_details_x, chan_details_y, scatter_channels);
+    index_to_correct_sg_channels(gather_pattern, gather_loc, chan_details_x, chan_details_y, scratchpad.gather_channels);
+    index_to_correct_sg_channels(scatter_pattern, scatter_loc, chan_details_x, chan_details_y, scratchpad.scatter_channels);
 
     // If either side is missing valid channels (e.g., at the edge of the FPGA grid),
     // no connections can be formed. Early exit to avoid redundant candidate searches.
-    if (gather_channels.empty() || scatter_channels.empty()) {
+    if (scratchpad.gather_channels.empty() || scratchpad.scatter_channels.empty()) {
         bottleneck_fanin = 0;
         bottleneck_fanout = 0;
         gather_wire_candidates.clear();
@@ -522,23 +485,25 @@ static void collect_sg_wire_candidates(const t_wireconn_inf& gather_pattern,
     }
 
     // Filter all wires in the identified channels to find segments that match the given switchpoints
-    find_candidate_wires(gather_channels, gather_pattern.from_switchpoint_set,
+    find_candidate_wires(scratchpad.gather_channels, gather_pattern.from_switchpoint_set,
                          chan_details_x, chan_details_y,
                          wire_type_sizes_x, wire_type_sizes_y,
-                         /*is_dest=*/false, rng, gather_wire_candidates);
+                         /*is_dest=*/false, rng, scratchpad, gather_wire_candidates);
 
-    find_candidate_wires(scatter_channels, scatter_pattern.to_switchpoint_set,
+    find_candidate_wires(scratchpad.scatter_channels, scatter_pattern.to_switchpoint_set,
                          chan_details_x, chan_details_y,
                          wire_type_sizes_x, wire_type_sizes_y,
-                         /*is_dest=*/true, rng, scatter_wire_candidates);
+                         /*is_dest=*/true, rng, scratchpad, scatter_wire_candidates);
 
     // Evaluate the fanin/fanout of each SG link
     // These formulas determine how many wires drive each SG link,
     // and how many wires are driven by each SG link.
-    bottleneck_fanin = evaluate_num_conns_formula(formula_parser, formula_data, gather_pattern.num_conns_formula,
+    bottleneck_fanin = evaluate_num_conns_formula(scratchpad.formula_parser, scratchpad.formula_data,
+                                                  gather_pattern.num_conns_formula,
                                                   gather_wire_candidates.size(), scatter_wire_candidates.size());
 
-    bottleneck_fanout = evaluate_num_conns_formula(formula_parser, formula_data, scatter_pattern.num_conns_formula,
+    bottleneck_fanout = evaluate_num_conns_formula(scratchpad.formula_parser, scratchpad.formula_data,
+                                                   scatter_pattern.num_conns_formula,
                                                    gather_wire_candidates.size(), scatter_wire_candidates.size());
 
     // Ensure the requested connection count does not exceed the physical number
@@ -688,6 +653,7 @@ static void collect_local_sg_candidates(const t_sg_conn& sg_conn,
                                         const std::vector<std::vector<int>>& first_ptc,
                                         const std::vector<std::vector<int>>& num_instances,
                                         vtr::RngContainer& rng,
+                                        t_sg_scratchpad& scratchpad,
                                         std::vector<t_sg_candidate>& candidates) {
     candidates.clear();
 
@@ -695,13 +661,13 @@ static void collect_local_sg_candidates(const t_sg_conn& sg_conn,
         case e_sg_conn_kind::WIRE: {
             // Same wire selection as a <wireconn> of a non-local pattern, at the switch block at loc.
             // find_candidate_wires() shuffles the wires with rng.
-            std::vector<t_chan_loc> channels;
+            std::vector<t_chan_loc>& channels = is_gather ? scratchpad.gather_channels : scratchpad.scatter_channels;
             index_to_correct_sg_channels(sg_conn.wireconn, loc, chan_details_x, chan_details_y, channels);
             const std::vector<t_wire_switchpoints>& switchpoints = is_gather ? sg_conn.wireconn.from_switchpoint_set
                                                                              : sg_conn.wireconn.to_switchpoint_set;
             find_candidate_wires(channels, switchpoints, chan_details_x, chan_details_y,
                                  wire_type_sizes_x, wire_type_sizes_y,
-                                 /*is_dest=*/!is_gather, rng, candidates);
+                                 /*is_dest=*/!is_gather, rng, scratchpad, candidates);
             break;
         }
         case e_sg_conn_kind::PIN: {
@@ -878,6 +844,7 @@ static void alloc_and_load_local_sg_links(const std::vector<t_scatter_gather_pat
                                           const t_chan_width& nodes_per_chan,
                                           int route_verbosity,
                                           bool device_model_warnings,
+                                          t_sg_scratchpad& scratchpad,
                                           std::vector<t_bottleneck_link>& bottleneck_links) {
     if (std::ranges::none_of(sg_patterns, [](const t_scatter_gather_pattern& sg_pattern) noexcept { return sg_pattern.is_local(); })) {
         return;
@@ -890,16 +857,15 @@ static void alloc_and_load_local_sg_links(const std::vector<t_scatter_gather_pat
         sg_name_pattern_index[sg_patterns[i_pattern].name] = i_pattern;
     }
 
-    vtr::FormulaParser formula_parser;
-    vtr::t_formula_data formula_data;
-    formula_data.set_var_value("W", nodes_per_chan.max);
+    scratchpad.formula_data.clear();
+    scratchpad.formula_data.set_var_value("W", nodes_per_chan.max);
 
     std::vector<std::vector<int>> first_ptc(sg_patterns.size());
     std::vector<std::vector<int>> num_instances(sg_patterns.size());
     std::vector<t_sg_candidate> candidates;
 
     for (const t_physical_tile_loc loc : grid.all_locations()) {
-        if (assign_local_sg_ptcs(sg_patterns, grid, inter_cluster_rr, loc, formula_parser, formula_data, first_ptc, num_instances) == 0) {
+        if (assign_local_sg_ptcs(sg_patterns, grid, inter_cluster_rr, loc, scratchpad.formula_parser, scratchpad.formula_data, first_ptc, num_instances) == 0) {
             continue;
         }
 
@@ -952,9 +918,9 @@ static void alloc_and_load_local_sg_links(const std::vector<t_scatter_gather_pat
 
                         collect_local_sg_candidates(sg_conn, is_gather, loc, grid,
                                                     chan_details_x, chan_details_y, wire_type_sizes_x, wire_type_sizes_y,
-                                                    sg_name_pattern_index, first_ptc, num_instances, rng, candidates);
+                                                    sg_name_pattern_index, first_ptc, num_instances, rng, scratchpad, candidates);
 
-                        const int num_conns = formula_parser.parse_formula(sg_conn.wireconn.num_conns_formula, formula_data);
+                        const int num_conns = scratchpad.formula_parser.parse_formula(sg_conn.wireconn.num_conns_formula, scratchpad.formula_data);
                         const bool gathers_from_itself = (sg_conn.kind == e_sg_conn_kind::SG && sg_conn.sg_name == sg_pattern.name);
                         connect_local_sg_muxes(candidates, num_conns, is_gather, gathers_from_itself, sg_location.distribution,
                                                first_instance_index, rng,
@@ -994,9 +960,8 @@ std::vector<t_bottleneck_link> alloc_and_load_scatter_gather_connections(const s
                                                                          bool device_model_warnings) {
     const DeviceGrid& grid = g_vpr_ctx.device().grid;
 
-    // Storage for identifying source/destination channels of an SG link.
-    // These vectors are reused for SG links at all locations to avoid memory re-allocation.
-    std::vector<t_chan_loc> gather_channels, scatter_channels;
+    // Persistent scratch buffers reused across all grid locations to avoid repeated heap allocations.
+    t_sg_scratchpad scratchpad;
 
     // Persistent storage for source (gather) and destination (scatter) wire candidates.
     // Reused across iterations to minimize memory re-allocations.
@@ -1006,9 +971,6 @@ std::vector<t_bottleneck_link> alloc_and_load_scatter_gather_connections(const s
     // These vectors store the physical wire segments identified for each endpoint and direction.
     std::vector<t_sg_candidate> fwd_gather_wire_candidates, fwd_scatter_wire_candidates;
     std::vector<t_sg_candidate> rev_gather_wire_candidates, rev_scatter_wire_candidates;
-
-    vtr::FormulaParser formula_parser;
-    vtr::t_formula_data formula_data;
 
     std::vector<t_bottleneck_link> bottleneck_links;
 
@@ -1097,8 +1059,7 @@ std::vector<t_bottleneck_link> alloc_and_load_scatter_gather_connections(const s
                 int fwd_bottleneck_fanout = 0;
                 collect_sg_wire_candidates(gather_wireconn, scatter_wireconn,
                                            gather_loc, scatter_loc, chan_details_x, chan_details_y,
-                                           wire_type_sizes_x, wire_type_sizes_y, formula_parser, formula_data,
-                                           gather_channels, scatter_channels, rng,
+                                           wire_type_sizes_x, wire_type_sizes_y, rng, scratchpad,
                                            fwd_gather_wire_candidates, fwd_scatter_wire_candidates,
                                            fwd_bottleneck_fanin, fwd_bottleneck_fanout);
 
@@ -1111,8 +1072,7 @@ std::vector<t_bottleneck_link> alloc_and_load_scatter_gather_connections(const s
 
                     collect_sg_wire_candidates(rev_gather_pattern, rev_scatter_pattern,
                                                scatter_loc, gather_loc, chan_details_x, chan_details_y,
-                                               wire_type_sizes_x, wire_type_sizes_y, formula_parser, formula_data,
-                                               gather_channels, scatter_channels, rng,
+                                               wire_type_sizes_x, wire_type_sizes_y, rng, scratchpad,
                                                rev_gather_wire_candidates, rev_scatter_wire_candidates,
                                                rev_bottleneck_fanin, rev_bottleneck_fanout);
                 }
@@ -1137,9 +1097,9 @@ std::vector<t_bottleneck_link> alloc_and_load_scatter_gather_connections(const s
                     // continue;
                 }
 
-                formula_data.clear();
-                formula_data.set_var_value("W", nodes_per_chan.max);
-                const int num_instances = formula_parser.parse_formula(sg_loc_info.num, formula_data);
+                scratchpad.formula_data.clear();
+                scratchpad.formula_data.set_var_value("W", nodes_per_chan.max);
+                const int num_instances = scratchpad.formula_parser.parse_formula(sg_loc_info.num, scratchpad.formula_data);
                 VTR_ASSERT(num_instances > 0);
 
                 const bool is_3d_link = (sg_link.z_offset != 0);
@@ -1216,7 +1176,7 @@ std::vector<t_bottleneck_link> alloc_and_load_scatter_gather_connections(const s
     // Local links go last, so that the links above (and their RR nodes) are the same with or without local patterns
     alloc_and_load_local_sg_links(scatter_gather_patterns, inter_cluster_rr,
                                   chan_details_x, chan_details_y, wire_type_sizes_x, wire_type_sizes_y,
-                                  nodes_per_chan, route_verbosity, device_model_warnings, bottleneck_links);
+                                  nodes_per_chan, route_verbosity, device_model_warnings, scratchpad, bottleneck_links);
 
     return bottleneck_links;
 }

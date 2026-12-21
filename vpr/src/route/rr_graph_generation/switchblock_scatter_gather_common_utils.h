@@ -1,18 +1,17 @@
-
 #pragma once
 
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "device_grid.h"
 #include "rr_types.h"
 #include "rr_graph_type.h"
+#include "switchblock_types.h"
 #include "vtr_expr_eval.h"
 #include "vtr_hash.h"
-
-#include <vector>
 
 /** Contains info about a wire segment type */
 struct t_wire_info {
@@ -115,6 +114,40 @@ int get_switchpoint_of_wire(e_rr_type chan_type,
                             const t_chan_seg_details& wire_details,
                             int seg_coord,
                             e_side sb_side);
+
+class SbFormulaCache;
+
+/**
+ * @brief Collects wire indices and switchpoints in a channel segment matching the given wire types and switchpoints.
+ *
+ * Matching wires are written to @p output_wires in the order of @p wire_switchpoints_vec and their
+ * switchpoint lists (and ascending channel wire index within each switchpoint), without shuffling.
+ * Callers that want randomized ordering should shuffle @p output_wires afterwards.
+ *
+ * @param chan_details          Channel segment details for the channel at (@p x, @p y).
+ * @param chan_type             Channel type (CHANX or CHANY).
+ * @param x                     Channel x-coordinate.
+ * @param y                     Channel y-coordinate.
+ * @param side                  Switch block side (TOP/RIGHT/BOTTOM/LEFT) facing this channel.
+ * @param wire_switchpoints_vec Wire segment types and valid switchpoints to match.
+ * @param wire_type_sizes       Mapping of wire segment type names to channel wire index ranges.
+ * @param is_dest               True if collecting destination wires (driven from the switch block),
+ *                              false if collecting source wires (driving into the switch block).
+ * @param output_wires          Cleared and populated with matching wire/switchpoint pairs.
+ * @param scratch_wires         Scratch buffer reused across calls to hold direction-filtered per-wire switchpoints.
+ * @param formula_cache         Optional cache used to evaluate per-entry wire filters when any entry has a non-empty filter.
+ */
+void get_switchpoint_wires(const t_chan_seg_details* chan_details,
+                           e_rr_type chan_type,
+                           int x,
+                           int y,
+                           e_side side,
+                           const std::vector<t_wire_switchpoints>& wire_switchpoints_vec,
+                           const t_wire_type_sizes& wire_type_sizes,
+                           bool is_dest,
+                           std::vector<t_wire_switchpoint>& output_wires,
+                           std::vector<t_wire_switchpoint>& scratch_wires,
+                           SbFormulaCache* formula_cache = nullptr);
 
 /**
  * @brief Evaluates a connection formula for scatter/gather and custom switchblock patterns.
