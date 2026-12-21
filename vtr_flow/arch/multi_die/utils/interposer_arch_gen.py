@@ -7,10 +7,9 @@ configurations on ``auto_layout``.
 
 import argparse
 import copy
-import json
 import os
 import re
-from typing import Any, List, Mapping, NamedTuple, Optional, Sequence, Tuple, Union
+from typing import Any, Iterator, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 from lxml import etree
 
 # pylint: disable=c-extension-no-member
@@ -32,48 +31,34 @@ SG_PATTERN_DIRECTIONS = {
     "interposer_sg_rightward": ("RIGHT", "x_offset", 1),
 }
 
-HORZ_CUT_DIRECTIONS = (
-    ("interposer_sg_upward", "UP", 1),
-    ("interposer_sg_downward", "DOWN", -1),
-)
-VERT_CUT_DIRECTIONS = (
-    ("interposer_sg_rightward", "RIGHT", 1),
-    ("interposer_sg_leftward", "LEFT", -1),
-)
+# Cut axis ("y" = horizontal cut, "x" = vertical cut) -> scatter-gather patterns crossing it.
+CUT_AXIS_PATTERNS = {
+    "y": ("interposer_sg_upward", "interposer_sg_downward"),
+    "x": ("interposer_sg_rightward", "interposer_sg_leftward"),
+}
 
 DIE_TOPOLOGY_CUTS = {
-    "": (("y", "H / 2 - 1", HORZ_CUT_DIRECTIONS),),
-    "1x4": (
-        ("y", "H / 4 - 1", HORZ_CUT_DIRECTIONS),
-        ("y", "H / 2 - 1", HORZ_CUT_DIRECTIONS),
-        ("y", "(3 * H) / 4 - 1", HORZ_CUT_DIRECTIONS),
-    ),
-    "2x2": (
-        ("y", "H / 2 - 1", HORZ_CUT_DIRECTIONS),
-        ("x", "W / 2 - 1", VERT_CUT_DIRECTIONS),
-    ),
+    "": (("y", "H / 2 - 1"),),
+    "1x4": (("y", "H / 4 - 1"), ("y", "H / 2 - 1"), ("y", "(3 * H) / 4 - 1")),
+    "2x2": (("y", "H / 2 - 1"), ("x", "W / 2 - 1")),
 }
 
 
 class DieConfig(NamedTuple):
-    """Template XML and cut settings for one die configuration.
+    """Parsed template XML and filename tag for one die configuration.
 
     Attributes:
-        template: Path to the base XML template or an already-parsed lxml tree.
+        template: Parsed lxml tree for the base architecture XML.
         name_tag: Die-grid tag for filenames/dirs (``""``, ``"1x4"``, ``"2x2"``).
-        segmented_cuts: Whether orthogonal cuts intersect and must vary wire
-            density along each cut. When ``False`` (2-die, 1x4), each
-            ``<interdie_wire>`` applies uniformly along the cut with ``num``
-            wires per direction per tile. When ``True`` (2x2), each wire is
-            split into ``along_start``/``along_end``/``along_incr`` ranges so
-            tiles in the crossing cut's overlap band receive half of ``num``
-            from each cut, keeping total scatter-gather endpoints per tile at
-            ``2 * num`` instead of doubling to ``4 * num``.
     """
 
     template: Any
     name_tag: str = ""
-    segmented_cuts: bool = False
+
+    @property
+    def suffix(self) -> str:
+        """Return ``"_{name_tag}"`` when ``name_tag`` is non-empty, else ``""``."""
+        return f"_{self.name_tag}" if self.name_tag else ""
 
 
 class InterposerArchSpec(NamedTuple):
@@ -87,7 +72,7 @@ class InterposerArchSpec(NamedTuple):
     """
 
     arch_prefix: str
-    bump_pitch_to_num: Mapping[str, str]
+    bump_pitch_to_num: Mapping[str, int]
     delay_pitch_aliases: Optional[Mapping[str, str]] = None
 
 
@@ -143,7 +128,7 @@ class SweepOptions(NamedTuple):
         if self.num is not None:
             return [BumpConfig(FIXED_NUM_BUMP_PITCH, self.num, f"_num_{self.num}")]
         return [
-            BumpConfig(pitch, int(num))
+            BumpConfig(pitch, num)
             for pitch, num in arch_spec.bump_pitch_to_num.items()
             if self.bump_pitch in (None, pitch)
         ]
@@ -241,23 +226,6 @@ def load_template_tree(template_path: str) -> Any:
     return etree.parse(template_path, etree.XMLParser(remove_comments=False))
 
 
-def _load_inputs(
-    json_file: Union[str, os.PathLike, Mapping[str, Any]], template: Any
-) -> Tuple[Mapping[str, Any], Any]:
-    base_tree = (
-        load_template_tree(os.fspath(template))
-        if isinstance(template, (str, os.PathLike))
-        else template
-    )
-    if isinstance(json_file, Mapping):
-        return json_file, base_tree
-    json_path = os.fspath(json_file)
-    if not os.path.exists(json_path):
-        raise FileNotFoundError(f"JSON file '{json_path}' not found.")
-    with open(json_path, mode="r", encoding="utf-8") as f:
-        return json.load(f), base_tree
-
-
 def _parse_length(wire_name: str) -> int:
     match = re.search(r"\d+", wire_name)
     if not match or int(match.group()) < 2:
@@ -321,9 +289,9 @@ def prepare_interposer_template(
         old.getparent().remove(old)
 
     needed_patterns: List[str] = []
-    for axis_attr, loc_expr, cut_directions in DIE_TOPOLOGY_CUTS[die_topology]:
+    for axis_attr, loc_expr in DIE_TOPOLOGY_CUTS[die_topology]:
         etree.SubElement(auto_layout, "interposer_cut", {axis_attr: loc_expr})
-        for sg_name, _, _ in cut_directions:
+        for sg_name in CUT_AXIS_PATTERNS[axis_attr]:
             if sg_name not in needed_patterns:
                 needed_patterns.append(sg_name)
 
@@ -339,67 +307,85 @@ def prepare_interposer_template(
 # ---------------------------------------------------------------------------
 
 
-def _offset_expr(base: str, delta: int) -> str:
-    return base if delta == 0 else f"{base} {'+' if delta > 0 else '-'} {abs(delta)}"
+class _CutRange(NamedTuple):
+    """One ``along_start``/``along_end``/``along_incr`` segment along an intersecting cut."""
+
+    start: str
+    end: str
+    incr: Optional[str]
+    num: int
 
 
-def _compute_segmented_ranges(
-    dim: str, band_len: int, num: int, sign: int
-) -> List[Tuple[str, str, Optional[str], int]]:
-    """Compute ``(start, end, incr, num)`` ranges along an intersecting cut.
+class _WireSpec(NamedTuple):
+    """Link name and offset range for one ``<interdie_wire>`` direction/length."""
+
+    sg_link: str
+    offset_start: int
+    offset_end: int
+
+
+def _compute_segmented_ranges(dim: str, band_len: int, num: int, sign: int) -> List[_CutRange]:
+    """Compute ``along`` ranges along an intersecting cut.
 
     The crossing cut at ``mid = dim / 2 - 1`` passes through the switch blocks at
     ``mid``, so no wires are placed there. The other tiles are covered by:
       - ``[0, mid - band_len]`` and ``[mid + band_len, dim - 1]``: ``num`` at every tile.
-      - The overlap band in between: alternating tiles get the two halves of ``num``.
+      - The overlap band in between: alternating tiles get the two halves of ``num``,
+        keeping total scatter-gather endpoints per tile at ``2 * num`` instead of ``4 * num``.
         The half whose tiles would include ``mid`` is split into one range on each side.
     """
     half_hi, half_lo = (num + 1) // 2, num // 2
     num_first, num_second = (half_hi, half_lo) if sign > 0 else (half_lo, half_hi)
     band_edge = band_len - 1
 
-    # (start, end, incr, num), with start/end relative to mid.
     band_ranges = []
     for start, range_num in ((-band_edge, num_first), (1 - band_edge, num_second)):
         if start % 2 == 0:
-            band_ranges += [(start, -2, "2", range_num), (2, band_edge, "2", range_num)]
+            band_ranges += [(start, -2, range_num), (2, band_edge, range_num)]
         else:
-            band_ranges.append((start, band_edge, "2", range_num))
+            band_ranges.append((start, band_edge, range_num))
 
     def loc(offset: int) -> str:
-        return _offset_expr(f"{dim} / 2", offset - 1)
+        delta = offset - 1
+        return f"{dim} / 2" if delta == 0 else f"{dim} / 2 {'+' if delta > 0 else '-'} {abs(delta)}"
 
     return [
-        ("0", loc(-band_len), None, num),
-        *((loc(r[0]), loc(r[1]), r[2], r[3]) for r in band_ranges if r[0] <= r[1] and r[3] > 0),
-        (loc(band_len), f"{dim} - 1", None, num),
+        _CutRange("0", loc(-band_len), None, num),
+        *(
+            _CutRange(loc(start), loc(end), "2", range_num)
+            for start, end, range_num in band_ranges
+            if start <= end and range_num > 0
+        ),
+        _CutRange(loc(band_len), f"{dim} - 1", None, num),
     ]
 
 
-def _wire_spec(prefix: str, sign: int, length: int, centered: bool) -> Tuple[str, int, int]:
-    """Return ``(sg_link, offset_start, offset_end)`` for one wire direction/length."""
+def _wire_spec(sg_name: str, length: int, centered: bool) -> _WireSpec:
+    """Return the link name and offset bounds for one wire direction/length."""
+    prefix, _, sign = SG_PATTERN_DIRECTIONS[sg_name]
     if centered:
         off = -sign * (length // 2)
-        return f"sg_{prefix}_L{length}", off, off
+        return _WireSpec(f"sg_{prefix}_L{length}", off, off)
     off_start, off_end = (-(length - 1), -1) if sign > 0 else (1, length - 1)
-    return f"sg_{prefix}", off_start, off_end
+    return _WireSpec(f"sg_{prefix}", off_start, off_end)
 
 
 def _emit_wire_tag(
-    cut: Any, sg_name: str, spec: Tuple[str, int, int], wire_num: int, along: Any = None
+    cut: Any, sg_name: str, spec: _WireSpec, wire_num: int, cut_range: Optional[_CutRange] = None
 ) -> None:
     attrs = {
         "sg_name": sg_name,
-        "sg_link": spec[0],
-        "offset_start": str(spec[1]),
-        "offset_end": str(spec[2]),
+        "sg_link": spec.sg_link,
+        "offset_start": str(spec.offset_start),
+        "offset_end": str(spec.offset_end),
         "offset_increment": "1",
         "num": str(wire_num),
     }
-    if along is not None:
-        attrs["along_start"], attrs["along_end"] = along[0], along[1]
-        if along[2] is not None:
-            attrs["along_incr"] = along[2]
+    if cut_range is not None:
+        attrs["along_start"] = cut_range.start
+        attrs["along_end"] = cut_range.end
+        if cut_range.incr is not None:
+            attrs["along_incr"] = cut_range.incr
     etree.SubElement(cut, "interdie_wire", attrs)
 
 
@@ -411,31 +397,37 @@ def _populate_cut(
         cut.remove(wire)
 
     is_horz = cut.get("y") is not None
-    directions = HORZ_CUT_DIRECTIONS if is_horz else VERT_CUT_DIRECTIONS
+    sg_names = CUT_AXIS_PATTERNS["y" if is_horz else "x"]
 
     if segmented_cuts:
         band_len = (max(lengths) // 2 + 1) if centered else lengths[0]
-        for sg_name, prefix, sign in directions:
+        for sg_name in sg_names:
+            sign = SG_PATTERN_DIRECTIONS[sg_name][2]
             ranges = _compute_segmented_ranges("W" if is_horz else "H", band_len, num, sign)
             for length in lengths:
-                for rng in ranges:
-                    _emit_wire_tag(
-                        cut, sg_name, _wire_spec(prefix, sign, length, centered), rng[3], rng[:3]
-                    )
+                spec = _wire_spec(sg_name, length, centered)
+                for cut_range in ranges:
+                    _emit_wire_tag(cut, sg_name, spec, cut_range.num, cut_range)
     else:
         for length in lengths:
-            for sg_name, prefix, sign in directions:
-                _emit_wire_tag(cut, sg_name, _wire_spec(prefix, sign, length, centered), num)
+            for sg_name in sg_names:
+                _emit_wire_tag(cut, sg_name, _wire_spec(sg_name, length, centered), num)
     etree.indent(cut, space="  ", level=2)
 
 
-def _configure_cuts(
-    root: Any, lengths: Sequence[int], num: int, segmented_cuts: bool, centered: bool
-) -> None:
-    """Populate ``<interdie_wire>`` tags under every ``<auto_layout>/<interposer_cut>``."""
+def _configure_cuts(root: Any, lengths: Sequence[int], num: int, centered: bool) -> None:
+    """Populate ``<interdie_wire>`` tags under every ``<auto_layout>/<interposer_cut>``.
+
+    When both horizontal (``y``) and vertical (``x``) cuts are present (2x2),
+    wires are segmented along each cut's overlap band so intersecting cuts do
+    not double scatter-gather endpoint density.
+    """
     cuts = root.xpath(".//layout/auto_layout/interposer_cut")
     if not cuts:
         raise ValueError("No <interposer_cut> tags found under <auto_layout>.")
+    segmented_cuts = any(c.get("y") is not None for c in cuts) and any(
+        c.get("x") is not None for c in cuts
+    )
     for cut in cuts:
         _populate_cut(cut, lengths, num, segmented_cuts, centered)
 
@@ -501,22 +493,21 @@ def _configure_segments(root: Any, seg_specs: Sequence[Tuple[str, int, str]]) ->
 
 
 def _configure_scatter_gather(
-    root: Any, links: Sequence[Tuple[str, int, str]], sizes: Tuple[str, str], directionality: str
-) -> None:
-    """Update interposer ``sg_pattern`` tags with ``links`` = ``(suffix, length, seg_type)``
-    and ``sizes`` = ``(gather, scatter)``.
-    """
-    matched = False
+    root: Any, links: Sequence[Tuple[str, int, str]], directionality: str
+) -> List[Tuple[Any, Any]]:
+    """Populate interposer ``<sg_pattern>`` links and return ``(gather_wc, scatter_wc)`` pairs."""
+    wireconns = []
     for sg_name, (prefix, offset_attr, sign) in SG_PATTERN_DIRECTIONS.items():
         patterns = root.xpath(f".//scatter_gather_list/sg_pattern[@name='{sg_name}']")
         if not patterns:
             continue
-        matched = True
-        patterns[0].set("type", directionality)
-        _first(patterns[0], "./gather/wireconn").set("num_conns", sizes[0])
-        _first(patterns[0], "./scatter/wireconn").set("num_conns", sizes[1])
+        pattern = patterns[0]
+        pattern.set("type", directionality)
+        wireconns.append(
+            (_first(pattern, "./gather/wireconn"), _first(pattern, "./scatter/wireconn"))
+        )
 
-        sg_link_list = _first(patterns[0], "./sg_link_list")
+        sg_link_list = _first(pattern, "./sg_link_list")
         for old_link in sg_link_list.findall("sg_link"):
             sg_link_list.remove(old_link)
         for suffix, length, seg_type in links:
@@ -529,25 +520,26 @@ def _configure_scatter_gather(
                     "seg_type": seg_type,
                 },
             )
-    if not matched:
+    if not wireconns:
         raise ValueError("No interposer <sg_pattern> tags found in template XML.")
+    etree.indent(_first(root, ".//scatter_gather_list"), space="  ", level=1)
+    return wireconns
 
 
 def _write_fanin_variants(
     group_tree: Any,
-    links: Sequence[Tuple[str, int, str]],
+    wireconns: Sequence[Tuple[Any, Any]],
     gather_scatter_sizes: Sequence[Tuple[str, str]],
-    directionality: str,
     path_prefix: str,
 ) -> None:
-    """Emit one XML per ``(gather, scatter)`` size from a pre-configured ``group_tree``."""
+    """Emit one XML per ``(gather, scatter)`` size by updating ``num_conns`` in place."""
     for gather, scatter in gather_scatter_sizes:
-        xml_tree = copy.deepcopy(group_tree)
-        _configure_scatter_gather(xml_tree.getroot(), links, (gather, scatter), directionality)
-        etree.indent(_first(xml_tree.getroot(), ".//scatter_gather_list"), space="  ", level=1)
+        for gather_wc, scatter_wc in wireconns:
+            gather_wc.set("num_conns", gather)
+            scatter_wc.set("num_conns", scatter)
         fanout_tag = f"_fanout_{scatter}" if scatter != gather else ""
         out_path = f"{path_prefix}_fanin_{gather}{fanout_tag}.xml"
-        xml_tree.write(out_path, encoding="UTF-8", xml_declaration=True, pretty_print=True)
+        group_tree.write(out_path, encoding="UTF-8", xml_declaration=True, pretty_print=True)
         print(f"Generated: {out_path}")
 
 
@@ -556,149 +548,128 @@ def _write_fanin_variants(
 # ---------------------------------------------------------------------------
 
 
-def _emit_fixed_variant(
+class _ArchGroup(NamedTuple):
+    """XML configuration shared across all fan-in variants of one architecture group."""
+
+    lengths: Sequence[int]
+    num: int
+    centered: bool
+    switch_delays: Sequence[Tuple[str, Sequence[float]]]
+    seg_specs: Sequence[Tuple[str, int, str]]
+    links: Sequence[Tuple[str, int, str]]
+    path_prefix: str
+
+
+def _emit_arch_group(
     base_tree: Any,
-    die_config: DieConfig,
-    arch_spec: InterposerArchSpec,
-    output_dir: str,
-    params: Tuple[str, Sequence[float], BumpConfig, str, Sequence[str], Sequence[Tuple[str, str]]],
+    group: _ArchGroup,
+    directionality: str,
+    fan_ins: Sequence[str],
+    sizes: Sequence[Tuple[str, str]],
 ) -> None:
-    """Build shared switch/segment/cut state for one fixed-length variant and write fan-ins."""
-    wire_name, delays, bump, directionality, fan_ins, sizes = params
-    length = _parse_length(wire_name)
-    mux_name = f"{wire_name}_int_driver_{bump.pitch}_bump_{directionality}"
-    tag = f"_{die_config.name_tag}" if die_config.name_tag else ""
-
+    """Configure switches, segments, cuts, and links once, then write all fan-in XMLs."""
     group_tree = copy.deepcopy(base_tree)
-    _configure_switches(group_tree.getroot(), [(mux_name, delays)], directionality, fan_ins)
-    _configure_segments(group_tree.getroot(), [("int_wire", length, mux_name)])
-    _configure_cuts(
-        group_tree.getroot(),
-        [length],
-        bump.num,
-        die_config.segmented_cuts,
-        False,
-    )
+    root = group_tree.getroot()
+    _configure_switches(root, group.switch_delays, directionality, fan_ins)
+    _configure_segments(root, group.seg_specs)
+    _configure_cuts(root, group.lengths, group.num, group.centered)
+    wireconns = _configure_scatter_gather(root, group.links, directionality)
+    _write_fanin_variants(group_tree, wireconns, sizes, group.path_prefix)
 
-    prefix = os.path.join(
-        output_dir,
-        f"{arch_spec.arch_prefix}_{wire_name}_int_{bump.pitch}_bump_{directionality}{tag}"
-        f"{bump.name_tag}",
-    )
-    _write_fanin_variants(group_tree, [("", length, "int_wire")], sizes, directionality, prefix)
+
+def _iter_sweep_arches(
+    delay_data: Mapping[str, Any],
+    arch_spec: InterposerArchSpec,
+    sweep: SweepOptions,
+) -> Iterator[Tuple[str, Any, BumpConfig, str, str]]:
+    """Yield ``(arch_key, arch_entry, bump, delay_pitch, directionality)`` for selected variants."""
+    aliases = arch_spec.delay_pitch_aliases or {}
+    bumps = sweep.bump_configs(arch_spec)
+    directionalities = sweep.directionalities()
+    for arch_key, arch_entry in delay_data["arches"].items():
+        if sweep.length is not None and _parse_length(arch_key) != sweep.length:
+            continue
+        for bump in bumps:
+            delay_pitch = aliases.get(bump.pitch, bump.pitch)
+            for directionality in directionalities:
+                yield arch_key, arch_entry, bump, delay_pitch, directionality
 
 
 def generate_fixed_interposer_archs(
-    json_file: Union[str, os.PathLike, Mapping[str, Any]],
+    delay_data: Mapping[str, Any],
     die_config: DieConfig,
     arch_spec: InterposerArchSpec,
     output_dir: str,
     sweep: SweepOptions = SweepOptions(),
 ) -> None:
     """Generate fixed-length 2.5D interposer architecture XML variants."""
-    data, base_tree = _load_inputs(json_file, die_config.template)
-    aliases = arch_spec.delay_pitch_aliases or {}
+    sizes = sweep.gather_scatter_sizes(delay_data["fan_in_values"])
     os.makedirs(output_dir, exist_ok=True)
 
-    for wire_name, wire_data in data["arches"].items():
-        if sweep.length is not None and _parse_length(wire_name) != sweep.length:
-            continue
-        for bump in sweep.bump_configs(arch_spec):
-            delay_pitch = aliases.get(bump.pitch, bump.pitch)
-            for directionality in sweep.directionalities():
-                _emit_fixed_variant(
-                    base_tree,
-                    die_config,
-                    arch_spec,
+    for wire_name, wire_data, bump, delay_pitch, directionality in _iter_sweep_arches(
+        delay_data, arch_spec, sweep
+    ):
+        length = _parse_length(wire_name)
+        mux_name = f"{wire_name}_int_driver_{bump.pitch}_bump_{directionality}"
+        _emit_arch_group(
+            die_config.template,
+            _ArchGroup(
+                lengths=[length],
+                num=bump.num,
+                centered=False,
+                switch_delays=[(mux_name, wire_data[delay_pitch][directionality])],
+                seg_specs=[("int_wire", length, mux_name)],
+                links=[("", length, "int_wire")],
+                path_prefix=os.path.join(
                     output_dir,
-                    (
-                        wire_name,
-                        wire_data[delay_pitch][directionality],
-                        bump,
-                        directionality,
-                        data["fan_in_values"],
-                        sweep.gather_scatter_sizes(data["fan_in_values"]),
-                    ),
-                )
-
-
-def _emit_varlen_variant(
-    base_tree: Any,
-    die_config: DieConfig,
-    arch_spec: InterposerArchSpec,
-    output_dir: str,
-    params: Tuple[
-        str, Mapping[str, Any], BumpConfig, str, Sequence[str], Sequence[Tuple[str, str]]
-    ],
-) -> None:
-    """Build shared switch/segment/cut state for one variable-length group and write fan-ins."""
-    max_length, layers, bump, directionality, fan_ins, sizes = params
-    delay_pitch = (arch_spec.delay_pitch_aliases or {}).get(bump.pitch, bump.pitch)
-    length_delays = [(_parse_length(k), d[delay_pitch][directionality]) for k, d in layers.items()]
-    lengths = [length for length, _ in length_delays]
-    if any(length % 2 != 0 for length in lengths):
-        raise ValueError(f"Variable-length wires must be even (got {lengths}).")
-
-    group_tree = copy.deepcopy(base_tree)
-    _configure_cuts(
-        group_tree.getroot(),
-        lengths,
-        bump.num,
-        die_config.segmented_cuts,
-        True,
-    )
-    _configure_switches(
-        group_tree.getroot(),
-        [(f"L{l}_int_driver_{bump.pitch}_bump", d) for l, d in length_delays],
-        directionality,
-        fan_ins,
-    )
-    _configure_segments(
-        group_tree.getroot(),
-        [(f"int_wire_L{l}", l, f"L{l}_int_driver_{bump.pitch}_bump") for l in lengths],
-    )
-
-    tag = f"_{die_config.name_tag}" if die_config.name_tag else ""
-    _write_fanin_variants(
-        group_tree,
-        [(f"_L{l}", l, f"int_wire_L{l}") for l in lengths],
-        sizes,
-        directionality,
-        os.path.join(
-            output_dir,
-            f"{arch_spec.arch_prefix}_{max_length}_{directionality}_{bump.pitch}{tag}"
-            f"{bump.name_tag}",
-        ),
-    )
+                    f"{arch_spec.arch_prefix}_{wire_name}_int_{bump.pitch}_bump"
+                    f"_{directionality}{die_config.suffix}{bump.name_tag}",
+                ),
+            ),
+            directionality,
+            delay_data["fan_in_values"],
+            sizes,
+        )
 
 
 def generate_varlen_interposer_archs(
-    json_file: Union[str, os.PathLike, Mapping[str, Any]],
+    delay_data: Mapping[str, Any],
     die_config: DieConfig,
     arch_spec: InterposerArchSpec,
     output_dir: str,
     sweep: SweepOptions = SweepOptions(),
 ) -> None:
     """Generate variable-length 2.5D interposer architecture XML variants."""
-    data, base_tree = _load_inputs(json_file, die_config.template)
+    sizes = sweep.gather_scatter_sizes(delay_data["fan_in_values"])
     os.makedirs(output_dir, exist_ok=True)
 
-    for max_length, layers in data["arches"].items():
-        if sweep.length is not None and _parse_length(max_length) != sweep.length:
-            continue
-        for directionality in sweep.directionalities():
-            for bump in sweep.bump_configs(arch_spec):
-                _emit_varlen_variant(
-                    base_tree,
-                    die_config,
-                    arch_spec,
+    for max_length, layers, bump, delay_pitch, directionality in _iter_sweep_arches(
+        delay_data, arch_spec, sweep
+    ):
+        length_delays = [
+            (_parse_length(k), d[delay_pitch][directionality]) for k, d in layers.items()
+        ]
+        lengths = [length for length, _ in length_delays]
+        if any(length % 2 != 0 for length in lengths):
+            raise ValueError(f"Variable-length wires must be even (got {lengths}).")
+        _emit_arch_group(
+            die_config.template,
+            _ArchGroup(
+                lengths=lengths,
+                num=bump.num,
+                centered=True,
+                switch_delays=[(f"L{l}_int_driver_{bump.pitch}_bump", d) for l, d in length_delays],
+                seg_specs=[
+                    (f"int_wire_L{l}", l, f"L{l}_int_driver_{bump.pitch}_bump") for l in lengths
+                ],
+                links=[(f"_L{l}", l, f"int_wire_L{l}") for l in lengths],
+                path_prefix=os.path.join(
                     output_dir,
-                    (
-                        max_length,
-                        layers,
-                        bump,
-                        directionality,
-                        data["fan_in_values"],
-                        sweep.gather_scatter_sizes(data["fan_in_values"]),
-                    ),
-                )
+                    f"{arch_spec.arch_prefix}_{max_length}_{directionality}_{bump.pitch}"
+                    f"{die_config.suffix}{bump.name_tag}",
+                ),
+            ),
+            directionality,
+            delay_data["fan_in_values"],
+            sizes,
+        )

@@ -25,6 +25,7 @@ from interposer_arch_gen import (
     add_sweep_arguments,
     generate_fixed_interposer_archs,
     generate_varlen_interposer_archs,
+    load_template_tree,
     parse_sweep_args,
 )
 
@@ -36,7 +37,7 @@ from interposer_arch_gen import (
 # allows 6 total (num=3 per direction) and 5um hybrid-bonding pitch allows 24 total (num=12).
 HECATE_SPEC = InterposerArchSpec(
     arch_prefix="hecate_25d",
-    bump_pitch_to_num={"10um": "3", "5um": "12"},
+    bump_pitch_to_num={"10um": 3, "5um": 12},
 )
 
 
@@ -62,30 +63,25 @@ def main() -> None:
     if not gen_fixedlen and not gen_varlen:
         parser.error(f"no {' or '.join(sweep.length_types())} delay data for length {sweep.length}")
 
-    die_configs = (
-        DieConfig(os.path.join(SCRIPT_DIR, "hecate_25d_L18_int_10um_bump_unidir_fanin_32.xml")),
-        DieConfig(
-            os.path.join(SCRIPT_DIR, "hecate_25d_L18_int_10um_bump_unidir_1x4_fanin_32.xml"),
-            name_tag="1x4",
-        ),
-        DieConfig(
-            os.path.join(SCRIPT_DIR, "hecate_25d_L18_int_10um_bump_unidir_2x2_fanin_32.xml"),
-            name_tag="2x2",
-            segmented_cuts=True,
-        ),
+    die_templates = (
+        ("", "hecate_25d_L18_int_10um_bump_unidir_fanin_32.xml"),
+        ("1x4", "hecate_25d_L18_int_10um_bump_unidir_1x4_fanin_32.xml"),
+        ("2x2", "hecate_25d_L18_int_10um_bump_unidir_2x2_fanin_32.xml"),
     )
 
-    for die_cfg in die_configs:
-        if die_cfg.name_tag not in sweep.die_tags():
+    for die_tag, template_xml in die_templates:
+        if die_tag not in sweep.die_tags():
             continue
-        dir_suffix = f"_{die_cfg.name_tag}" if die_cfg.name_tag else ""
+        die_cfg = DieConfig(load_template_tree(os.path.join(SCRIPT_DIR, template_xml)), die_tag)
 
         if gen_fixedlen:
             generate_fixed_interposer_archs(
                 fixedlen_data,
                 die_cfg,
                 HECATE_SPEC,
-                output_dir=os.path.join(SCRIPT_DIR, f"interposer_autogen_hecate_25D{dir_suffix}"),
+                output_dir=os.path.join(
+                    SCRIPT_DIR, f"interposer_autogen_hecate_25D{die_cfg.suffix}"
+                ),
                 sweep=sweep,
             )
         if gen_varlen:
@@ -94,7 +90,7 @@ def main() -> None:
                 die_cfg,
                 HECATE_SPEC,
                 output_dir=os.path.join(
-                    SCRIPT_DIR, f"interposer_autogen_hecate_varlen_25D{dir_suffix}"
+                    SCRIPT_DIR, f"interposer_autogen_hecate_varlen_25D{die_cfg.suffix}"
                 ),
                 sweep=sweep,
             )

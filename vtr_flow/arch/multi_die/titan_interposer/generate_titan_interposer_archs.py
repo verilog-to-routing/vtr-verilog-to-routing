@@ -18,8 +18,7 @@ import sys
 from typing import Any, Mapping, NamedTuple, Sequence, Tuple
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-MULTI_DIE_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
-UTILS_DIR = os.path.join(MULTI_DIE_DIR, "utils")
+UTILS_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "utils"))
 DELAY_CURVES_JSON = os.path.join(SCRIPT_DIR, "int_delay_curves.json")
 
 # pylint: disable=wrong-import-position, import-error
@@ -54,7 +53,7 @@ TITAN_FAMILIES = (
         base_xml="stratixiv_25d_L20_int_40um_bump_unidir_fanin_64.xml",
         arch_spec=InterposerArchSpec(
             arch_prefix="stratixiv_25d",
-            bump_pitch_to_num={"40um": "2", "25um": "6"},
+            bump_pitch_to_num={"40um": 2, "25um": 6},
             delay_pitch_aliases={"40um": "10um", "25um": "10um"},
         ),
         wire_segments=(("L4", 4),),
@@ -65,7 +64,7 @@ TITAN_FAMILIES = (
         base_xml="stratix10_25d_L14_int_16um_bump_unidir_fanin_64.xml",
         arch_spec=InterposerArchSpec(
             arch_prefix="stratix10_25d",
-            bump_pitch_to_num={"16um": "3", "10um": "8"},
+            bump_pitch_to_num={"16um": 3, "10um": 8},
             delay_pitch_aliases={"16um": "10um"},
         ),
         wire_segments=(("H4", 4), ("V4", 4)),
@@ -138,8 +137,7 @@ def generate_titan_family(
 
     for die_tag in sweep.die_tags():
         prepared_tree = prepare_interposer_template(base_tree, die_tag, family.wire_segments)
-        die_cfg = DieConfig(prepared_tree, name_tag=die_tag, segmented_cuts=die_tag == "2x2")
-        dir_suffix = f"_{die_tag}" if die_tag else ""
+        die_cfg = DieConfig(prepared_tree, name_tag=die_tag)
 
         if fixed_data["arches"]:
             generate_fixed_interposer_archs(
@@ -147,7 +145,7 @@ def generate_titan_family(
                 die_cfg,
                 family.arch_spec,
                 output_dir=os.path.join(
-                    SCRIPT_DIR, f"interposer_autogen_{family.dir_prefix}_25D{dir_suffix}"
+                    SCRIPT_DIR, f"interposer_autogen_{family.dir_prefix}_25D{die_cfg.suffix}"
                 ),
                 sweep=sweep,
             )
@@ -157,7 +155,7 @@ def generate_titan_family(
                 die_cfg,
                 family.arch_spec,
                 output_dir=os.path.join(
-                    SCRIPT_DIR, f"interposer_autogen_{family.dir_prefix}_varlen_25D{dir_suffix}"
+                    SCRIPT_DIR, f"interposer_autogen_{family.dir_prefix}_varlen_25D{die_cfg.suffix}"
                 ),
                 sweep=sweep,
             )
