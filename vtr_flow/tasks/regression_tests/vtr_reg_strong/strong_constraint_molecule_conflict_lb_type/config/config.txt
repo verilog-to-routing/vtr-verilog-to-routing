@@ -1,0 +1,33 @@
+##############################################
+# Configuration file for running experiments
+##############################################
+
+# Path to directory of circuits to use
+circuits_dir=benchmarks/microbenchmarks
+
+# Path to directory of architectures to use
+archs_dir=arch/reg_test_archs
+
+# Add circuits to list to sweep
+circuit_list_add=and_latch.blif
+
+# Add architectures to list to sweep
+arch_list_add=fix_clusters_multiple_clb.xml
+
+# Parse info and how to parse
+parse_file=vpr_fixed_chan_width.txt
+
+# How to parse QoR info
+qor_parse_file=qor_standard.txt
+
+# Pass requirements
+pass_requirements_file=pass_requirements_fixed_chan_width.txt
+
+# Script parameters
+# The LUT and FF of and_latch match the ble6 pack pattern, which both clbA (x = 1-22) and
+# clbB (x = 23-44) can hold. The constraint files put them in the same or different logical
+# block types.
+script_params_common = -starting_stage vpr --device fixed_device --route_chan_width 64
+script_params_list_add = --read_vpr_constraints ../../../../same_lb_type.xml
+script_params_list_add = --read_vpr_constraints ../../../../lb_type_only.xml
+script_params_list_add = --read_vpr_constraints ../../../../lb_type_and_region.xml

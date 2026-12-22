@@ -155,6 +155,8 @@ Partitions, Atoms, Regions, and Logical Block Types
 
 		**Note:** If no ``<add_logical_block>`` tags are specified for a partition, atoms in the partition are not constrained to any particular logical block type and can be mapped to any available type.
 
+	**Pack patterns:** Atoms that an architecture pack pattern groups together, such as a LUT driving a flip-flop, are normally packed into the same logic block. If their partitions can never be met by one logic block, because their regions do not overlap or their logical block types have none in common, VPR packs these atoms separately and prints a warning that lists them. Chain pack patterns, such as carry chains, are never split this way.
+
 .. _logical_block_location:
 
 Logical Block Location

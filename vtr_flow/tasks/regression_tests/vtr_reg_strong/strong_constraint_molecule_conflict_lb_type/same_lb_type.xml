@@ -1,0 +1,15 @@
+<!-- Control: separate partitions, both constrained to clbB with overlapping regions; the molecule is legal. -->
+<vpr_constraints tool_name="vpr">
+  <partition_list>
+    <partition name="lut_part">
+      <add_atom name_pattern="c"/>
+      <add_region x_low="23" y_low="1" x_high="44" y_high="30"/>
+      <add_logical_block name_pattern="clbB"/>
+    </partition>
+    <partition name="ff_part">
+      <add_atom name_pattern="out"/>
+      <add_region x_low="23" y_low="20" x_high="44" y_high="44"/>
+      <add_logical_block name_pattern="clbB"/>
+    </partition>
+  </partition_list>
+</vpr_constraints>

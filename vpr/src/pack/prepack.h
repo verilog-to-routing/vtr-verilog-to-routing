@@ -23,6 +23,7 @@
 // Forward declarations
 class t_pack_molecule;
 class LogicalModels;
+class UserPlaceConstraints;
 struct t_logical_block_type;
 class t_pb_graph_node;
 
@@ -151,6 +152,26 @@ struct t_molecule_external_nets {
     std::unordered_set<AtomNetId> ext_output_nets; ///< Nets driven by the molecule with at least one sink outside.
 };
 
+/// @brief Why an atom's floorplan constraints keep it out of a molecule.
+enum class e_constraint_conflict {
+    NONE,   ///< The atom's constraints are compatible with the molecule's
+    REGION, ///< The atom's regions do not overlap the molecule's
+    LB_TYPE ///< The atom's logical block types have none in common with the molecule's
+};
+
+/**
+ * @brief An atom that the prepacker left out of a molecule, because its floorplan
+ *        constraints can never be met in one cluster with the molecule's other atoms.
+ *
+ * Used to warn the user that their constraints split a pack pattern.
+ */
+struct t_molecule_constraint_conflict {
+    const t_pack_patterns* pack_pattern; ///< Pattern of the molecule
+    AtomBlockId root_blk_id;             ///< Root atom of the molecule
+    AtomBlockId blk_id;                  ///< Atom left out of the molecule
+    e_constraint_conflict reason;        ///< Which constraint conflicts
+};
+
 /**
  * @brief Class that performs prepacking.
  *
@@ -204,11 +225,14 @@ class Prepacker {
      *  @param models
      *  @param logical_block_types  A list of the logical block types on the device.
      *  @param relative_macros      User-defined relative placement macros.
+     *  @param place_constraints    User floorplan constraints. Atoms whose constraints can never be met in
+     *                              one cluster are not grouped into one molecule.
      */
     Prepacker(const AtomNetlist& atom_nlist,
               const LogicalModels& models,
               const std::vector<t_logical_block_type>& logical_block_types,
-              const UserRelativeMacros& relative_macros);
+              const UserRelativeMacros& relative_macros,
+              const UserPlaceConstraints& place_constraints);
 
     /**
      * @brief A range of all prepacked molecules. Every atom should exist in one
@@ -363,7 +387,8 @@ class Prepacker {
                                        const AtomNetlist& atom_nlist,
                                        const LogicalModels& models,
                                        const std::vector<t_logical_block_type>& logical_block_types,
-                                       const UserRelativeMacros& relative_macros);
+                                       const UserRelativeMacros& relative_macros,
+                                       const UserPlaceConstraints& place_constraints);
 
     /**
      * Given a pattern and an atom block to serve as the root block, determine if
@@ -377,12 +402,17 @@ class Prepacker {
      *              If this limitation is too constraining, code is designed so that this limitation can be removed
      *
      * Side Effect: If successful, link atom to molecule
+     *
+     * Atoms left out of the molecule because of conflicting placement constraints, or that made
+     * the molecule fail because their position is required, are added to constraint_conflicts.
      */
     PackMoleculeId try_create_molecule(const int pack_pattern_index,
                                        AtomBlockId blk_id,
                                        std::multimap<AtomBlockId, PackMoleculeId>& atom_molecules_multimap,
                                        const AtomNetlist& atom_nlist,
-                                       const UserRelativeMacros& relative_macros);
+                                       const UserRelativeMacros& relative_macros,
+                                       const UserPlaceConstraints& place_constraints,
+                                       std::vector<t_molecule_constraint_conflict>& constraint_conflicts);
 
   private:
     /**

@@ -16,7 +16,9 @@
 #include <cstdio>
 #include <limits>
 #include <map>
+#include <optional>
 #include <queue>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -26,14 +28,29 @@
 #include "echo_files.h"
 #include "logic_types.h"
 #include "physical_types.h"
+#include "user_place_constraints.h"
 #include "user_relative_macros.h"
 #include "vpr_error.h"
 #include "vpr_types.h"
 #include "vpr_utils.h"
 #include "vtr_assert.h"
+#include "vtr_log.h"
 #include "vtr_range.h"
 #include "vtr_time.h"
+#include "vtr_util.h"
 #include "vtr_vector.h"
+
+namespace {
+
+/// @brief Placement constraints that every atom added to a molecule so far must meet.
+struct t_molecule_constraints {
+    /// Intersection of the atoms' regions; unset while no atom has a region constraint
+    std::optional<PartitionRegion> region;
+    /// Intersection of the atoms' logical block types; unset while no atom has a type constraint
+    std::optional<std::unordered_set<t_logical_block_type_ptr>> lb_types;
+};
+
+} // namespace
 
 /*****************************************/
 /*Local Function Declaration			 */
@@ -88,7 +105,32 @@ static bool try_expand_molecule(t_pack_molecule& molecule,
                                 const AtomBlockId blk_id,
                                 const std::multimap<AtomBlockId, PackMoleculeId>& atom_molecules,
                                 const AtomNetlist& atom_nlist,
-                                const UserRelativeMacros& relative_macros);
+                                const UserRelativeMacros& relative_macros,
+                                const UserPlaceConstraints& place_constraints,
+                                std::vector<t_molecule_constraint_conflict>& constraint_conflicts);
+
+/**
+ * @brief Add an atom's placement constraints to the molecule's, unless they conflict.
+ *
+ * Atoms whose regions do not overlap, or whose logical block types have none in common,
+ * can never share a cluster. On a conflict, mol_constraints is left unchanged.
+ *
+ * @return The kind of conflict, or e_constraint_conflict::NONE if the atom's constraints were added.
+ */
+static e_constraint_conflict add_atom_constraints(AtomBlockId blk_id,
+                                                  const UserPlaceConstraints& place_constraints,
+                                                  t_molecule_constraints& mol_constraints);
+
+/**
+ * @brief Warn about atoms that placement constraints kept out of a molecule.
+ *
+ * A conflict is reported only if its two atoms ended up in different molecules. This leaves out
+ * a pattern that failed but was followed by another pattern holding both atoms.
+ */
+static void warn_constraint_conflicts(const std::vector<t_molecule_constraint_conflict>& constraint_conflicts,
+                                      const std::multimap<AtomBlockId, PackMoleculeId>& atom_molecules,
+                                      const UserPlaceConstraints& place_constraints,
+                                      const AtomNetlist& atom_nlist);
 
 static void print_pack_molecules(const char* fname,
                                  const std::vector<t_pack_patterns>& list_of_pack_patterns,
@@ -836,8 +878,10 @@ void Prepacker::alloc_and_load_pack_molecules(std::multimap<AtomBlockId, PackMol
                                               const AtomNetlist& atom_nlist,
                                               const LogicalModels& models,
                                               const std::vector<t_logical_block_type>& logical_block_types,
-                                              const UserRelativeMacros& relative_macros) {
+                                              const UserRelativeMacros& relative_macros,
+                                              const UserPlaceConstraints& place_constraints) {
     std::vector<bool> is_used(list_of_pack_patterns.size(), false);
+    std::vector<t_molecule_constraint_conflict> constraint_conflicts;
 
     /* Find forced pack patterns
      * Simplifying assumptions: Each atom can map to at most one molecule,
@@ -873,7 +917,9 @@ void Prepacker::alloc_and_load_pack_molecules(std::multimap<AtomBlockId, PackMol
                                                                  blk_id,
                                                                  atom_molecules_multimap,
                                                                  atom_nlist,
-                                                                 relative_macros);
+                                                                 relative_macros,
+                                                                 place_constraints,
+                                                                 constraint_conflicts);
 
             // If the molecule could not be created, move to the next block.
             if (!cur_molecule_id.is_valid())
@@ -940,6 +986,8 @@ void Prepacker::alloc_and_load_pack_molecules(std::multimap<AtomBlockId, PackMol
         }
     }
 
+    warn_constraint_conflicts(constraint_conflicts, atom_molecules_multimap, place_constraints, atom_nlist);
+
     if (getEchoEnabled() && isEchoFileEnabled(E_ECHO_PRE_PACKING_MOLECULES_AND_PATTERNS)) {
         print_pack_molecules(getEchoFileName(E_ECHO_PRE_PACKING_MOLECULES_AND_PATTERNS),
                              list_of_pack_patterns, num_packing_patterns,
@@ -965,7 +1013,9 @@ PackMoleculeId Prepacker::try_create_molecule(const int pack_pattern_index,
                                               AtomBlockId blk_id,
                                               std::multimap<AtomBlockId, PackMoleculeId>& atom_molecules_multimap,
                                               const AtomNetlist& atom_nlist,
-                                              const UserRelativeMacros& relative_macros) {
+                                              const UserRelativeMacros& relative_macros,
+                                              const UserPlaceConstraints& place_constraints,
+                                              std::vector<t_molecule_constraint_conflict>& constraint_conflicts) {
     t_pack_patterns* pack_pattern = &list_of_pack_patterns[pack_pattern_index];
 
     // Check pack pattern validity
@@ -989,7 +1039,7 @@ PackMoleculeId Prepacker::try_create_molecule(const int pack_pattern_index,
     molecule.root = pack_pattern->root_block->block_id;
     molecule.chain_id = MoleculeChainId::INVALID();
 
-    if (!try_expand_molecule(molecule, blk_id, atom_molecules_multimap, atom_nlist, relative_macros)) {
+    if (!try_expand_molecule(molecule, blk_id, atom_molecules_multimap, atom_nlist, relative_macros, place_constraints, constraint_conflicts)) {
         // Failed to create molecule
         return PackMoleculeId::INVALID();
     }
@@ -1069,12 +1119,18 @@ static bool can_atom_fill_pattern_block(AtomBlockId block_id,
  *      atom_molecules : map of atom block ids that are assigned a molecule and a pointer to this molecule
  *      blk_id         : chosen to be the root of this molecule and the code is expanding from
  *      relative_macros: user-defined relative placement macros; non-chain molecules may not span groups
+ *      place_constraints: user floorplan constraints; non-chain molecules only take atoms whose constraints
+ *                         can be met in one cluster
+ *      constraint_conflicts: atoms left out because of their floorplan constraints are added here, if the
+ *                            molecule forms or fails because of them
  */
 static bool try_expand_molecule(t_pack_molecule& molecule,
                                 const AtomBlockId blk_id,
                                 const std::multimap<AtomBlockId, PackMoleculeId>& atom_molecules,
                                 const AtomNetlist& atom_nlist,
-                                const UserRelativeMacros& relative_macros) {
+                                const UserRelativeMacros& relative_macros,
+                                const UserPlaceConstraints& place_constraints,
+                                std::vector<t_molecule_constraint_conflict>& constraint_conflicts) {
     // root block of the pack pattern, which is the starting point of this pattern
     t_pack_pattern_block* const pattern_root_block = molecule.pack_pattern->root_block;
     // bool array indicating whether a position in a pack pattern is optional or should
@@ -1085,6 +1141,11 @@ static bool try_expand_molecule(t_pack_molecule& molecule,
     // Chains must stay connected through dedicated routing, so their group
     // conflicts are reported after prepacking. Invalid means no group found yet.
     UserRelativeGroupId molecule_group;
+
+    // Floorplan constraints of the atoms added so far, for non-chain molecules.
+    t_molecule_constraints molecule_constraints;
+    // Atoms left out of this molecule because of their floorplan constraints.
+    std::vector<t_molecule_constraint_conflict> molecule_conflicts;
 
     // create a queue of pattern block and atom block id suggested for this block
     std::queue<std::pair<t_pack_pattern_block*, AtomBlockId>> pattern_block_queue;
@@ -1127,6 +1188,21 @@ static bool try_expand_molecule(t_pack_molecule& molecule,
             continue;
         }
 
+        // Skip an atom whose floorplan constraints can never be met in one cluster with the atoms
+        // already in the molecule; if its position is required, the pattern does not match. Chains
+        // are not checked, since general routing cannot replace their dedicated connections.
+        if (!molecule.pack_pattern->is_chain) {
+            e_constraint_conflict conflict = add_atom_constraints(block_id, place_constraints, molecule_constraints);
+            if (conflict != e_constraint_conflict::NONE) {
+                molecule_conflicts.push_back({molecule.pack_pattern, blk_id, block_id, conflict});
+                if (!is_block_optional[pattern_block->block_id]) {
+                    constraint_conflicts.insert(constraint_conflicts.end(), molecule_conflicts.begin(), molecule_conflicts.end());
+                    return false;
+                }
+                continue;
+            }
+        }
+
         // set this node in the molecule as visited
         molecule.atom_block_ids[pattern_block->block_id] = block_id;
 
@@ -1157,7 +1233,97 @@ static bool try_expand_molecule(t_pack_molecule& molecule,
     }
     // if all non-optional positions in the pack pattern have atoms
     // mapped to them, then this molecule is valid
+    constraint_conflicts.insert(constraint_conflicts.end(), molecule_conflicts.begin(), molecule_conflicts.end());
     return true;
+}
+
+static e_constraint_conflict add_atom_constraints(AtomBlockId blk_id,
+                                                  const UserPlaceConstraints& place_constraints,
+                                                  t_molecule_constraints& mol_constraints) {
+    PartitionId part_id = place_constraints.get_atom_partition(blk_id);
+    if (!part_id.is_valid()) {
+        return e_constraint_conflict::NONE;
+    }
+
+    // A partition with no regions does not constrain where its atoms go.
+    std::optional<PartitionRegion> new_region = mol_constraints.region;
+    const PartitionRegion& atom_region = place_constraints.get_partition_pr(part_id);
+    if (!atom_region.empty()) {
+        new_region = new_region.has_value() ? intersection(*new_region, atom_region) : atom_region;
+        if (new_region->empty()) {
+            return e_constraint_conflict::REGION;
+        }
+    }
+
+    std::optional<std::unordered_set<t_logical_block_type_ptr>> new_lb_types = mol_constraints.lb_types;
+    if (place_constraints.is_part_constrained_to_lb_types(part_id)) {
+        const std::unordered_set<t_logical_block_type_ptr>& atom_lb_types = place_constraints.get_part_lb_type_constraints(part_id);
+        if (new_lb_types.has_value()) {
+            std::erase_if(*new_lb_types, [&](t_logical_block_type_ptr lb_type) {
+                return !atom_lb_types.contains(lb_type);
+            });
+        } else {
+            new_lb_types = atom_lb_types;
+        }
+        if (new_lb_types->empty()) {
+            return e_constraint_conflict::LB_TYPE;
+        }
+    }
+
+    mol_constraints.region = std::move(new_region);
+    mol_constraints.lb_types = std::move(new_lb_types);
+    return e_constraint_conflict::NONE;
+}
+
+static void warn_constraint_conflicts(const std::vector<t_molecule_constraint_conflict>& constraint_conflicts,
+                                      const std::multimap<AtomBlockId, PackMoleculeId>& atom_molecules,
+                                      const UserPlaceConstraints& place_constraints,
+                                      const AtomNetlist& atom_nlist) {
+    // Only the first few conflicts are listed, so that the log stays readable when
+    // constraints split many molecules.
+    constexpr size_t max_listed_conflicts = 10;
+
+    // Several patterns may fail on the same pair of atoms. Report each pair once.
+    std::set<std::pair<AtomBlockId, AtomBlockId>> reported_pairs;
+    std::string conflict_list;
+    for (const t_molecule_constraint_conflict& conflict : constraint_conflicts) {
+        auto root_it = atom_molecules.find(conflict.root_blk_id);
+        auto blk_it = atom_molecules.find(conflict.blk_id);
+        VTR_ASSERT(root_it != atom_molecules.end() && blk_it != atom_molecules.end());
+        if (root_it->second == blk_it->second) {
+            continue;
+        }
+
+        if (!reported_pairs.insert({conflict.root_blk_id, conflict.blk_id}).second) {
+            continue;
+        }
+        if (reported_pairs.size() > max_listed_conflicts) {
+            continue;
+        }
+
+        VTR_ASSERT(conflict.reason != e_constraint_conflict::NONE);
+        const char* reason = (conflict.reason == e_constraint_conflict::REGION)
+                                 ? "regions do not overlap"
+                                 : "logical block types have none in common";
+        PartitionId part_id = place_constraints.get_atom_partition(conflict.blk_id);
+        VTR_ASSERT(part_id.is_valid());
+        conflict_list += vtr::string_fmt("\t%s rooted at '%s': atom '%s' (partition '%s') left out, its %s with those of the other atoms\n",
+                                         conflict.pack_pattern->name.c_str(),
+                                         atom_nlist.block_name(conflict.root_blk_id).c_str(),
+                                         atom_nlist.block_name(conflict.blk_id).c_str(),
+                                         place_constraints.get_partition(part_id).get_name().c_str(),
+                                         reason);
+    }
+
+    if (reported_pairs.empty()) {
+        return;
+    }
+    if (reported_pairs.size() > max_listed_conflicts) {
+        conflict_list += vtr::string_fmt("\t... and %zu more\n", reported_pairs.size() - max_listed_conflicts);
+    }
+    VTR_LOG_WARN("Floorplan constraints left %zu atom(s) out of pack pattern matches. "
+                 "The listed atoms are packed separately from their molecule:\n%s",
+                 reported_pairs.size(), conflict_list.c_str());
 }
 
 /**
@@ -1828,7 +1994,8 @@ static void print_chain_starting_points(t_pack_patterns* chain_pattern) {
 Prepacker::Prepacker(const AtomNetlist& atom_nlist,
                      const LogicalModels& models,
                      const std::vector<t_logical_block_type>& logical_block_types,
-                     const UserRelativeMacros& relative_macros) {
+                     const UserRelativeMacros& relative_macros,
+                     const UserPlaceConstraints& place_constraints) {
     vtr::ScopedStartFinishTimer prepacker_timer("Prepacker");
 
     // Allocate the pack patterns from the logical block types.
@@ -1840,7 +2007,8 @@ Prepacker::Prepacker(const AtomNetlist& atom_nlist,
                                   atom_nlist,
                                   models,
                                   logical_block_types,
-                                  relative_macros);
+                                  relative_macros,
+                                  place_constraints);
 
     // The multimap is a legacy thing. Since blocks can be part of multiple pack
     // patterns, during prepacking a block may be contained within multiple
