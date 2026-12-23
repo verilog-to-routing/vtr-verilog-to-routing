@@ -46,6 +46,8 @@ static float get_cost_of_pb_edge(const t_pb_graph_edge* /*edge*/) {
 
 /// @brief Returns two flags per top level pin of lb_type, indexed by node id. The first is true for a pin
 ///        with a non-zero Fc and the second for a global pin, in any tile the type can be placed in.
+///        Fc decides which pins general routing reaches. A pin with Fc = 0 is assumed to be reachable
+///        only through a <direct> or a global network.
 static std::pair<vtr::vector<LbRRNodeId, bool>, vtr::vector<LbRRNodeId, bool>>
 find_wired_and_global_top_level_pins(const t_logical_block_type& lb_type) {
     int num_top_level_pins = lb_type.pb_type->num_pins;
@@ -107,6 +109,8 @@ static std::vector<const t_model_ports*> find_model_ports_that_reach(const t_log
 /// @brief Finds the top level pins through which a net from outside can enter the blocks of each type.
 ///        Drivers are told apart by their model port. A model port is taken to reach every top level
 ///        output pin that any primitive pin implementing it can reach, in any block type.
+///        This is exact only if a model port has one way out of its block. Otherwise a net may enter
+///        through a pin that the output pin used in the driver's cluster cannot reach. Such a packing fails.
 static std::vector<t_lb_ext_entry_pins> find_ext_entry_pins(const std::vector<t_logical_block_type>& logical_block_types,
                                                             const DirectConnectionLegality& direct_legality) {
     size_t num_types = logical_block_types.size();
