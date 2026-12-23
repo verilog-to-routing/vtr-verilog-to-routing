@@ -3358,6 +3358,9 @@ The number of additional wires or muxes created by scatter-gather specifications
 
 When instantiated, a scatter-gather pattern gathers connections from a switchblock and passes the connection through a multiplexer and the scatter-gather node which is typically a wire segment, then scatters or fans out somewhere else in the device. These patterns can be used to define 3D switchblocks.
 
+.. note:: Scatter-gather patterns, including local patterns, are only supported by the default RR graph generator.
+    Using them with the tileable RR graph generator (a ``tileable="true"`` layout with unidirectional segments), which the CRR flow also uses, is an error.
+
 .. note:: For inter-layer scatter-gather links (``z_offset`` != 0), VPR skips instantiation when either the gather or scatter endpoint has a short switchblock type (``horizontal_short``, ``vertical_short``, or ``straight_short``).
     This models regions such as TSV holes reserved for power delivery, where inter-layer connectivity is not feasible.
     As a result, some scatter-gather links specified by ``<sg_location>`` tags are ignored at those grid locations even though they match the specified region.
@@ -3386,9 +3389,9 @@ An example is shown below:
                 </sg_link_list>
                 
                 <!-- Instantiate 10 'L_UP' sg_links per switchblock location everywhere on the device -->
-                <sg_location type="EVERYWHERE" num="10" sg_link="L_UP"/>
+                <sg_location type="EVERYWHERE" num="10" sg_link_name="L_UP"/>
                 <!-- Instantiate 10 'L_DOWN' sg_links per switchblock location everywhere on the device -->
-                <sg_location type="EVERYWHERE" num="10" sg_link="L_DOWN"/>
+                <sg_location type="EVERYWHERE" num="10" sg_link_name="L_DOWN"/>
             </sg_pattern>
 
             <sg_pattern name="interposer_conn_sg" type="bidir">
@@ -3428,7 +3431,8 @@ An example is shown below:
 
     :req_param mux: Name of the multiplexer used to gather connections
 
-    :req_param seg_type: Name of the segment used to connect the gather and scatter locations (i.e. the type of the scatter-gather node)
+    :opt_param seg_type: Name of the segment used to connect the gather and scatter locations (i.e. the type of the scatter-gather node).
+        Required if any offset is non-zero; not allowed if all offsets are zero (see :ref:`local_scatter_gather_patterns`).
 
     :opt_param x_offset: Offset of the scatter relative to the gather in the x-axis
 
@@ -3437,14 +3441,15 @@ An example is shown below:
     :opt_param z_offset: Offset of the scatter relative to the gather in the z-axis
 
     .. note:: Only one of the offset fields for the sg_link tag should be set. The magnitude of the offset will generally be chosen by the architecture file creator to match the length of the sg_link segment type.
+        Alternatively, all offsets may be zero, which makes the pattern local (see :ref:`local_scatter_gather_patterns`).
 
 .. arch:tag:: <sg_location type="string" num="expr" sg_link_name="string">
 
     Instantiates the scatter-gather pattern with the specified sg_link.
 
-    :req_param num: Number of scatter-gather instances per matching location (e.g. per switch block). May be an integer or a formula; the variable ``W`` denotes the routing channel width when the expression is evaluated.
-    
-    :req_param sg_link_name: Name of the ``sg_link`` used in the instantiation
+    :req_param num: Number of scatter-gather instances per matching location (e.g. per switch block). May be an integer or a formula; the variable ``W`` denotes the routing channel width when the expression is evaluated. It must not be negative.
+
+    :req_param sg_link_name: Name of the ``sg_link`` used in the instantiation. It must be the name of one of the ``<sg_link>`` tags of the pattern.
 
     :req_param type: Can be one of the following strings:
         * ``EVERYWHERE`` – at each switch block of the FPGA
@@ -3454,6 +3459,116 @@ An example is shown below:
         * ``CORE`` – everywhere but the perimeter
     Sets the location on the FPGA where the connections described by this scatter-gather pattern be instantiated.
 
+    The ``tile``, ``distribution``, ``width_offset`` and ``height_offset`` attributes are only allowed in local patterns (see :ref:`local_scatter_gather_patterns`).
+
+.. _local_scatter_gather_patterns:
+
+Local Scatter-Gather Patterns
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A scatter-gather pattern whose ``<sg_link>`` offsets are all zero is a *local* pattern.
+Instead of a wire between two switch blocks, each instance of a local pattern is a routing multiplexer inside a tile: an RR node of type ``MUX`` whose inputs and output are at the same grid location.
+Local muxes can gather from routing wires, from output pins of the tile and from other local muxes, and can scatter to routing wires and to input pins of the tile.
+They can therefore model hierarchical routing muxes, such as muxes that feed wire drivers and the input pins of a logic block and that are themselves fed by other muxes of the same kind.
+
+A local mux adds no routing track and does not change the channel width.
+An edge from a local mux to a wire adds one input to the mux that already drives that wire.
+Local muxes add to the connections made by switch blocks and ``Fc``; they do not replace them.
+
+An example is shown below:
+
+    .. code-block:: xml
+
+        <scatter_gather_list>
+            <!-- Level-1 local muxes: gather from wires and block outputs, drive wires and block inputs -->
+            <sg_pattern name="r0_l1" type="unidir">
+                <gather>
+                    <wireconn num_conns="4" from_type="H2,H10" from_switchpoint="0,1" side="lr"/>
+                    <pinconn num_conns="2" from_pin="lab.O"/>
+                </gather>
+                <scatter>
+                    <wireconn num_conns="3" to_type="H2,V4" to_switchpoint="0" side="lrtb"/>
+                    <pinconn num_conns="2" to_pin="lab.I" switch_override="lab_line_mux"/>
+                </scatter>
+                <sg_link_list>
+                    <sg_link name="local" mux="r0_mux"/>
+                </sg_link_list>
+                <sg_location type="EVERYWHERE" tile="lab" num="32" sg_link_name="local"/>
+            </sg_pattern>
+
+            <!-- Level-2 local muxes: gather from level-1 muxes, from other level-2 muxes and from wires -->
+            <sg_pattern name="r0_l2" type="unidir">
+                <gather>
+                    <sgconn num_conns="3" from_sg="r0_l1"/>
+                    <sgconn num_conns="1" from_sg="r0_l2"/>
+                    <wireconn num_conns="2" from_type="H10" from_switchpoint="0" side="lr"/>
+                </gather>
+                <scatter>
+                    <wireconn num_conns="2" to_type="H10,V4" to_switchpoint="0" side="lrtb"/>
+                </scatter>
+                <sg_link_list>
+                    <sg_link name="local" mux="r0_mux"/>
+                </sg_link_list>
+                <sg_location type="EVERYWHERE" tile="lab" num="8" sg_link_name="local"/>
+            </sg_pattern>
+        </scatter_gather_list>
+
+A local pattern differs from other patterns as follows:
+
+* Its type must be ``unidir``, and all of its ``<sg_link>`` tags must have zero offsets. A ``<sg_link>`` of a local pattern must set ``mux`` (the switch of the edges into the local mux) and must not set ``seg_type``.
+* ``<gather>`` contains one or more ``<wireconn>``, ``<pinconn>`` and ``<sgconn>`` tags, and ``<scatter>`` contains one or more ``<wireconn>`` and ``<pinconn>`` tags. Each tag adds ``num_conns`` connections to each local mux, so a local mux's fan-in is the sum over the tags of its ``<gather>``.
+* ``<wireconn>`` selects wires at the switch block of the mux's grid location with the same attributes as in the non-local patterns (types, switchpoints and sides). It also accepts the ``switch_override`` attribute.
+* The ``num_conns`` of its ``<wireconn>``, ``<pinconn>`` and ``<sgconn>`` tags is an integer or a formula in ``W`` (the channel width). The ``from`` and ``to`` variables of non-local patterns are not defined, and using them is an error.
+* Each ``<sg_location>`` must set ``tile``.
+
+.. arch:tag:: <pinconn num_conns="expr" from_pin="string" to_pin="string" switch_override="string"/>
+
+    Connects local muxes to pins of the tile they are in. Only allowed in local patterns.
+
+    :req_param num_conns: Number of pins each local mux connects to. May be an integer or a formula in ``W``. Capped to the number of pins.
+
+    :opt_param from_pin: In ``<gather>`` (required there): the output pins that drive the local muxes, as ``tile.port`` or ``tile.port[msb:lsb]``.
+
+    :opt_param to_pin: In ``<scatter>`` (required there): the input pins driven by the local muxes, in the same form.
+
+    :opt_param switch_override: Name of the switch used for the edges. Required in ``<scatter>``. In ``<gather>``, the default is the ``mux`` of the ``<sg_link>``.
+
+    The tile must be the ``tile`` of at least one ``<sg_location>`` of the pattern.
+    If the tile has several sub tiles, or a sub tile with a capacity larger than one, the pins of the first sub tile instance with the port are used.
+
+.. arch:tag:: <sgconn num_conns="expr" from_sg="string" switch_override="string"/>
+
+    Connects local muxes of another local pattern (or of the same pattern) at the same grid location to the local muxes of this pattern. Only allowed in the ``<gather>`` of a local pattern.
+
+    :req_param num_conns: Number of local muxes of ``from_sg`` that drive each local mux of this pattern. May be an integer or a formula in ``W``.
+
+    :req_param from_sg: Name of a local pattern. May be the name of this pattern; a local mux is never connected to itself.
+
+    :opt_param switch_override: Name of the switch used for the edges. The default is the ``mux`` of the ``<sg_link>``.
+
+.. arch:tag:: <sg_location type="string" tile="string" num="expr" sg_link_name="string" distribution="{rotate|shuffle|replicate}" width_offset="int" height_offset="int"/>
+
+    The ``<sg_location>`` tag of a local pattern. ``type``, ``num`` and ``sg_link_name`` are as above.
+
+    :req_param tile: Name of a physical tile type. ``num`` local muxes are created at each matching grid location covered by a tile of this type.
+
+    :opt_param distribution: How the local muxes created at a location share the candidates (wires, pins or local muxes) of each ``<gather>`` and ``<scatter>`` tag:
+
+        * ``rotate`` (default): consecutive local muxes take consecutive groups of ``num_conns`` candidates, wrapping around at the end. When there are enough local muxes, every candidate is used and use counts differ by at most one.
+        * ``shuffle``: each local mux takes ``num_conns`` candidates chosen at random, independently of the other local muxes.
+        * ``replicate``: every local mux takes the same ``num_conns`` candidates (as in non-local scatter gather). Not allowed if the pattern gathers from itself.
+
+    In a tile larger than one grid location, the local muxes at all of its locations share the tile's pins as if they were at one location: with ``rotate``, the muxes at a location continue with the pins after those of the muxes at the previous locations of the tile (row by row from the tile's root), and with ``shuffle``, their random choices continue from those of the previous locations.
+    Every tile of the same type connects its local muxes to the same pins.
+
+    **Default:** ``rotate``
+
+    :opt_param width_offset: For tiles wider than one grid location: only create local muxes at grid locations at this horizontal offset from the tile's root. **Default:** every location the tile covers.
+
+    :opt_param height_offset: As ``width_offset``, for the vertical offset.
+
+    The candidates of each tag are put in a random order before they are shared. The random choices depend only on the pattern, the ``<sg_location>``, the tag and the tile type, not on the grid location.
+    So tiles of the same type make the same choices, except where they have different candidates (e.g. at the edge of the device, where some channels are missing).
 
 .. _arch_metadata:
 

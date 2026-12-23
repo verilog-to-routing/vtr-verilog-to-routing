@@ -20,7 +20,13 @@ void add_rr_graph_C_from_switches() {
      *    wiring (CHANX and CHANY) segments; and                                *
      * 3) The input capacitance of the input connection block (or buffers       *
      *    separating tracks from the input connection block, if enabled by      *
-     *    INCLUDE_TRACK_BUFFERS)                                    	    */
+     *    INCLUDE_TRACK_BUFFERS)                                    	    *
+     * 4) The input capacitance of the switches into MUX nodes (VIB and local   *
+     *    scatter-gather muxes). Each MUX input is a separate load on the wire, *
+     *    so it is added once per edge, like a connection block input.          *
+     *                                                                          *
+     * MUX nodes themselves keep C = 0, like IPINs: they have no metal, and     *
+     * their delay is modeled by the Tdel of the switches driving them.         */
 
     int switch_index, maxlen;
     size_t to_node;
@@ -113,6 +119,9 @@ void add_rr_graph_C_from_switches() {
                         /* No track buffer. Simply add the capacitance onto the wire */
                         rr_node_C[inode] += ipin_c;
                     }
+                } else if (to_rr_type == e_rr_type::MUX) {
+                    // Each MUX input loads the wire, however many MUX nodes tap it at a location
+                    rr_node_C[inode] += rr_graph.rr_switch_inf(RRSwitchId(switch_index)).Cin;
                 }
             } /* End loop over all edges of a node. */
 

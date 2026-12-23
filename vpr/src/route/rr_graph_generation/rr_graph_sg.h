@@ -99,6 +99,10 @@ void add_edges_opin_chanz_per_block(const RRGraphView& rr_graph,
  * gather and scatter wires. The edges are stored in `non_3d_sg_rr_edges_to_create`
  * for deferred creation.
  *
+ * A local link (chan_type == MUX) becomes a MUX node at its location, with edges
+ * from its gather candidates (wires, output pins, other local muxes) and to its
+ * scatter candidates (wires, input pins).
+ *
  * @param rr_graph_builder     Reference to the RR graph builder.
  * @param sg_links             List of scatter–gather bottleneck links.
  * @param sg_node_indices      RR node IDs and track numbers for SG links.
