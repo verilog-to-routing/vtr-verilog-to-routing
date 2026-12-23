@@ -331,6 +331,7 @@ bool try_pack(const t_packer_opts& packer_opts,
                                        packer_opts.cluster_router_lookahead,
                                        arch.models,
                                        device_ctx.logical_block_types,
+                                       arch.directs,
                                        packer_opts.pack_verbosity);
     // Construct the APPack Context.
     APPackContext appack_ctx(flat_placement_info,

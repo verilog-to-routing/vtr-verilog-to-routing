@@ -21,6 +21,7 @@
 #include "atom_netlist.h"
 #include "cluster_placement.h"
 #include "cluster_router.h"
+#include "direct_connection_legality.h"
 #include "globals.h"
 #include "lb_type_rr_graph_builder.h"
 #include "logic_types.h"
@@ -1315,7 +1316,7 @@ ClusterLegalizer::start_new_cluster(PackMoleculeId molecule_id,
                                     int cluster_mode) {
     // Begin a new packing signature in the PST.
     if (packing_signature_tree_) {
-        packing_signature_tree_->start_packing_signature(cluster_type);
+        packing_signature_tree_->start_packing_signature(cluster_type, lb_type_rr_graphs_[cluster_type->index]);
     }
 
     // Safety asserts to ensure the API is being called with valid arguments.
@@ -1537,8 +1538,9 @@ ClusterLegalizer::ClusterLegalizer(const AtomNetlist& atom_netlist,
                                    e_cluster_router_lookahead cluster_router_lookahead,
                                    const LogicalModels& models,
                                    const std::vector<t_logical_block_type>& logical_block_types,
+                                   const std::vector<t_direct_inf>& directs,
                                    int log_verbosity)
-    : lb_type_rr_graphs_(alloc_and_load_all_lb_type_rr_graph())
+    : lb_type_rr_graphs_(alloc_and_load_all_lb_type_rr_graph(DirectConnectionLegality(directs, g_vpr_ctx.device())))
     , prepacker_(prepacker) {
     // Only check the relative macro rules when the design has relative macros.
     if (relative_macros.get_num_macros() != 0)

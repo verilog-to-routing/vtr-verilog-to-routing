@@ -3,8 +3,8 @@
  * @brief Builds the routing resource graph that represents the interconnect within a logic block type.
  *
  * Each pb_graph_pin is a node in this graph and is indexed by the pin_count_in_cluster of the pb_graph pin.
- * External nets that drive into the logic block come from one source indexed by the total number of pins.
- * External nets that the logic block drives end at one sink indexed by the total number of pins + 1.
+ * External nets that drive into the logic block come from the external sources, which follow the pins.
+ * External nets that the logic block drives end at one sink that follows the external sources.
  * Each primitive input pin drives a sink. Since the input pin has its own node, the sink it drives
  * needs a different index, so sinks are appended after the external nodes.
  * Each primitive output pin is a source.
@@ -17,11 +17,16 @@
 
 #include <algorithm>
 #include <limits>
+#include <set>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
 #include "vtr_assert.h"
+#include "direct_connection_legality.h"
 #include "physical_types.h"
+#include "physical_types_util.h"
 #include "globals.h"
 #include "echo_files.h"
 #include "lb_type_rr_graph_builder.h"
@@ -39,13 +44,187 @@ static float get_cost_of_pb_edge(const t_pb_graph_edge* /*edge*/) {
     return DEFAULT_EDGE_COST;
 }
 
-std::vector<LbTypeRRGraph> alloc_and_load_all_lb_type_rr_graph() {
+/// @brief Returns two flags per top level pin of lb_type, indexed by node id. The first is true for a pin
+///        with a non-zero Fc and the second for a global pin, in any tile the type can be placed in.
+///        Fc decides which pins general routing reaches. A pin with Fc = 0 is assumed to be reachable
+///        only through a <direct> or a global network.
+static std::pair<vtr::vector<LbRRNodeId, bool>, vtr::vector<LbRRNodeId, bool>>
+find_wired_and_global_top_level_pins(const t_logical_block_type& lb_type) {
+    int num_top_level_pins = lb_type.pb_type->num_pins;
+    vtr::vector<LbRRNodeId, bool> has_wires(num_top_level_pins, false);
+    vtr::vector<LbRRNodeId, bool> is_global(num_top_level_pins, false);
+
+    for (t_physical_tile_type_ptr tile : lb_type.equivalent_tiles) {
+        // Find the tile pins with a non-zero Fc to any segment type.
+        std::vector<bool> tile_pin_has_wires(tile->num_pins, false);
+        for (const t_fc_specification& fc_spec : tile->fc_specs) {
+            if (fc_spec.fc_value <= 0) {
+                continue;
+            }
+            for (int pin : fc_spec.pins) {
+                tile_pin_has_wires[pin] = true;
+            }
+        }
+
+        for (LbRRNodeId pin : has_wires.keys()) {
+            int physical_pin = get_physical_pin(tile, &lb_type, size_t(pin));
+            has_wires[pin] = has_wires[pin] || tile_pin_has_wires[physical_pin];
+            is_global[pin] = is_global[pin] || tile->is_pin_global[physical_pin];
+        }
+    }
+
+    return {has_wires, is_global};
+}
+
+/// @brief Returns the model ports of the primitive output pins from which a net can get to
+///        one of the targets inside the block.
+static std::vector<const t_model_ports*> find_model_ports_that_reach(const t_logical_block_type& lb_type,
+                                                                     const std::vector<const t_pb_graph_pin*>& targets) {
+    // Walk the pb graph edges backwards from the targets.
+    std::vector<bool> reaches_target(lb_type.pb_graph_head->total_pb_pins, false);
+    std::vector<const t_pb_graph_pin*> to_visit = targets;
+    while (!to_visit.empty()) {
+        const t_pb_graph_pin* pin = to_visit.back();
+        to_visit.pop_back();
+        if (reaches_target[pin->pin_count_in_cluster]) {
+            continue;
+        }
+        reaches_target[pin->pin_count_in_cluster] = true;
+
+        for (int iedge = 0; iedge < pin->num_input_edges; iedge++) {
+            to_visit.push_back(pin->input_edges[iedge]->input_pin());
+        }
+    }
+
+    std::vector<const t_model_ports*> model_ports;
+    for (const t_pb_graph_pin* pin : lb_type.pb_graph_pins()) {
+        if (reaches_target[pin->pin_count_in_cluster] && pin->is_primitive_pin() && pin->port->type == OUT_PORT) {
+            VTR_ASSERT(pin->port->model_port != nullptr);
+            model_ports.push_back(pin->port->model_port);
+        }
+    }
+    return model_ports;
+}
+
+/// @brief Finds the top level pins through which a net from outside can enter the blocks of each type.
+///        Drivers are told apart by their model port. A model port is taken to reach every top level
+///        output pin that any primitive pin implementing it can reach, in any block type.
+///        This is exact only if a model port has one way out of its block. Otherwise a net may enter
+///        through a pin that the output pin used in the driver's cluster cannot reach. Such a packing fails.
+static std::vector<t_lb_ext_entry_pins> find_ext_entry_pins(const std::vector<t_logical_block_type>& logical_block_types,
+                                                            const DirectConnectionLegality& direct_legality) {
+    size_t num_types = logical_block_types.size();
+    std::vector<t_lb_ext_entry_pins> ext_entry_pins(num_types);
+
+    // Whether each top level pin is global and whether general routing reaches it.
+    // [0..num_types-1][0..num_top_level_pins-1]
+    std::vector<vtr::vector<LbRRNodeId, bool>> is_global_pin(num_types);
+    std::vector<vtr::vector<LbRRNodeId, bool>> is_general_routing_pin(num_types);
+
+    // Model ports that can leave a block through a top level output pin with Fc_out > 0.
+    std::unordered_set<const t_model_ports*> general_routing_drivers;
+
+    // Model ports that can leave a block through the source pin of a <direct>, in the order found,
+    // and the (type index, top level input pin) pairs each of them reaches over a <direct>.
+    std::vector<const t_model_ports*> direct_drivers;
+    std::unordered_map<const t_model_ports*, std::set<std::pair<int, int>>> direct_sinks_of_driver;
+
+    for (const t_logical_block_type& lb_type : logical_block_types) {
+        const t_pb_graph_node* pb_graph_head = lb_type.pb_graph_head;
+
+        // The empty type has no pb graph.
+        if (pb_graph_head == nullptr) {
+            continue;
+        }
+
+        // Collect the top level input pins and then the top level clock pins.
+        std::vector<LbRRNodeId>& all_pins = ext_entry_pins[lb_type.index].all_pins;
+        for (const std::vector<std::span<t_pb_graph_pin>>* ports : {&pb_graph_head->pins_by_input_port, &pb_graph_head->pins_by_clock_port}) {
+            for (std::span<t_pb_graph_pin> port : *ports) {
+                for (const t_pb_graph_pin& pin : port) {
+                    all_pins.push_back(LbRRNodeId(pin.pin_count_in_cluster));
+                }
+            }
+        }
+
+        auto [has_wires, is_global] = find_wired_and_global_top_level_pins(lb_type);
+        is_global_pin[lb_type.index] = is_global;
+        is_general_routing_pin[lb_type.index] = is_global;
+        for (LbRRNodeId pin : all_pins) {
+            if (has_wires[pin]) {
+                is_general_routing_pin[lb_type.index][pin] = true;
+            }
+            if (is_general_routing_pin[lb_type.index][pin]) {
+                ext_entry_pins[lb_type.index].general_routing_pins.push_back(pin);
+            }
+        }
+
+        // Split the top level output pins into those with wires and those that are the source of a <direct>.
+        std::vector<const t_pb_graph_pin*> wired_outputs;
+        std::vector<const t_pb_graph_pin*> direct_outputs;
+        for (std::span<t_pb_graph_pin> port : pb_graph_head->pins_by_output_port) {
+            for (const t_pb_graph_pin& pin : port) {
+                if (has_wires[LbRRNodeId(pin.pin_count_in_cluster)]) {
+                    wired_outputs.push_back(&pin);
+                }
+                if (!direct_legality.direct_sinks(&lb_type, pin.pin_count_in_cluster).empty()) {
+                    direct_outputs.push_back(&pin);
+                }
+            }
+        }
+
+        // Record the model ports with a path to an output pin that has wires.
+        for (const t_model_ports* model_port : find_model_ports_that_reach(lb_type, wired_outputs)) {
+            general_routing_drivers.insert(model_port);
+        }
+
+        // Record the <direct> sinks of the model ports with a path to the source pin of a <direct>.
+        for (const t_pb_graph_pin* direct_output : direct_outputs) {
+            const std::set<std::pair<int, int>>& direct_sinks = direct_legality.direct_sinks(&lb_type, direct_output->pin_count_in_cluster);
+            for (const t_model_ports* model_port : find_model_ports_that_reach(lb_type, {direct_output})) {
+                auto [sinks_it, is_new_driver] = direct_sinks_of_driver.try_emplace(model_port);
+                if (is_new_driver) {
+                    direct_drivers.push_back(model_port);
+                }
+                sinks_it->second.insert(direct_sinks.begin(), direct_sinks.end());
+            }
+        }
+    }
+
+    // The nets of a model port that can use a <direct> may enter through the sinks of that <direct>,
+    // on top of the pins general routing reaches if the model port can use general routing too.
+    for (const t_model_ports* model_port : direct_drivers) {
+        std::vector<vtr::vector<LbRRNodeId, bool>> is_entry_pin = general_routing_drivers.contains(model_port)
+                                                                      ? is_general_routing_pin
+                                                                      : is_global_pin;
+        for (const auto& [to_type_index, to_pin] : direct_sinks_of_driver[model_port]) {
+            is_entry_pin[to_type_index][LbRRNodeId(to_pin)] = true;
+        }
+
+        for (size_t itype = 0; itype < num_types; itype++) {
+            std::vector<LbRRNodeId> entry_pins;
+            for (LbRRNodeId pin : ext_entry_pins[itype].all_pins) {
+                if (is_entry_pin[itype][pin]) {
+                    entry_pins.push_back(pin);
+                }
+            }
+            ext_entry_pins[itype].direct_driver_pins.emplace_back(model_port, std::move(entry_pins));
+        }
+    }
+
+    return ext_entry_pins;
+}
+
+std::vector<LbTypeRRGraph> alloc_and_load_all_lb_type_rr_graph(const DirectConnectionLegality& direct_legality) {
     const DeviceContext& device_ctx = g_vpr_ctx.device();
+
+    // The entry pins of a type depend on the other types, so they are found for all types first.
+    std::vector<t_lb_ext_entry_pins> ext_entry_pins = find_ext_entry_pins(device_ctx.logical_block_types, direct_legality);
 
     std::vector<LbTypeRRGraph> lb_type_rr_graphs(device_ctx.logical_block_types.size());
     for (const t_logical_block_type& type : device_ctx.logical_block_types) {
         if (&type != device_ctx.EMPTY_LOGICAL_BLOCK_TYPE) {
-            lb_type_rr_graphs[type.index] = LbTypeRRGraphBuilder::build(type);
+            lb_type_rr_graphs[type.index] = LbTypeRRGraphBuilder::build(type, ext_entry_pins[type.index]);
         }
     }
 
@@ -56,21 +235,37 @@ std::vector<LbTypeRRGraph> alloc_and_load_all_lb_type_rr_graph() {
     return lb_type_rr_graphs;
 }
 
-LbTypeRRGraph LbTypeRRGraphBuilder::build(const t_logical_block_type& lb_type) {
+LbTypeRRGraph LbTypeRRGraphBuilder::build(const t_logical_block_type& lb_type, const t_lb_ext_entry_pins& ext_entry_pins) {
     LbTypeRRGraphBuilder builder;
-    builder.build_graph_(lb_type);
+    builder.build_graph_(lb_type, ext_entry_pins);
     return std::move(builder.graph_);
 }
 
-void LbTypeRRGraphBuilder::build_graph_(const t_logical_block_type& lb_type) {
+void LbTypeRRGraphBuilder::build_graph_(const t_logical_block_type& lb_type, const t_lb_ext_entry_pins& ext_entry_pins) {
     const t_pb_type* pb_type = lb_type.pb_type;
     const t_pb_graph_node* pb_graph_head = lb_type.pb_graph_head;
     int total_pb_pins = pb_graph_head->total_pb_pins;
 
-    // Nodes [0, total_pb_pins) are the pb graph pins and the external nodes follow.
+    // Nodes [0, total_pb_pins) are the pb graph pins and the external sources follow.
+    // Nets with the same list of entry pins share one external source.
+    std::vector<std::vector<LbRRNodeId>> ext_source_pins;
+    auto find_or_add_ext_source = [&](const std::vector<LbRRNodeId>& entry_pins) {
+        auto source_it = std::ranges::find(ext_source_pins, entry_pins);
+        size_t source_index = source_it - ext_source_pins.begin();
+        if (source_it == ext_source_pins.end()) {
+            ext_source_pins.push_back(entry_pins);
+        }
+        return LbRRNodeId(total_pb_pins + source_index);
+    };
+    graph_.any_pin_ext_source_node_ = find_or_add_ext_source(ext_entry_pins.all_pins);
+    graph_.general_routing_ext_source_node_ = find_or_add_ext_source(ext_entry_pins.general_routing_pins);
+    for (const auto& [model_port, entry_pins] : ext_entry_pins.direct_driver_pins) {
+        graph_.direct_driver_ext_source_nodes_[model_port] = find_or_add_ext_source(entry_pins);
+    }
+
+    // The other external nodes follow the external sources.
     // The sinks of primitive pins are appended as they are found.
-    int num_nodes = total_pb_pins;
-    graph_.ext_source_node_ = LbRRNodeId(num_nodes++);
+    int num_nodes = total_pb_pins + ext_source_pins.size();
     graph_.ext_sink_node_ = LbRRNodeId(num_nodes++);
     graph_.ext_interconnect_node_ = LbRRNodeId(num_nodes++);
 
@@ -78,13 +273,16 @@ void LbTypeRRGraphBuilder::build_graph_(const t_logical_block_type& lb_type) {
     graph_.types_.resize(num_nodes, e_lb_rr_type::NUM_TYPES);
     graph_.pb_graph_pins_.resize(num_nodes, nullptr);
 
-    // The external source drives every top level input and clock pin.
-    int num_top_level_input_pins = pb_type->num_input_pins + pb_type->num_clock_pins;
-    begin_node_(graph_.ext_source_node_, e_lb_rr_type::SOURCE, num_top_level_input_pins, 1, nullptr);
-    begin_mode_();
-    add_edges_to_top_level_input_pins_(pb_graph_head, DEFAULT_EDGE_COST);
-    end_node_();
-    VTR_ASSERT(graph_.num_fanout(graph_.ext_source_node_, 0) == size_t(num_top_level_input_pins));
+    // Each external source drives its entry pins.
+    for (size_t source_index = 0; source_index < ext_source_pins.size(); source_index++) {
+        begin_node_(LbRRNodeId(total_pb_pins + source_index), e_lb_rr_type::SOURCE, ext_source_pins[source_index].size(), 1, nullptr);
+        begin_mode_();
+        add_edges_(ext_source_pins[source_index], DEFAULT_EDGE_COST);
+        end_node_();
+    }
+
+    // The first external source drives every top level input and clock pin.
+    VTR_ASSERT(graph_.num_fanout(graph_.any_pin_ext_source_node_, 0) == size_t(pb_type->num_input_pins + pb_type->num_clock_pins));
 
     // The external sink is driven by every top level output pin and has no edges.
     begin_node_(graph_.ext_sink_node_, e_lb_rr_type::SINK, pb_type->num_output_pins, 1, nullptr);
@@ -92,13 +290,13 @@ void LbTypeRRGraphBuilder::build_graph_(const t_logical_block_type& lb_type) {
     end_node_();
 
     // The external interconnect node is driven by every top level output pin.
-    // It leads to the external sink and, at a high cost, back to every top level
-    // input and clock pin, so feedback through the external interconnect is
-    // used only when nothing else routes.
+    // It leads to the external sink and, at a high cost, back to the top level
+    // input and clock pins general routing reaches, so feedback through the
+    // external interconnect is used only when nothing else routes.
     begin_node_(graph_.ext_interconnect_node_, e_lb_rr_type::INTERMEDIATE, pb_type->num_output_pins, 1, nullptr);
     begin_mode_();
     add_edge_(graph_.ext_sink_node_, DEFAULT_EDGE_COST);
-    add_edges_to_top_level_input_pins_(pb_graph_head, EXT_FEEDBACK_EDGE_COST);
+    add_edges_(ext_entry_pins.general_routing_pins, EXT_FEEDBACK_EDGE_COST);
     end_node_();
 
     build_nodes_and_edges_in_subtree_(pb_graph_head);
@@ -204,17 +402,9 @@ LbRRNodeId LbTypeRRGraphBuilder::add_sink_(int capacity) {
     return sink_index;
 }
 
-void LbTypeRRGraphBuilder::add_edges_to_top_level_input_pins_(const t_pb_graph_node* pb_graph_head, float cost) {
-    for (int iport = 0; iport < pb_graph_head->num_input_ports; iport++) {
-        for (int ipin = 0; ipin < pb_graph_head->num_input_pins[iport]; ipin++) {
-            add_edge_(LbRRNodeId(pb_graph_head->pins_by_input_port[iport][ipin].pin_count_in_cluster), cost);
-        }
-    }
-
-    for (int iport = 0; iport < pb_graph_head->num_clock_ports; iport++) {
-        for (int ipin = 0; ipin < pb_graph_head->num_clock_pins[iport]; ipin++) {
-            add_edge_(LbRRNodeId(pb_graph_head->pins_by_clock_port[iport][ipin].pin_count_in_cluster), cost);
-        }
+void LbTypeRRGraphBuilder::add_edges_(const std::vector<LbRRNodeId>& to_nodes, float cost) {
+    for (LbRRNodeId to_node : to_nodes) {
+        add_edge_(to_node, cost);
     }
 }
 
