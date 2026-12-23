@@ -277,8 +277,10 @@ TEST_CASE("sb_wire_filter_errors", "[vpr][sb_wire_filter]") {
                    ContainsSubstring("from_mask"));
     }
     SECTION("Scatter-gather wireconn") {
-        const std::string scatter_gather_list = "<scatter_gather_list><sg_pattern name=\"sg\" type=\"unidir\"><gather>"
-                                                "<wireconn num_conns=\"1\" from_order=\"fixed\" side=\"l\">"
+        // The <sg_link_list> is parsed before <gather>, so it must be valid for the filter error to be reached
+        const std::string scatter_gather_list = "<scatter_gather_list><sg_pattern name=\"sg\" type=\"unidir\">"
+                                                "<sg_link_list><sg_link name=\"link\" x_offset=\"1\" seg_type=\"L4\"/></sg_link_list>"
+                                                "<gather><wireconn num_conns=\"1\" from_order=\"fixed\" side=\"l\">"
                                                 + wire_set_tag("from", "filter=\"1\"") + "</wireconn></gather></sg_pattern></scatter_gather_list>";
         CHECK_THAT(arch_error_message(inline_wireconn("num_conns=\"from\""), scatter_gather_list),
                    ContainsSubstring("filter is not supported in scatter-gather patterns"));
