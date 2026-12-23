@@ -902,6 +902,7 @@ static void dijkstra_flood_to_wires(int itile,
 
             // Record where the direct connection lands, since its cost only applies to targets at that offset
             if (curr_rr_type == e_rr_type::SINK) {
+                VTR_ASSERT_SAFE(src_opin_delays[root_layer_num][itile][ptc][curr_layer_num].contains(seg_index));
                 auto [delta_x, delta_y] = util::get_xy_deltas(node, curr.node);
                 src_opin_delays[root_layer_num][itile][ptc][curr_layer_num][seg_index].direct_offsets.emplace(std::abs(delta_x), std::abs(delta_y));
             }
