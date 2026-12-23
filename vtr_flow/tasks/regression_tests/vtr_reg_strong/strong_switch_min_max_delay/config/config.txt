@@ -4,7 +4,8 @@
 
 # Checks that the minimum delays of routing switches (<Tdel min="..." max="..."/>) and of the
 # interconnect inside complex blocks (<delay_constant min="..." max="..."/>) are used by the final
-# hold timing analysis, and by nothing else, both with and without flat routing.
+# hold timing analysis and by nothing else, both with and without flat routing. This also holds
+# with --router_hold_analysis on, which must not change the routing or the setup timing.
 #
 # reg_test_archs/k6_frac_N10_mem32K_40nm_switch_min_max_delay.xml is timing/k6_frac_N10_mem32K_40nm.xml with the
 # switch and interconnect minimum delays set to half of the maximum delays. Compared to
@@ -37,3 +38,5 @@ pass_requirements_file=pass_requirements_switch_min_max_delay.txt
 script_params_common = -track_memory_usage --route_chan_width 100 --timing_report_detail detailed
 script_params_list_add =
 script_params_list_add = --flat_routing on
+script_params_list_add = --router_hold_analysis on
+script_params_list_add = --flat_routing on --router_hold_analysis on

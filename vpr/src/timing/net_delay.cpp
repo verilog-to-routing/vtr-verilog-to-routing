@@ -41,9 +41,7 @@ static void load_one_net_delay(const RoutingNetlist& net_list,
 static RouteTree make_route_tree_with_timing(const RouteTree& tree, DelayType delay_type);
 
 #ifdef VTR_ASSERT_SAFE_ENABLED
-static void check_net_min_max_delays(const RoutingNetlist& net_list,
-                                     const NetPinsMatrix<float>& net_delay_min,
-                                     const NetPinsMatrix<float>& net_delay_max);
+static void check_net_min_max_delays(const RoutingNetlist& net_list, const t_net_delays& net_delays);
 #endif
 
 static void load_one_net_delay_recurr(const RouteTreeNode& node, RoutingNetId net_id);
@@ -70,26 +68,25 @@ void load_net_delay_from_routing(const RoutingNetlist& net_list, NetPinsMatrix<f
     }
 }
 
-void load_net_delay_from_routing(const RoutingNetlist& net_list,
-                                 NetPinsMatrix<float>& net_delay_min,
-                                 NetPinsMatrix<float>& net_delay_max) {
-    /* Same as above, but also loads the min delays into net_delay_min. */
+void load_net_delay_from_routing(const RoutingNetlist& net_list, t_net_delays& net_delays) {
+    // Same as above, but also loads the min delays
+    VTR_ASSERT(!net_delays.min.empty());
 
-    load_net_delay_from_routing(net_list, net_delay_max);
+    load_net_delay_from_routing(net_list, net_delays.max);
 
     for (auto net_id : net_list.nets()) {
         if (net_list.net_is_ignored(net_id)) {
-            load_one_constant_net_delay(net_list, net_delay_min, net_id, 0.);
+            load_one_constant_net_delay(net_list, net_delays.min, net_id, 0.);
         } else {
             // The route tree holds the max delays computed by the router, so the min delays
             // are loaded from a copy of it with its timing reloaded with the min delays.
             RouteTree min_tree = make_route_tree_with_timing(get_net_route_tree(net_id), DelayType::MIN);
-            load_one_net_delay(net_list, min_tree, net_delay_min, net_id);
+            load_one_net_delay(net_list, min_tree, net_delays.min, net_id);
         }
     }
 
 #ifdef VTR_ASSERT_SAFE_ENABLED
-    check_net_min_max_delays(net_list, net_delay_min, net_delay_max);
+    check_net_min_max_delays(net_list, net_delays);
 #endif
 }
 
@@ -143,9 +140,7 @@ static RouteTree make_route_tree_with_timing(const RouteTree& tree, DelayType de
 }
 
 #ifdef VTR_ASSERT_SAFE_ENABLED
-static void check_net_min_max_delays(const RoutingNetlist& net_list,
-                                     const NetPinsMatrix<float>& net_delay_min,
-                                     const NetPinsMatrix<float>& net_delay_max) {
+static void check_net_min_max_delays(const RoutingNetlist& net_list, const t_net_delays& net_delays) {
     /* Debug check of the min delays loaded from a copy of each route tree:     *
      * - reloading the max delays of a copy must give the router's max delays,  *
      *   which checks that reloading a copy gives the same delays as the router *
@@ -163,8 +158,8 @@ static void check_net_min_max_delays(const RoutingNetlist& net_list,
         load_one_net_delay(net_list, max_tree, reloaded_net_delay_max, net_id);
 
         for (unsigned int ipin = 1; ipin < net_list.net_pins(net_id).size(); ipin++) {
-            float delay_min = net_delay_min[net_id][ipin];
-            float delay_max = net_delay_max[net_id][ipin];
+            float delay_min = net_delays.min[net_id][ipin];
+            float delay_max = net_delays.max[net_id][ipin];
             float reloaded_delay_max = reloaded_net_delay_max[net_id][ipin];
 
             VTR_ASSERT_SAFE_MSG(vtr::isclose(reloaded_delay_max, delay_max, ERROR_TOL, 0.f),
