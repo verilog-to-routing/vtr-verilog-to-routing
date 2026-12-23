@@ -40,6 +40,7 @@
 #include <string>
 #include <sstream>
 #include <algorithm>
+#include <ranges>
 #include <unordered_set>
 #include <set>
 
@@ -431,6 +432,19 @@ static std::vector<t_segment_inf> process_segments(pugi::xml_node parent,
 
 static void process_switch_blocks(pugi::xml_node Parent, t_arch* arch, const pugiutil::loc_data& loc_data);
 static void process_cb_sb(pugi::xml_node node, std::vector<bool>& list, const pugiutil::loc_data& loc_data);
+
+/**
+ * @brief Loads the input and output connection block patterns of a segment from its <cb> tags.
+ *
+ * A single <cb> without the `pins` attribute sets both patterns. <cb pins="in"> and
+ * <cb pins="out"> each set one of them. A pattern which is not given is fully populated.
+ *
+ * @param segment_node The <segment> tag.
+ * @param segment      The segment to update. Its length and directionality must already be set.
+ * @param loc_data     Location data of the architecture file, for error messages.
+ */
+static void process_segment_cbs(pugi::xml_node segment_node, t_segment_inf& segment, const pugiutil::loc_data& loc_data);
+
 static void process_power(pugi::xml_node parent,
                           t_power_arch* power_arch,
                           const pugiutil::loc_data& loc_data);
@@ -4160,15 +4174,8 @@ static std::vector<t_segment_inf> process_segments(pugi::xml_node parent,
             segs[i].arch_opin_switch = switch_idx;
         }
 
-        /* Setup the CB list if they give one, otherwise use full */
-        segs[i].cb.resize(length);
-        for (int j = 0; j < length; ++j) {
-            segs[i].cb[j] = true;
-        }
-        sub_elem = get_single_child(node, "cb", loc_data, ReqOpt::OPTIONAL);
-        if (sub_elem) {
-            process_cb_sb(sub_elem, segs[i].cb, loc_data);
-        }
+        // Setup the input and output CB lists if they are given, otherwise use full
+        process_segment_cbs(node, segs[i], loc_data);
 
         /* Setup the SB list if they give one, otherwise use full */
         segs[i].sb.resize(length + 1);
@@ -4420,6 +4427,66 @@ static void process_switch_blocks(pugi::xml_node Parent, t_arch* arch, const pug
         arch->switchblocks.push_back(sb);
 
         node = node.next_sibling(node.name());
+    }
+}
+
+static void process_segment_cbs(pugi::xml_node segment_node, t_segment_inf& segment, const pugiutil::loc_data& loc_data) {
+    segment.cb_in.assign(segment.length, true);
+    segment.cb_out.assign(segment.length, true);
+
+    // The tags found so far, used to detect repeated or conflicting ones
+    bool found_shared = false;
+    bool found_in = false;
+    bool found_out = false;
+
+    for (pugi::xml_node cb_node : segment_node.children("cb")) {
+        expect_only_attributes(cb_node, {"type", "pins"}, loc_data);
+        const pugi::xml_attribute pins_attr = get_attribute(cb_node, "pins", loc_data, ReqOpt::OPTIONAL);
+        const std::string pins = pins_attr.as_string();
+
+        bool is_repeated = false;
+        if (!pins_attr) {
+            is_repeated = found_shared;
+            found_shared = true;
+            process_cb_sb(cb_node, segment.cb_in, loc_data);
+            segment.cb_out = segment.cb_in;
+        } else if (pins == "in") {
+            is_repeated = found_in;
+            found_in = true;
+            process_cb_sb(cb_node, segment.cb_in, loc_data);
+        } else if (pins == "out") {
+            is_repeated = found_out;
+            found_out = true;
+            process_cb_sb(cb_node, segment.cb_out, loc_data);
+            segment.has_separate_cb_out = true;
+
+            // If a separate output pattern is specified for a unidirectional segment, make sure all entries other
+            // than the first are 0 (i.e., unidirectional wires are only driven at their start).
+            const bool has_later_connection = std::ranges::count(segment.cb_out | std::views::drop(1), true) > 0;
+            if (segment.directionality == UNI_DIRECTIONAL && has_later_connection) {
+                archfpga_throw(loc_data.filename_c_str(), loc_data.line(cb_node),
+                               "The <cb pins=\"out\"> pattern of unidirectional segment '%s' can only have a 1 in its first entry: "
+                               "unidirectional wires are only driven at their start.\n",
+                               segment.name.c_str());
+            }
+        } else {
+            archfpga_throw(loc_data.filename_c_str(), loc_data.line(cb_node),
+                           "Invalid `pins` attribute '%s' in a <cb> of segment '%s'. It must be 'in' or 'out'.\n",
+                           pins.c_str(), segment.name.c_str());
+        }
+
+        if (is_repeated) {
+            archfpga_throw(loc_data.filename_c_str(), loc_data.line(cb_node),
+                           "Segment '%s' has more than one <cb> for the same pins.\n",
+                           segment.name.c_str());
+        }
+
+        if (found_shared && (found_in || found_out)) {
+            archfpga_throw(loc_data.filename_c_str(), loc_data.line(cb_node),
+                           "Segment '%s' has a <cb> without the `pins` attribute, which applies to all pins, "
+                           "together with a <cb> with the `pins` attribute.\n",
+                           segment.name.c_str());
+        }
     }
 }
 

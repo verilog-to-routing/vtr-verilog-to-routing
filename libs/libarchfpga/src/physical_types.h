@@ -1899,8 +1899,16 @@ struct t_segment_inf {
      */
     e_parallel_axis parallel_axis;
 
-    /// A vector of booleans indicating whether the segment can connect to a logic block.
-    std::vector<bool> cb;
+    /// Whether block input pins can connect to the segment at each position along it [0..length-1].
+    std::vector<bool> cb_in;
+
+    /// Whether block output pins can connect to the segment at each position along it [0..length-1].
+    /// Unidirectional segments are only driven at their start, so only entry 0 is used for them.
+    std::vector<bool> cb_out;
+
+    /// True if cb_out was given by its own <cb pins="out"> tag, instead of by a <cb> that is
+    /// shared with the input pins or by the default (full) pattern.
+    bool has_separate_cb_out = false;
 
     /// A vector of booleans indicating whether the segment can connect to a switch block.
     std::vector<bool> sb;
@@ -1956,7 +1964,9 @@ inline bool operator==(const t_segment_inf& a, const t_segment_inf& b) {
            && a.Cmetal == b.Cmetal
            && a.directionality == b.directionality
            && a.parallel_axis == b.parallel_axis
-           && a.cb == b.cb
+           && a.cb_in == b.cb_in
+           && a.cb_out == b.cb_out
+           && a.has_separate_cb_out == b.has_separate_cb_out
            && a.sb == b.sb;
 }
 
