@@ -43,6 +43,20 @@ class PostClusterDelayCalculator : public tatum::DelayCalculator {
                                const NetPinsMatrix<float>& net_delay_min,
                                const NetPinsMatrix<float>& net_delay_max);
 
+    /**
+     * @brief Builds a delay calculator which only has the max routing delays of the connections
+     *        of a routing netlist (used during routing without hold analysis).
+     *
+     * Min delays may only be requested for the ignored (unrouted) nets, whose delay is 0.
+     *
+     * @param net_list      The netlist used by routing. It must outlive the delay calculator.
+     * @param net_delay_max Max routing delay of each net connection, used for setup analysis.
+     */
+    PostClusterDelayCalculator(const AtomNetlist& netlist,
+                               const AtomLookup& netlist_lookup,
+                               const RoutingNetlist& net_list,
+                               const NetPinsMatrix<float>& net_delay_max);
+
     tatum::Time max_edge_delay(const tatum::TimingGraph& tg, tatum::EdgeId edge_id) const override;
     tatum::Time setup_time(const tatum::TimingGraph& tg, tatum::EdgeId edge_id) const override;
 
@@ -81,6 +95,9 @@ class PostClusterDelayCalculator : public tatum::DelayCalculator {
     /// @brief Returns the routing delay of a connection of an atom net (the routing is flat)
     float inter_cluster_delay(AtomNetId atom_net_id, const int driver_net_pin_index, const int sink_net_pin_index, DelayType delay_type) const;
 
+    /// @brief Returns the routing delay of a connection of the routing netlist.
+    float routing_net_delay(RoutingNetId net_id, int sink_net_pin_index, DelayType delay_type) const;
+
     tatum::Time get_cached_delay(tatum::EdgeId edge, DelayType delay_type) const;
     void set_cached_delay(tatum::EdgeId edge, DelayType delay_type, tatum::Time delay) const;
 
@@ -114,7 +131,8 @@ class PostClusterDelayCalculator : public tatum::DelayCalculator {
     const ClbNetPinsMatrix<float>* clb_net_delay_min_ = nullptr;
     const ClbNetPinsMatrix<float>* clb_net_delay_max_ = nullptr;
 
-    // The routing delays of the connections of the routing netlist (used if net_list_ is not nullptr)
+    // The routing delays of the connections of the routing netlist (used if net_list_ is not
+    // nullptr). net_delay_min_ is nullptr if only the max delays are known.
     const NetPinsMatrix<float>* net_delay_min_ = nullptr;
     const NetPinsMatrix<float>* net_delay_max_ = nullptr;
 

@@ -189,6 +189,35 @@ static inline float switch_Tdel(const t_rr_switch_inf& rr_switch, DelayType dela
     return (delay_type == DelayType::MAX) ? rr_switch.Tdel_max : rr_switch.Tdel_min;
 }
 
+/**
+ * @brief Returns the Tdel of a node: the Elmore delay from the net source to the node.
+ *
+ * Assumes the downstream connections are, on average, connected halfway along a wire
+ * segment's length. See discussion in net_delay.cpp if you want to change this.
+ *
+ * @param node     The node. Its C_downstream must be up to date.
+ * @param Tarrival The time at which the signal arrives at the input of the node.
+ * @param rr_graph The routing resource graph of the node.
+ */
+static inline float node_Tdel(const RouteTreeNode& node, float Tarrival, const RRGraphView& rr_graph) {
+    return Tarrival + 0.5 * node.C_downstream * rr_graph.node_R(node.inode);
+}
+
+/**
+ * @brief Returns the time at which the signal arrives at the input of a node.
+ *
+ * @param child       The node. Its C_downstream must be up to date.
+ * @param parent_Tdel The delay of the node's parent.
+ * @param delay_type  Whether to use the min or max intrinsic delay of the switch to the node.
+ * @param rr_graph    The routing resource graph of the node.
+ */
+static inline float child_Tarrival(const RouteTreeNode& child, float parent_Tdel, DelayType delay_type, const RRGraphView& rr_graph) {
+    const t_rr_switch_inf& rr_switch = rr_graph.rr_switch_inf(child.parent_switch);
+    float Tarrival = parent_Tdel + rr_switch.R * child.C_downstream;
+    Tarrival += switch_Tdel(rr_switch, delay_type); // Intrinsic switch delay
+    return Tarrival;
+}
+
 void RouteTree::reload_timing_unlocked(vtr::optional<RouteTreeNode&> from_node, DelayType delay_type) {
     auto& device_ctx = g_vpr_ctx.device();
     const auto& rr_graph = device_ctx.rr_graph;
@@ -208,13 +237,8 @@ void RouteTree::reload_timing_unlocked(vtr::optional<RouteTreeNode&> from_node, 
     float Tdel_start = 0;
 
     if (unbuffered_subtree_rt_root._parent) {
-        RouteTreeNode& subtree_parent_rt_node = *unbuffered_subtree_rt_root._parent;
-        Tdel_start = subtree_parent_rt_node.Tdel;
-        RRSwitchId iswitch = unbuffered_subtree_rt_root.parent_switch;
-        /* TODO Just a note (no action needed for this PR): In future, we need to consider APIs that returns
-         * the Tdel for a routing trace in RRGraphView.*/
-        Tdel_start += rr_graph.rr_switch_inf(iswitch).R * unbuffered_subtree_rt_root.C_downstream;
-        Tdel_start += switch_Tdel(rr_graph.rr_switch_inf(iswitch), delay_type);
+        const RouteTreeNode& subtree_parent_rt_node = *unbuffered_subtree_rt_root._parent;
+        Tdel_start = child_Tarrival(unbuffered_subtree_rt_root, subtree_parent_rt_node.Tdel, delay_type, rr_graph);
     }
 
     load_route_tree_Tdel(unbuffered_subtree_rt_root, Tdel_start, delay_type);
@@ -335,22 +359,48 @@ void RouteTree::load_route_tree_Tdel(RouteTreeNode& from_node, float Tarrival, D
     auto& device_ctx = g_vpr_ctx.device();
     const auto& rr_graph = device_ctx.rr_graph;
 
-    RRNodeId inode = from_node.inode;
-
-    /* Assuming the downstream connections are, on average, connected halfway
-     * along a wire segment's length.  See discussion in net_delay.cpp if you want
-     * to change this.                                                           */
-    float Tdel = Tarrival + 0.5 * from_node.C_downstream * rr_graph.node_R(inode);
+    float Tdel = node_Tdel(from_node, Tarrival, rr_graph);
     from_node.Tdel = Tdel;
 
     /* Now expand the children of this node to load their Tdel values */
     for (RouteTreeNode& child : from_node._child_nodes()) {
-        RRSwitchId iswitch = child.parent_switch;
-
-        float Tchild = Tdel + rr_graph.rr_switch_inf(iswitch).R * child.C_downstream;
-        Tchild += switch_Tdel(rr_graph.rr_switch_inf(iswitch), delay_type); /* Intrinsic switch delay. */
-        load_route_tree_Tdel(child, Tchild, delay_type);
+        load_route_tree_Tdel(child, child_Tarrival(child, Tdel, delay_type, rr_graph), delay_type);
     }
+}
+
+/**
+ * @brief Computes the delay of each sink in the subtree rooted at node, without changing the tree.
+ *
+ * Uses the same delays as load_route_tree_Tdel().
+ *
+ * @param node        The root of the subtree.
+ * @param Tarrival    The time at which the signal arrives at the input of node.
+ * @param delay_type  Whether to use the min or max delays of the routing resources.
+ * @param rr_graph    The routing resource graph of the tree.
+ * @param sink_delays The delay of the sink with net pin index i is stored in sink_delays[i].
+ */
+static void load_sink_delays_recurr(const RouteTreeNode& node,
+                                    float Tarrival,
+                                    DelayType delay_type,
+                                    const RRGraphView& rr_graph,
+                                    std::span<float> sink_delays) {
+    float Tdel = node_Tdel(node, Tarrival, rr_graph);
+
+    if (node.net_pin_index != UNDEFINED) {
+        VTR_ASSERT(node.net_pin_index >= 0 && size_t(node.net_pin_index) < sink_delays.size());
+        sink_delays[node.net_pin_index] = Tdel;
+    }
+
+    for (const RouteTreeNode& child : node.child_nodes()) {
+        load_sink_delays_recurr(child, child_Tarrival(child, Tdel, delay_type, rr_graph), delay_type, rr_graph, sink_delays);
+    }
+}
+
+void RouteTree::load_sink_delays(std::span<float> sink_delays, DelayType delay_type) const {
+    const RRGraphView& rr_graph = g_vpr_ctx.device().rr_graph;
+
+    // The root has no parent switch, so its signal arrives at time 0 (as in reload_timing())
+    load_sink_delays_recurr(*_root, 0., delay_type, rr_graph, sink_delays);
 }
 
 vtr::optional<const RouteTreeNode&> RouteTree::find_by_rr_id(RRNodeId rr_node) const {

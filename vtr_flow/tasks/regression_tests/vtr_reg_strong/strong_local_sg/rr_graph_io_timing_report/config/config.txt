@@ -1,0 +1,32 @@
+#
+############################################
+# Configuration file for running experiments
+##############################################
+
+# Local scatter-gather patterns create MUX rr nodes. This task checks that:
+#  - the RR graph with MUX nodes can be written, read back and re-written identically (-verify_rr_graph),
+#  - the detailed timing report can be generated for paths that route through MUX nodes,
+#    both on the generated RR graph (first run) and on the RR graph read from file (second run).
+
+# Path to directory of circuits to use
+circuits_dir=benchmarks/blif
+
+# Path to directory of architectures to use
+archs_dir=arch/timing
+
+# Add circuits to list to sweep
+circuit_list_add=tseng.blif
+
+# Add architectures to list to sweep
+arch_list_add=k6_frac_N10_40nm_local_sg.xml
+
+# Parse info and how to parse
+parse_file=vpr_fixed_chan_width.txt
+
+# How to parse QoR info
+qor_parse_file=qor_fixed_chan_width.txt
+
+# Pass requirements
+pass_requirements_file=pass_requirements_fixed_chan_width.txt
+
+script_params=-starting_stage vpr --route_chan_width 100 -verify_rr_graph --timing_report_detail detailed
