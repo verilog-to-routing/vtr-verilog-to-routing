@@ -241,8 +241,8 @@ std::pair<float, float> ExtendedMapLookahead::get_src_opin_cost(RRNodeId from_no
                 cost_entry = cost_map_.find_cost(reachable_wire_inf.wire_seg_index, delta_x, delta_y);
             }
 
-            float this_delay_cost = (1. - params.criticality) * (reachable_wire_inf.delay + cost_entry.delay);
-            float this_cong_cost = (params.criticality) * (reachable_wire_inf.congestion + cost_entry.congestion);
+            float this_delay_cost = params.criticality * (reachable_wire_inf.delay + cost_entry.delay);
+            float this_cong_cost = (1.f - params.criticality) * (reachable_wire_inf.congestion + cost_entry.congestion);
 
             expected_delay_cost = std::min(expected_delay_cost, this_delay_cost);
             expected_cong_cost = std::min(expected_cong_cost, this_cong_cost);
