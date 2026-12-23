@@ -126,6 +126,7 @@
  */
 
 #include <algorithm>
+#include <memory>
 #include <string_view>
 
 #include "vtr_assert.h"
@@ -203,6 +204,7 @@ static void compute_wireconn_connections(e_directionality directionality,
  *  @param rng used to randomly shuffle switchpoint if required (shuffled order)
  *  @param output_wires collected wire indices that matches the specified types and switchpoints
  *  @param scratch_wires Scratch buffer reused across calls to hold per-wire switchpoints while collecting.
+ *  @param formula_cache Used to evaluate the filters of 'wire_switchpoints_vec'
  */
 static void get_switchpoint_wires(const t_chan_seg_details* chan_details,
                                   e_rr_type chan_type,
@@ -215,7 +217,8 @@ static void get_switchpoint_wires(const t_chan_seg_details* chan_details,
                                   e_switch_point_order switchpoint_order,
                                   vtr::RngContainer& rng,
                                   std::vector<t_wire_switchpoint>* output_wires,
-                                  std::vector<t_wire_switchpoint>* scratch_wires);
+                                  std::vector<t_wire_switchpoint>* scratch_wires,
+                                  SbFormulaCache& formula_cache);
 
 /* adjusts a negative destination wire index calculated from a permutation formula */
 static int adjust_formula_result(int dest_wire, int src_W, int dest_W, int connection_ind);
@@ -233,7 +236,7 @@ t_sb_connection_map* alloc_and_load_switchblock_permutations(const t_chan_detail
     // Holds temporary memory for parsing.
     t_wireconn_scratchpad scratchpad;
 
-    t_sb_connection_map* sb_conns = new t_sb_connection_map;
+    std::unique_ptr<t_sb_connection_map> sb_conns = std::make_unique<t_sb_connection_map>();
 
     const auto [wire_type_sizes_x, wire_type_sizes_y] = count_wire_type_sizes(chan_details_x, chan_details_y, nodes_per_chan);
 
@@ -258,14 +261,14 @@ t_sb_connection_map* alloc_and_load_switchblock_permutations(const t_chan_detail
                     // Fill appropriate entry of the sb_conns map with vector specifying the wires the current wire will connect to
                     compute_wire_connections(sb_loc, from_side, to_side,
                                              chan_details_x, chan_details_y, sb,
-                                             wire_type_sizes_x, wire_type_sizes_y, directionality, sb_conns,
+                                             wire_type_sizes_x, wire_type_sizes_y, directionality, sb_conns.get(),
                                              rng, &scratchpad);
                 }
             }
         }
     }
 
-    return sb_conns;
+    return sb_conns.release();
 }
 
 /* deallocates switch block connections sparse array */
@@ -292,7 +295,8 @@ static void get_switchpoint_wires(const t_chan_seg_details* chan_details,
                                   e_switch_point_order switchpoint_order,
                                   vtr::RngContainer& rng,
                                   std::vector<t_wire_switchpoint>* output_wires,
-                                  std::vector<t_wire_switchpoint>* scratch_wires) {
+                                  std::vector<t_wire_switchpoint>* scratch_wires,
+                                  SbFormulaCache& formula_cache) {
     std::vector<t_wire_switchpoint>& all_collected_wire_switchpoints = *output_wires;
     all_collected_wire_switchpoints.clear();
 
@@ -346,6 +350,9 @@ static void get_switchpoint_wires(const t_chan_seg_details* chan_details,
             wire_candidates.push_back({iwire, wire_switchpoint});
         }
 
+        // Index at which the wires of this entry start in the collected wires
+        const size_t first_collected = all_collected_wire_switchpoints.size();
+
         // Check which candidate wires belong to one of the specified switchpoints and collect them.
         // Note that we walk through the points in order, this ensures that returned switchpoints
         // match the order specified in the architecture, which we assume is a priority order specified
@@ -356,6 +363,27 @@ static void get_switchpoint_wires(const t_chan_seg_details* chan_details,
 
                 all_collected_wire_switchpoints.push_back(wire_candidate);
             }
+        }
+
+        // Keep only the wires selected by the filter of this entry. In the filter, t is the index of the wire
+        // among the wires collected for this entry, and W is the number of these wires.
+        if (!wire_switchpoints.filter.empty()) {
+            const size_t num_collected = all_collected_wire_switchpoints.size() - first_collected;
+            size_t num_kept = 0;
+            for (size_t t = 0; t < num_collected; ++t) {
+                int keep_wire;
+                try {
+                    keep_wire = formula_cache.evaluate(wire_switchpoints.filter, num_collected, t);
+                } catch (const vtr::VtrError& error) {
+                    VPR_FATAL_ERROR(VPR_ERROR_ARCH, "Could not evaluate the filter \"%s\" of a switch block <%s> (t=%zu, W=%zu): %s",
+                                    wire_switchpoints.filter.c_str(), is_dest ? "to" : "from", t, num_collected, error.what());
+                }
+                if (keep_wire != 0) {
+                    all_collected_wire_switchpoints[first_collected + num_kept] = all_collected_wire_switchpoints[first_collected + t];
+                    ++num_kept;
+                }
+            }
+            all_collected_wire_switchpoints.resize(first_collected + num_kept);
         }
     }
 
@@ -458,12 +486,14 @@ static void compute_wireconn_connections(e_directionality directionality,
     get_switchpoint_wires(from_chan_details[from_loc.x][from_loc.y].data(), from_chan_type, from_loc.x, from_loc.y, sb_conn.from_side,
                           wireconn.from_switchpoint_set, wire_type_sizes_from, /*is_dest=*/false, wireconn.from_switchpoint_order, rng,
                           &scratchpad->potential_src_wires,
-                          &scratchpad->scratch_wires);
+                          &scratchpad->scratch_wires,
+                          scratchpad->formula_cache);
 
     get_switchpoint_wires(to_chan_details[to_loc.x][to_loc.y].data(), to_chan_type, to_loc.x, to_loc.y, sb_conn.to_side,
                           wireconn.to_switchpoint_set, wire_type_sizes_to, /*is_dest=*/true,
                           wireconn.to_switchpoint_order, rng, &scratchpad->potential_dest_wires,
-                          &scratchpad->scratch_wires);
+                          &scratchpad->scratch_wires,
+                          scratchpad->formula_cache);
 
     const std::vector<t_wire_switchpoint>& potential_src_wires = scratchpad->potential_src_wires;
     const std::vector<t_wire_switchpoint>& potential_dest_wires = scratchpad->potential_dest_wires;
@@ -524,7 +554,10 @@ static void compute_wireconn_connections(e_directionality directionality,
                                                wireconn.num_conns_formula,
                                                potential_src_wires.size(),
                                                potential_dest_wires.size());
-    VTR_ASSERT_MSG(num_conns >= 0, "Number of switchblock connections to create must be non-negative");
+    if (num_conns < 0) {
+        VPR_FATAL_ERROR(VPR_ERROR_ARCH, "num_conns \"%s\" of a switch block wireconn is negative (%d) with from=%zu and to=%zu",
+                        wireconn.num_conns_formula.c_str(), num_conns, potential_src_wires.size(), potential_dest_wires.size());
+    }
 
     VTR_LOGV(verbose, "  num_conns: %zu\n", num_conns);
 
