@@ -18,6 +18,7 @@
 #include <limits>
 #include <vector>
 #include <queue>
+#include <set>
 #include <unordered_map>
 #include "vtr_geometry.h"
 #include "rr_graph_view.h"
@@ -84,14 +85,17 @@ struct t_dijkstra_data {
     std::priority_queue<PQEntry, std::vector<PQEntry>, std::greater<PQEntry>> pq; ///<Expansion priority queue (lowest delay first)
 };
 
+/// @brief A wire type reachable from a SOURCE/OPIN, or its direct connections if wire_rr_type is SINK.
 struct t_reachable_wire_inf {
-    e_rr_type wire_rr_type;
-    int wire_seg_index;
-    int layer_number;
+    e_rr_type wire_rr_type; ///< Channel type of the wire, or SINK for a direct connection
+    int wire_seg_index;     ///< Segment type of the wire, or -1 for a direct connection
+    int layer_number;       ///< Layer of the wire or SINK
+    float congestion;       ///< Congestion cost to reach the wire or SINK
+    float delay;            ///< Delay to reach the wire or SINK
 
-    //Costs to reach the wire type from the current node
-    float congestion;
-    float delay;
+    /// Absolute (delta_x, delta_y) from the SOURCE/OPIN to each SINK its direct connections reach.
+    /// Only filled for direct connections, where wire_rr_type is SINK.
+    std::set<std::pair<int, int>> direct_offsets;
 };
 
 //[0..device_ctx.physical_tile_types.size()-1][0..max_ptc-1][wire_seg_index]
