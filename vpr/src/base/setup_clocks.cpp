@@ -9,6 +9,8 @@
 #include "vpr_utils.h"
 #include "vtr_token.h"
 #include "vtr_util.h"
+#include "clock_network_builders.h"
+#include "clock_connection_builders.h"
 
 #include <string>
 #include <iostream>

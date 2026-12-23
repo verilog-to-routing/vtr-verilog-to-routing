@@ -964,6 +964,9 @@ class RrGraphSerializer final : public uxsd::RrGraphBase<RrGraphContextTypes> {
             case e_rr_type::IPIN:
                 rr_graph_builder_->set_node_cost_index(node_id, RRIndexedDataId(IPIN_COST_INDEX));
                 break;
+            case e_rr_type::MUX:
+                rr_graph_builder_->set_node_cost_index(node_id, RRIndexedDataId(MUX_COST_INDEX));
+                break;
             default:
                 report_error(
                     "Invalid node type %d",

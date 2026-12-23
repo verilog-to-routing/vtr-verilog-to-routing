@@ -51,7 +51,7 @@ int binary_search_place_and_route(const ClusteredNetlist& placement_net_list,
                                   int min_chan_width_hint,
                                   t_det_routing_arch& det_routing_arch,
                                   std::vector<t_segment_inf>& segment_inf,
-                                  NetPinsMatrix<float>& net_delay,
+                                  t_net_delays& net_delays,
                                   const std::shared_ptr<SetupHoldTimingInfo>& timing_info,
                                   const std::shared_ptr<RoutingDelayCalculator>& delay_calc) {
     vtr::vector<RoutingNetId, vtr::optional<RouteTree>> best_routing; /* Saves the best routing found so far. */
@@ -91,7 +91,8 @@ int binary_search_place_and_route(const ClusteredNetlist& placement_net_list,
         graph_directionality = (det_routing_arch.directionality == BI_DIRECTIONAL ? e_graph_type::BIDIR : e_graph_type::UNIDIR);
     }
 
-    VTR_ASSERT(!net_delay.empty());
+    VTR_ASSERT(!net_delays.max.empty());
+    VTR_ASSERT(net_delays.min.empty() != router_opts.hold_analysis);
 
     if (det_routing_arch.directionality == BI_DIRECTIONAL)
         udsd_multiplier = 1;
@@ -188,7 +189,7 @@ int binary_search_place_and_route(const ClusteredNetlist& placement_net_list,
                         crr_opts,
                         analysis_opts,
                         det_routing_arch, segment_inf,
-                        net_delay,
+                        net_delays,
                         timing_info,
                         delay_calc,
                         arch->Chans,
@@ -329,7 +330,7 @@ int binary_search_place_and_route(const ClusteredNetlist& placement_net_list,
                             analysis_opts,
                             det_routing_arch,
                             segment_inf,
-                            net_delay,
+                            net_delays,
                             timing_info,
                             delay_calc,
                             arch->Chans,

@@ -166,6 +166,7 @@ enum class e_switch_point_order {
 struct t_wire_switchpoints {
     std::string segment_name;      ///< The type of segment
     std::vector<int> switchpoints; ///< The indices of wire points along the segment
+    std::string filter;            ///< Formula selecting which of these wires to keep (non-zero = keep). Empty keeps all.
 };
 
 /**

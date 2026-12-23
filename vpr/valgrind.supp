@@ -283,9 +283,10 @@
 	...
 }
 
-#openmp
+#Thread-local storage of threads still running when VPR exits (e.g. OpenMP/TBB worker pools).
+#The first entry matches the call stack of glibc < 2.34, the second the one of glibc >= 2.34.
 {
-	GOMP_parallel
+	thread_tls_glibc_pre_2_34
 	Memcheck:Leak
 	
 	fun:*alloc
@@ -293,6 +294,19 @@
 	fun:_dl_allocate_tls
 	fun:allocate_stack
 	fun:pthread_create@@GLIBC_2.2.5
+	...
+}
+
+{
+	thread_tls_glibc_2_34
+	Memcheck:Leak
+	match-leak-kinds: possible
+	fun:calloc
+	fun:calloc
+	fun:allocate_dtv
+	fun:_dl_allocate_tls
+	fun:allocate_stack
+	fun:pthread_create@@GLIBC_2.34
 	...
 }
 

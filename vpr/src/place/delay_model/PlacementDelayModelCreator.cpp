@@ -16,6 +16,7 @@
 #include "vtr_time.h"
 #include "physical_types.h"
 #include "place_and_route.h"
+#include "router_delay_profiling.h"
 
 /**
  * @brief Constructs a SimpleDelayModel instantiated on the concrete type of the given lookahead,

@@ -680,6 +680,65 @@ Grid Layout Example
         
         An example of how specifying interposers in VTR works. Connections between the two sides of a cut are first severed after which the two sides are reconnected using scatter_gather patterns. In this example the length of the sg_link wire used is 3. Note that there are 'num' of each pattern at each switchblock location.
 
+.. _arch_direct_cut:
+
+.. arch:tag:: <direct_cut directs="string list" x="expr" y="expr" repeat="expr" along_start="expr" along_end="expr" along_repeat="expr"/>
+
+    :req_param directs: Space-separated names of ``<direct>`` entries (their ``name`` attribute in the ``<directlist>``, see :ref:`direct_interconnect`) whose links this cut removes. Every name must match a ``<direct>``.
+    :opt_param x: Position of a vertical cut line. Value is an expression (see :ref:`grid_expressions`) allowing the use of variables such as ``W`` and ``H`` for device width and height.
+    :opt_param y: Position of a horizontal cut line. Value is an expression (see :ref:`grid_expressions`) allowing the use of variables such as ``W`` and ``H`` for device width and height.
+    :opt_param repeat:
+        Repeats the cut every ``repeat`` grid units: cuts are placed at :math:`p + k*repeat` for :math:`k = 0, 1, 2, ...` while they are inside the device. Value must be positive.
+
+        **Default:** no repetition
+
+    :opt_param along_start:
+        First position (inclusive) along the cut line where the cut applies: a y-coordinate for an ``x`` cut, an x-coordinate for a ``y`` cut. This (along with ``along_end`` and ``along_repeat``) can be used to describe partial cut lines that span only a portion of the full device height or width.
+
+        **Default:** ``0``
+
+    :opt_param along_end:
+        Last position (inclusive) along the cut line where the cut applies.
+
+        **Default:** ``H-1`` for an ``x`` cut, ``W-1`` for a ``y`` cut
+
+    :opt_param along_repeat:
+        Repeats the [``along_start``, ``along_end``] range every ``along_repeat`` units along the line. Value must be positive.
+
+        **Default:** no repetition
+
+    .. note:: Exactly one of the ``x`` or ``y`` attributes must be specified.
+
+    Removes the links of the listed ``<direct>`` connections that cross a grid line.
+    This models dedicated chains (e.g., carry chains or DSP cascade chains) that stop at a boundary such as a clock-sector boundary, while the blocks on both sides keep their full functionality.
+    Tiles, pins, general routing and all other directs are unaffected; a direct cut only ever removes links.
+    This tag may appear inside ``<auto_layout>``, ``<fixed_layout>`` and ``<layer>`` as a grid location tag, like ``<interposer_cut>``.
+
+    As for ``<interposer_cut>``, a cut at ``y = c`` lies between rows ``c`` and ``c + 1`` (and a cut at ``x = c`` between columns ``c`` and ``c + 1``), so valid positions are ``0 <= c <= H-2`` (``W-2``).
+    A link of a direct from the driving tile rooted at ``(x, y)`` to the receiving tile rooted at ``(x + x_offset, y + y_offset)`` is removed if a cut listing that direct separates the two root locations, i.e. ``min(y, y + y_offset) <= c < max(y, y + y_offset)`` for a horizontal cut, and the cut applies at the driving tile's column ``x`` (``along_*``).
+    Vertical cuts are analogous. Offsets larger than one are covered by the same rule.
+
+    A cut line must not pass through a tile larger than 1x1 where it applies. Unlike interposer cuts, direct cuts are not moved automatically: such an architecture is reported as an error when the device grid is built.
+    In an auto-sized layout, cut positions beyond the device are ignored.
+
+    Placement must keep every placement macro (e.g. a carry chain) within an uncut span.
+    A chain longer than the longest uncut span cannot be placed, and must be split during synthesis.
+
+    Example: carry chains and DSP cascade chains that do not cross horizontal clock-sector boundaries every 40 rows:
+
+    .. code-block:: xml
+
+        <directlist>
+          <direct name="carry"   from_pin="clb.cout"        to_pin="clb.cin"        x_offset="0" y_offset="-1" z_offset="0"/>
+          <direct name="cascade" from_pin="dsp.cascade_out" to_pin="dsp.cascade_in" x_offset="0" y_offset="-4" z_offset="0"/>
+        </directlist>
+
+        <auto_layout aspect_ratio="1.0">
+          ...
+          <!-- boundaries between rows 40/41, 80/81, ... -->
+          <direct_cut directs="carry cascade" y="40" repeat="40"/>
+        </auto_layout>
+
 .. _arch_device_info:
 
 FPGA Device Information
@@ -2785,6 +2844,9 @@ The ``<direct>`` tag and its contents are described below.
     Describes a dedicated connection between two complex block pins that skips general interconnect.
     This is useful for describing structures such as carry chains as well as adjacent neighbour connections.
 
+    A direct exists at every grid location where the driving tile has a tile of the receiving type at the given offset.
+    To remove its links across selected grid lines (e.g. clock-sector boundaries), use ``<direct_cut>`` in the layout (see :ref:`arch_direct_cut`).
+
     The ``from_side`` and ``to_side`` options can usually be left unspecified.
     However they can be used to explicitly control how direct connections to physically equivalent pins (which may appear on multiple sides) are handled.
 
@@ -3170,7 +3232,7 @@ The full format is documented below.
        Specifies the sides that connections are gathered from or scattered to. Valid sides are right, left, top and bottom and are represented by characters 'r', 'l', 't' and 'b'.
        For example, to select connections from right, left and bottom set this attribute to "rlb". Note that this attribute is used only for :ref:`scatter_gather_patterns` and does not do anything for other usages of this tag. 
 
-    .. arch:tag:: <from type="string" switchpoint="int, int, int, ..."/>
+    .. arch:tag:: <from type="string" switchpoint="int, int, int, ..." filter="string"/>
 
         :req_param type:
 
@@ -3180,7 +3242,63 @@ The full format is documented below.
 
             A comma-separated list of integers that defines switchpoints.
 
-            .. note:: In a unidirectional architecture wires can only be driven at their start point so ``to_switchpoint="0"`` is the only legal specification in this case.
+        :opt_param filter:
+
+            Specifies a formula that selects which wires of this tag are used.
+            The formula is evaluated once for each wire that matches ``type`` and ``switchpoint``, and the wire is kept if the result is not 0.
+            It uses two variables, which only refer to the wires of this tag (before filtering), and not to those of other ``<from>`` or ``<to>`` tags:
+
+            * ``t``: the index of the wire. Wires are ordered by switchpoint, in the order listed in ``switchpoint``, and then by their position in the channel.
+            * ``W``: the number of wires.
+
+            .. note:: ``W`` is different in the ``<func>`` formulas, where it is the size of the whole destination set.
+
+            Each ``<from>`` and ``<to>`` tag can have its own filter.
+            Filters are applied before the sets are ordered according to ``from_order`` and ``to_order``, so they can be used with both ``fixed`` and ``shuffled``.
+            The source and destination sets then only contain the kept wires, indexed from 0.
+            ``from`` and ``to`` in ``num_conns``, and ``t`` and ``W`` in the ``<func>`` formulas, refer to these filtered sets.
+            If either set is empty after filtering, no connections are made.
+
+            For example,
+
+            .. code-block:: xml
+
+                <wireconn num_conns="from" from_order="fixed" to_order="fixed">
+                    <from type="L16" switchpoint="0" filter="t &lt; W/2"/>
+                    <from type="L4" switchpoint="0" filter="t%4==1 || t%4==2"/>
+                    <to type="L4" switchpoint="0"/>
+                </wireconn>
+
+            uses the first half of the L16 wires, followed by L4 wires 1, 2, 5, 6, 9, 10, ..., as the source set.
+
+            The operators that can be used in the formula are listed below, from highest to lowest precedence (the same order as in C):
+
+            * Multiplication (``*``), division (``/``) and modulo (``%``)
+            * Addition (``+``) and subtraction (``-``)
+            * Comparisons (``<``, ``>``, ``<=``, ``>=``)
+            * Equality (``==``). There is no ``!=`` operator.
+            * Logical and (``&&``)
+            * Logical or (``||``)
+
+            Operators of equal precedence are evaluated left to right. Brackets ``(`` and ``)`` can be used to change the order.
+            In XML, ``<`` must be written as ``&lt;`` and ``&&`` as ``&amp;&amp;``.
+
+            The filter applies to all the ``<func>`` entries of the switch block. To filter some of them differently, use a separate ``<switchblock>`` for each filter.
+
+            At switch blocks on the device perimeter, every wire on a side whose channel ends at the device edge starts or ends there, so it is at switchpoint 0 (wires on the other sides pass through as usual).
+            A tag can therefore match more, fewer or even no wires on such a side (for example, if it only uses ``switchpoint="1"``), and ``t`` selects different wires than in the core (as for ``<func>`` formulas).
+            To use a different pattern there, give the core and the perimeter their own ``<switchblock>``, with ``<switchblock_location type="CORE"/>`` and ``<switchblock_location type="PERIMETER"/>``.
+            A ``PERIMETER`` switch block added next to an ``EVERYWHERE`` one adds its connections to those of the ``EVERYWHERE`` one: it does not replace them.
+
+            The filter only limits the connections made by its own ``<wireconn>``.
+            A wire that the filter drops can still be connected through other ``<wireconn>`` or ``<switchblock>`` entries, and at ``horizontal_short``, ``vertical_short`` and ``straight_short`` switch block locations (see ``<sb_loc>``), where same-track electrical shorts are made instead of the custom switch block connections.
+
+            In a bidirectional switch block, each connection between the filtered sets is also made in the reverse direction.
+            The filters are not evaluated again for the reverse direction.
+
+            .. note:: ``filter`` must not be empty, and is not supported in :ref:`scatter_gather_patterns`. It is only available on ``<from>`` and ``<to>`` tags, not with the ``from_type``/``to_type`` attributes of ``<wireconn>``.
+
+            **Default:** All wires that match ``type`` and ``switchpoint`` are used.
 
         Specifies a subset of *source* wire switchpoints.
 
@@ -3190,14 +3308,16 @@ The full format is documented below.
         .. note::
             ``<from>`` sub-tags and the ``from_type``/``from_switchpoint`` attributes are mutually exclusive on a given ``<wireconn>``.
             If ``<from>`` sub-tags are present, the ``from_type`` and ``from_switchpoint`` attributes are ignored.
-            Use sub-tags when you need to specify different switchpoints for different segment types; use attributes when all types share the same switchpoints.
+            Use sub-tags when you need to filter the wires or to specify different switchpoints for different segment types; use attributes when all types share the same switchpoints.
 
-    .. arch:tag:: <to type="string" switchpoint="int, int, int, ..."/>
+    .. arch:tag:: <to type="string" switchpoint="int, int, int, ..." filter="string"/>
 
         Specifies a subset of *destination* wire switchpoints.
 
         This tag can be specified multiple times.
         The surrounding ``<wireconn>``'s destination set is the union of all contained ``<to>`` tags.
+
+        .. note:: In a unidirectional architecture wires can only be driven at their start point, so ``switchpoint="0"`` is the only legal specification for ``<to>`` in this case.
 
         .. note::
             ``<to>`` sub-tags and the ``to_type``/``to_switchpoint`` attributes are mutually exclusive on a given ``<wireconn>``.
@@ -3220,6 +3340,7 @@ The full format is documented below.
     The 'to' set is all L4 switchpoint 0's.
     Note that since different switchpoints are selected from different segment types it is not possible to specify this without using ``<from>`` sub-tags.
 
+
 .. _scatter_gather_patterns:
 
 Scatter-Gather Patterns
@@ -3236,6 +3357,9 @@ The number of additional wires or muxes created by scatter-gather specifications
     These selected connection are then muxed and passed through the scatter-gather node, which is typically a wire segment. The scatter-gather node then fans out or scatters in another switchblock location.
 
 When instantiated, a scatter-gather pattern gathers connections from a switchblock and passes the connection through a multiplexer and the scatter-gather node which is typically a wire segment, then scatters or fans out somewhere else in the device. These patterns can be used to define 3D switchblocks.
+
+.. note:: Scatter-gather patterns, including local patterns, are only supported by the default RR graph generator.
+    Using them with the tileable RR graph generator (a ``tileable="true"`` layout with unidirectional segments), which the CRR flow also uses, is an error.
 
 .. note:: For inter-layer scatter-gather links (``z_offset`` != 0), VPR skips instantiation when either the gather or scatter endpoint has a short switchblock type (``horizontal_short``, ``vertical_short``, or ``straight_short``).
     This models regions such as TSV holes reserved for power delivery, where inter-layer connectivity is not feasible.
@@ -3265,9 +3389,9 @@ An example is shown below:
                 </sg_link_list>
                 
                 <!-- Instantiate 10 'L_UP' sg_links per switchblock location everywhere on the device -->
-                <sg_location type="EVERYWHERE" num="10" sg_link="L_UP"/>
+                <sg_location type="EVERYWHERE" num="10" sg_link_name="L_UP"/>
                 <!-- Instantiate 10 'L_DOWN' sg_links per switchblock location everywhere on the device -->
-                <sg_location type="EVERYWHERE" num="10" sg_link="L_DOWN"/>
+                <sg_location type="EVERYWHERE" num="10" sg_link_name="L_DOWN"/>
             </sg_pattern>
 
             <sg_pattern name="interposer_conn_sg" type="bidir">
@@ -3307,7 +3431,8 @@ An example is shown below:
 
     :req_param mux: Name of the multiplexer used to gather connections
 
-    :req_param seg_type: Name of the segment used to connect the gather and scatter locations (i.e. the type of the scatter-gather node)
+    :opt_param seg_type: Name of the segment used to connect the gather and scatter locations (i.e. the type of the scatter-gather node).
+        Required if any offset is non-zero; not allowed if all offsets are zero (see :ref:`local_scatter_gather_patterns`).
 
     :opt_param x_offset: Offset of the scatter relative to the gather in the x-axis
 
@@ -3316,14 +3441,15 @@ An example is shown below:
     :opt_param z_offset: Offset of the scatter relative to the gather in the z-axis
 
     .. note:: Only one of the offset fields for the sg_link tag should be set. The magnitude of the offset will generally be chosen by the architecture file creator to match the length of the sg_link segment type.
+        Alternatively, all offsets may be zero, which makes the pattern local (see :ref:`local_scatter_gather_patterns`).
 
 .. arch:tag:: <sg_location type="string" num="expr" sg_link_name="string">
 
     Instantiates the scatter-gather pattern with the specified sg_link.
 
-    :req_param num: Number of scatter-gather instances per matching location (e.g. per switch block). May be an integer or a formula; the variable ``W`` denotes the routing channel width when the expression is evaluated.
-    
-    :req_param sg_link_name: Name of the ``sg_link`` used in the instantiation
+    :req_param num: Number of scatter-gather instances per matching location (e.g. per switch block). May be an integer or a formula; the variable ``W`` denotes the routing channel width when the expression is evaluated. It must not be negative.
+
+    :req_param sg_link_name: Name of the ``sg_link`` used in the instantiation. It must be the name of one of the ``<sg_link>`` tags of the pattern.
 
     :req_param type: Can be one of the following strings:
         * ``EVERYWHERE`` – at each switch block of the FPGA
@@ -3333,6 +3459,116 @@ An example is shown below:
         * ``CORE`` – everywhere but the perimeter
     Sets the location on the FPGA where the connections described by this scatter-gather pattern be instantiated.
 
+    The ``tile``, ``distribution``, ``width_offset`` and ``height_offset`` attributes are only allowed in local patterns (see :ref:`local_scatter_gather_patterns`).
+
+.. _local_scatter_gather_patterns:
+
+Local Scatter-Gather Patterns
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A scatter-gather pattern whose ``<sg_link>`` offsets are all zero is a *local* pattern.
+Instead of a wire between two switch blocks, each instance of a local pattern is a routing multiplexer inside a tile: an RR node of type ``MUX`` whose inputs and output are at the same grid location.
+Local muxes can gather from routing wires, from output pins of the tile and from other local muxes, and can scatter to routing wires and to input pins of the tile.
+They can therefore model hierarchical routing muxes, such as muxes that feed wire drivers and the input pins of a logic block and that are themselves fed by other muxes of the same kind.
+
+A local mux adds no routing track and does not change the channel width.
+An edge from a local mux to a wire adds one input to the mux that already drives that wire.
+Local muxes add to the connections made by switch blocks and ``Fc``; they do not replace them.
+
+An example is shown below:
+
+    .. code-block:: xml
+
+        <scatter_gather_list>
+            <!-- Level-1 local muxes: gather from wires and block outputs, drive wires and block inputs -->
+            <sg_pattern name="r0_l1" type="unidir">
+                <gather>
+                    <wireconn num_conns="4" from_type="H2,H10" from_switchpoint="0,1" side="lr"/>
+                    <pinconn num_conns="2" from_pin="lab.O"/>
+                </gather>
+                <scatter>
+                    <wireconn num_conns="3" to_type="H2,V4" to_switchpoint="0" side="lrtb"/>
+                    <pinconn num_conns="2" to_pin="lab.I" switch_override="lab_line_mux"/>
+                </scatter>
+                <sg_link_list>
+                    <sg_link name="local" mux="r0_mux"/>
+                </sg_link_list>
+                <sg_location type="EVERYWHERE" tile="lab" num="32" sg_link_name="local"/>
+            </sg_pattern>
+
+            <!-- Level-2 local muxes: gather from level-1 muxes, from other level-2 muxes and from wires -->
+            <sg_pattern name="r0_l2" type="unidir">
+                <gather>
+                    <sgconn num_conns="3" from_sg="r0_l1"/>
+                    <sgconn num_conns="1" from_sg="r0_l2"/>
+                    <wireconn num_conns="2" from_type="H10" from_switchpoint="0" side="lr"/>
+                </gather>
+                <scatter>
+                    <wireconn num_conns="2" to_type="H10,V4" to_switchpoint="0" side="lrtb"/>
+                </scatter>
+                <sg_link_list>
+                    <sg_link name="local" mux="r0_mux"/>
+                </sg_link_list>
+                <sg_location type="EVERYWHERE" tile="lab" num="8" sg_link_name="local"/>
+            </sg_pattern>
+        </scatter_gather_list>
+
+A local pattern differs from other patterns as follows:
+
+* Its type must be ``unidir``, and all of its ``<sg_link>`` tags must have zero offsets. A ``<sg_link>`` of a local pattern must set ``mux`` (the switch of the edges into the local mux) and must not set ``seg_type``.
+* ``<gather>`` contains one or more ``<wireconn>``, ``<pinconn>`` and ``<sgconn>`` tags, and ``<scatter>`` contains one or more ``<wireconn>`` and ``<pinconn>`` tags. Each tag adds ``num_conns`` connections to each local mux, so a local mux's fan-in is the sum over the tags of its ``<gather>``.
+* ``<wireconn>`` selects wires at the switch block of the mux's grid location with the same attributes as in the non-local patterns (types, switchpoints and sides). It also accepts the ``switch_override`` attribute.
+* The ``num_conns`` of its ``<wireconn>``, ``<pinconn>`` and ``<sgconn>`` tags is an integer or a formula in ``W`` (the channel width). The ``from`` and ``to`` variables of non-local patterns are not defined, and using them is an error.
+* Each ``<sg_location>`` must set ``tile``.
+
+.. arch:tag:: <pinconn num_conns="expr" from_pin="string" to_pin="string" switch_override="string"/>
+
+    Connects local muxes to pins of the tile they are in. Only allowed in local patterns.
+
+    :req_param num_conns: Number of pins each local mux connects to. May be an integer or a formula in ``W``. Capped to the number of pins.
+
+    :opt_param from_pin: In ``<gather>`` (required there): the output pins that drive the local muxes, as ``tile.port`` or ``tile.port[msb:lsb]``.
+
+    :opt_param to_pin: In ``<scatter>`` (required there): the input pins driven by the local muxes, in the same form.
+
+    :opt_param switch_override: Name of the switch used for the edges. Required in ``<scatter>``. In ``<gather>``, the default is the ``mux`` of the ``<sg_link>``.
+
+    The tile must be the ``tile`` of at least one ``<sg_location>`` of the pattern.
+    If the tile has several sub tiles, or a sub tile with a capacity larger than one, the pins of the first sub tile instance with the port are used.
+
+.. arch:tag:: <sgconn num_conns="expr" from_sg="string" switch_override="string"/>
+
+    Connects local muxes of another local pattern (or of the same pattern) at the same grid location to the local muxes of this pattern. Only allowed in the ``<gather>`` of a local pattern.
+
+    :req_param num_conns: Number of local muxes of ``from_sg`` that drive each local mux of this pattern. May be an integer or a formula in ``W``.
+
+    :req_param from_sg: Name of a local pattern. May be the name of this pattern; a local mux is never connected to itself.
+
+    :opt_param switch_override: Name of the switch used for the edges. The default is the ``mux`` of the ``<sg_link>``.
+
+.. arch:tag:: <sg_location type="string" tile="string" num="expr" sg_link_name="string" distribution="{rotate|shuffle|replicate}" width_offset="int" height_offset="int"/>
+
+    The ``<sg_location>`` tag of a local pattern. ``type``, ``num`` and ``sg_link_name`` are as above.
+
+    :req_param tile: Name of a physical tile type. ``num`` local muxes are created at each matching grid location covered by a tile of this type.
+
+    :opt_param distribution: How the local muxes created at a location share the candidates (wires, pins or local muxes) of each ``<gather>`` and ``<scatter>`` tag:
+
+        * ``rotate`` (default): consecutive local muxes take consecutive groups of ``num_conns`` candidates, wrapping around at the end. When there are enough local muxes, every candidate is used and use counts differ by at most one.
+        * ``shuffle``: each local mux takes ``num_conns`` candidates chosen at random, independently of the other local muxes.
+        * ``replicate``: every local mux takes the same ``num_conns`` candidates (as in non-local scatter gather). Not allowed if the pattern gathers from itself.
+
+    In a tile larger than one grid location, the local muxes at all of its locations share the tile's pins as if they were at one location: with ``rotate``, the muxes at a location continue with the pins after those of the muxes at the previous locations of the tile (row by row from the tile's root), and with ``shuffle``, their random choices continue from those of the previous locations.
+    Every tile of the same type connects its local muxes to the same pins.
+
+    **Default:** ``rotate``
+
+    :opt_param width_offset: For tiles wider than one grid location: only create local muxes at grid locations at this horizontal offset from the tile's root. **Default:** every location the tile covers.
+
+    :opt_param height_offset: As ``width_offset``, for the vertical offset.
+
+    The candidates of each tag are put in a random order before they are shared. The random choices depend only on the pattern, the ``<sg_location>``, the tag and the tile type, not on the grid location.
+    So tiles of the same type make the same choices, except where they have different candidates (e.g. at the edge of the device, where some channels are missing).
 
 .. _arch_metadata:
 

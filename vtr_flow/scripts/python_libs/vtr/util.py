@@ -69,6 +69,27 @@ def _resolve_memory_tracking_cmd():
     return None
 
 
+def _valgrind_cmd(tool):
+    """
+    Return the valgrind argv prefix used to run the given tool executable.
+
+    Memory leaks are errors only for VPR: the external tools of the flow
+    (e.g. Yosys) do not free all of their memory before exiting.
+    """
+    valgrind_cmd = [
+        "valgrind",
+        "--leak-check=full",
+        "--suppressions=" + str(paths.valgrind_supp),
+        "--error-exitcode=1",
+        "--track-origins=yes",
+        "--log-file=valgrind.log",
+        "--error-limit=no",
+    ]
+    if PurePath(tool).name != paths.vpr_exe_path.name:
+        valgrind_cmd.append("--errors-for-leak-kinds=none")
+    return valgrind_cmd
+
+
 class RunDir:
     """
     A class for representing a run directory.
@@ -186,20 +207,7 @@ class CommandRunner:
         memory_tracking = _resolve_memory_tracking_cmd() if self._track_memory else None
         if memory_tracking is not None:
             if self._valgrind:
-                cmd = (
-                    memory_tracking
-                    + [
-                        "valgrind",
-                        "--leak-check=full",
-                        "--suppressions=" + str(paths.valgrind_supp),
-                        "--error-exitcode=1",
-                        "--errors-for-leak-kinds=none",
-                        "--track-origins=yes",
-                        "--log-file=valgrind.log",
-                        "--error-limit=no",
-                    ]
-                    + cmd
-                )
+                cmd = memory_tracking + _valgrind_cmd(orig_cmd[0]) + cmd
             else:
                 cmd = memory_tracking + cmd
 

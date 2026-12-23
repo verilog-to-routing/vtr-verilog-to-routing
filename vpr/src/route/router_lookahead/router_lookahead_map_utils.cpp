@@ -12,6 +12,7 @@
 
 #include <fstream>
 #include <ranges>
+#include <unordered_map>
 #include "globals.h"
 #include "physical_types.h"
 #include "physical_types_util.h"
@@ -344,7 +345,8 @@ std::pair<int, int> get_adjusted_rr_position(const RRNodeId rr) {
     } else if (is_src_sink(rr_type)) {
         return get_adjusted_rr_src_sink_position(rr);
     } else {
-        VTR_ASSERT_SAFE(is_chanz(rr_type));
+        // CHANZ and MUX nodes are at a single (x, y) location, so their position needs no adjustment
+        VTR_ASSERT_SAFE(is_chanz(rr_type) || rr_type == e_rr_type::MUX);
         return {rr_graph.node_xlow(rr), rr_graph.node_ylow(rr)};
     }
 }
@@ -713,6 +715,15 @@ std::pair<float, float> get_cost_from_src_opin(const std::map<int, util::t_reach
 
             util::Cost_Entry wire_cost_entry;
             if (reachable_wire_inf.wire_rr_type == e_rr_type::SINK) {
+                // Skip a direct connection that does not land on the target. Keep it if there are no wires
+                // to use instead, as for carry chains, since the cost would otherwise be infinite.
+                bool has_wires = src_opin_delay_map.size() > 1;
+                bool lands_on_target = reachable_wire_inf.layer_number == to_layer_num
+                                       && reachable_wire_inf.direct_offsets.contains({delta_x, delta_y});
+                if (has_wires && !lands_on_target) {
+                    continue;
+                }
+
                 //Some pins maybe reachable via a direct (OPIN -> IPIN) connection.
                 //In the lookahead, we treat such connections as 'special' wire types
                 //with no delay/congestion cost
@@ -843,6 +854,11 @@ static void dijkstra_flood_to_wires(int itile,
     //
     // and there is a small number of fixed hops from SOURCE/OPIN to CHANX/CHANY or
     // to a SINK (via a direct-connect), so this runs very fast (i.e. O(1))
+    //
+    // MUX nodes (VIB muxes and local scatter-gather muxes) can also be on these paths, and local muxes
+    // can feed each other in cycles. To terminate, a MUX node is only expanded again if it is reached
+    // with a lower delay than before. Graphs without MUX nodes are unaffected.
+    std::unordered_map<RRNodeId, float> mux_best_delay;
 
     pq.push(root);
     while (!pq.empty()) {
@@ -884,7 +900,24 @@ static void dijkstra_flood_to_wires(int itile,
                 src_opin_delays[root_layer_num][itile][ptc][curr_layer_num][seg_index].congestion = curr.congestion;
             }
 
+            // Record where the direct connection lands, since its cost only applies to targets at that offset
+            if (curr_rr_type == e_rr_type::SINK) {
+                VTR_ASSERT_SAFE(src_opin_delays[root_layer_num][itile][ptc][curr_layer_num].contains(seg_index));
+                auto [delta_x, delta_y] = util::get_xy_deltas(node, curr.node);
+                src_opin_delays[root_layer_num][itile][ptc][curr_layer_num][seg_index].direct_offsets.emplace(std::abs(delta_x), std::abs(delta_y));
+            }
+
         } else if (curr_rr_type == e_rr_type::SOURCE || curr_rr_type == e_rr_type::OPIN || curr_rr_type == e_rr_type::IPIN || curr_rr_type == e_rr_type::MUX) {
+            if (curr_rr_type == e_rr_type::MUX) {
+                auto [best_delay_it, first_visit] = mux_best_delay.try_emplace(curr.node, curr.delay);
+                if (!first_visit) {
+                    if (curr.delay >= best_delay_it->second) {
+                        continue;
+                    }
+                    best_delay_it->second = curr.delay;
+                }
+            }
+
             // We allow expansion through SOURCE/OPIN/IPIN types
             RRIndexedDataId cost_index = rr_graph.node_cost_index(curr.node);
             float incr_cong = device_ctx.rr_indexed_data[cost_index].base_cost; // Current nodes congestion cost
@@ -897,6 +930,13 @@ static void dijkstra_flood_to_wires(int itile,
                 // For the time being, we decide to not let the lookahead explore the node inside the clusters
                 if (!is_inter_cluster_node(rr_graph, next_node)) {
                     // Don't go inside the clusters
+                    continue;
+                }
+
+                // Don't expand IPINs fed by a MUX. A SINK reached through them would be recorded as a direct
+                // connection, but local muxes only feed pins of their own tile. Paths through MUX nodes to
+                // wires are still recorded.
+                if (curr_rr_type == e_rr_type::MUX && rr_graph.node_type(next_node) == e_rr_type::IPIN) {
                     continue;
                 }
 

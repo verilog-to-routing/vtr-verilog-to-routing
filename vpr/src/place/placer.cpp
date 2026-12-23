@@ -23,6 +23,7 @@
 #include "place_checkpoint.h"
 #include "tatum/echo_writer.hpp"
 #include "vtr_math.h"
+#include "timing_util.h"
 
 #ifndef NO_GRAPHICS
 #include "draw_global.h"

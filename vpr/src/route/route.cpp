@@ -22,7 +22,7 @@ bool route(const RoutingNetlist& net_list,
            const t_analysis_opts& analysis_opts,
            t_det_routing_arch& det_routing_arch,
            std::vector<t_segment_inf>& segment_inf,
-           NetPinsMatrix<float>& net_delay,
+           t_net_delays& net_delays,
            std::shared_ptr<SetupHoldTimingInfo> timing_info,
            std::shared_ptr<RoutingDelayCalculator> delay_calc,
            t_chan_width_dist chan_width_dist,
@@ -96,13 +96,19 @@ bool route(const RoutingNetlist& net_list,
 
     float high_effort_congestion_mode_iteration_threshold = router_opts.congested_routing_iteration_threshold_frac * router_opts.max_router_iterations;
 
-    /* Set delay of ignored signals to zero. Non-ignored net delays are set by
-     * update_net_delays_from_route_tree() inside timing_driven_route_net(),
-     * which is only called for non-ignored nets. */
-    for (auto net_id : net_list.nets()) {
-        if (net_list.net_is_ignored(net_id)) {
-            for (unsigned int ipin = 1; ipin < net_list.net_pins(net_id).size(); ++ipin) {
-                net_delay[net_id][ipin] = 0.;
+    // Only hold analysis reads the min delays
+    VTR_ASSERT(net_delays.min.empty() != router_opts.hold_analysis);
+
+    // Set delay of ignored connections to zero. The delays of the other connections are set by
+    // update_net_delays_from_route_tree() when a net is routed and, for the min delays, by
+    // update_net_min_delays_from_route_tree() after each routing iteration (see below).
+    for (RoutingNetId net_id : net_list.nets()) {
+        for (RoutingPinId pin_id : net_list.net_sinks(net_id)) {
+            if (net_list.pin_is_ignored(pin_id)) {
+                net_delays.max[net_id][net_list.pin_net_index(pin_id)] = 0.;
+                if (router_opts.hold_analysis) {
+                    net_delays.min[net_id][net_list.pin_net_index(pin_id)] = 0.;
+                }
             }
         }
     }
@@ -183,6 +189,9 @@ bool route(const RoutingNetlist& net_list,
     RoutingMetrics best_routing_metrics;
     int legal_convergence_count = 0;
 
+    // The routing budgets read hold results
+    VTR_ASSERT(router_opts.routing_budgets_algorithm == DISABLE || router_opts.hold_analysis);
+
     /* Get initial criticalities from the lookahead */
     if (router_opts.with_timing_analysis && router_opts.initial_timing == e_router_initial_timing::LOOKAHEAD) {
         vtr::ScopedStartFinishTimer init_timing_timer("Initializing router criticalities");
@@ -190,8 +199,12 @@ bool route(const RoutingNetlist& net_list,
         init_net_delay_from_lookahead(*router_lookahead,
                                       net_list,
                                       route_ctx.net_rr_terminals,
-                                      net_delay,
+                                      net_delays.max,
                                       device_ctx.rr_graph);
+        // The lookahead only estimates one delay per connection
+        if (router_opts.hold_analysis) {
+            net_delays.min = net_delays.max;
+        }
 
         //Run STA to get estimated criticalities
         timing_info->update();
@@ -213,7 +226,7 @@ bool route(const RoutingNetlist& net_list,
         router_lookahead,
         router_opts,
         connections_inf,
-        net_delay,
+        net_delays.max,
         netlist_pin_lookup,
         timing_info,
         pin_timing_invalidator.get(),
@@ -300,8 +313,15 @@ bool route(const RoutingNetlist& net_list,
         routing_predictor.add_iteration_overuse(itry, overuse_info.overused_nodes + overuse_info.control_congested_bus_muxes);
         float est_success_iteration = routing_predictor.estimate_success_iteration();
 
+        // Load the min delays of the nets rerouted in this iteration (only hold analysis reads them)
+        if (router_opts.with_timing_analysis && router_opts.hold_analysis) {
+            for (RoutingNetId net_id : iter_results.rerouted_nets) {
+                update_net_min_delays_from_route_tree(net_delays.min[net_id], net_list, net_id, pin_timing_invalidator.get());
+            }
+        }
+
         //Update timing based on the new routing
-        //Note that the net delays have already been updated by timing_driven_route_net
+        // Note that the max net delays have already been updated when each net was routed
         timing_info->update();
         timing_info->set_warn_unconstrained(false); //Don't warn again about unconstrained nodes again during routing
         pin_timing_invalidator->reset();
@@ -311,10 +331,12 @@ bool route(const RoutingNetlist& net_list,
 
         critical_path = timing_info->least_slack_critical_path();
 
-        VTR_ASSERT_SAFE(!router_opts.with_timing_analysis || check_net_delays(net_list, net_delay));
+        if (router_opts.with_timing_analysis) {
+            VTR_ASSERT_SAFE(check_net_delays(net_list, net_delays, router_opts.hold_analysis));
+        }
 
         if (itry == 1 && router_opts.with_timing_analysis) {
-            generate_route_timing_reports(router_opts, analysis_opts, *timing_info, *delay_calc, net_list.is_flat());
+            generate_route_timing_reports(router_opts, analysis_opts, *timing_info, *delay_calc);
         }
 
         float iter_cumm_time = iteration_timer.elapsed_sec();
@@ -325,7 +347,7 @@ bool route(const RoutingNetlist& net_list,
         PartitionTreeDebug::log(iteration_msg);
 
         //Output progress
-        print_route_status(itry, iter_elapsed_time, pres_fac, num_net_bounding_boxes_updated, iter_results.stats, overuse_info, wirelength_info, timing_info, est_success_iteration);
+        print_route_status(itry, iter_elapsed_time, pres_fac, num_net_bounding_boxes_updated, iter_results.stats, overuse_info, wirelength_info, timing_info, router_opts.hold_analysis, est_success_iteration);
         // Show mux conflicts only in verbose mode to keep the status table readable.
         // print_overused_nodes_status() lists affected muxes if routing fails.
         VTR_LOGV(router_opts.route_verbosity > 2 && overuse_info.control_congested_bus_muxes > 0,
@@ -359,7 +381,7 @@ bool route(const RoutingNetlist& net_list,
         if (is_iteration_complete(routing_is_feasible, router_opts, itry, timing_info, rcv_done)) {
             auto& router_ctx = g_vpr_ctx.routing();
 
-            if (is_better_quality_routing(best_routing, best_routing_metrics, wirelength_info, timing_info)) {
+            if (is_better_quality_routing(best_routing, best_routing_metrics, wirelength_info, timing_info, router_opts.hold_analysis)) {
                 //Save routing
                 best_routing = router_ctx.route_trees;
                 best_clb_opins_used_locally = router_ctx.clb_opins_used_locally;
@@ -368,11 +390,13 @@ bool route(const RoutingNetlist& net_list,
 
                 //Update best metrics
                 if (router_opts.with_timing_analysis) {
-                    check_net_delays(net_list, net_delay);
+                    check_net_delays(net_list, net_delays, false);
                     best_routing_metrics.sTNS = timing_info->setup_total_negative_slack();
                     best_routing_metrics.sWNS = timing_info->setup_worst_negative_slack();
-                    best_routing_metrics.hTNS = timing_info->hold_total_negative_slack();
-                    best_routing_metrics.hWNS = timing_info->hold_worst_negative_slack();
+                    if (router_opts.hold_analysis) {
+                        best_routing_metrics.hTNS = timing_info->hold_total_negative_slack();
+                        best_routing_metrics.hWNS = timing_info->hold_worst_negative_slack();
+                    }
                     best_routing_metrics.critical_path = critical_path;
                 }
                 best_routing_metrics.used_wirelength = wirelength_info.used_wirelength();
@@ -527,10 +551,10 @@ bool route(const RoutingNetlist& net_list,
             if (itry == 1) {
                 // first iteration sets up the lower bound connection delays since only timing is optimized for
                 connections_inf.set_stable_critical_path_delay(critical_path.delay());
-                connections_inf.set_lower_bound_connection_delays(net_delay);
+                connections_inf.set_lower_bound_connection_delays(net_delays.max);
 
                 //load budgets using information from uncongested delay information
-                budgeting_inf.load_route_budgets(net_delay, timing_info, netlist_pin_lookup, router_opts);
+                budgeting_inf.load_route_budgets(net_delays.max, timing_info, netlist_pin_lookup, router_opts);
 
                 if (router_opts.routing_budgets_algorithm == YOYO)
                     budgeting_inf.enable_rcv_on_hold_violations(timing_info, netlist_pin_lookup);
@@ -559,7 +583,7 @@ bool route(const RoutingNetlist& net_list,
                         stable_routing_configuration = connections_inf.forcibly_reroute_connections(router_opts.max_criticality,
                                                                                                     timing_info,
                                                                                                     netlist_pin_lookup,
-                                                                                                    net_delay);
+                                                                                                    net_delays.max);
                     }
                 }
 
@@ -574,7 +598,10 @@ bool route(const RoutingNetlist& net_list,
 
             for (auto net_id : net_list.nets()) {
                 for (unsigned int ipin = 1; ipin < net_list.net_pins(net_id).size(); ++ipin) {
-                    net_delay[net_id][ipin] = 0.;
+                    net_delays.max[net_id][ipin] = 0.;
+                    if (router_opts.hold_analysis) {
+                        net_delays.min[net_id][ipin] = 0.;
+                    }
                 }
             }
         }

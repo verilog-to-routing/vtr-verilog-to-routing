@@ -15,6 +15,8 @@
 #include "tatum/report/graphviz_dot_writer.hpp"
 #include "tatum/report/TimingPathCollector.hpp"
 #include "routing_netlist.h"
+#include "tatum/TimingGraph.hpp"
+#include "tatum/TimingConstraints.hpp"
 
 /**
  * @brief Returns the first (i.e. worst) skew path of each clock domain pair.

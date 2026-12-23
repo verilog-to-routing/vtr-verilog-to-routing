@@ -180,7 +180,7 @@
  *
  *     PackMoleculeId seed = select_seed_molecule(netlist);
  *     t_logical_block_type* cluster_logical_block_type = start_cluster(seed);
- *     pst.start_packing_signature(cluster_logical_block_type);
+ *     pst.start_packing_signature(cluster_logical_block_type, cluster_lb_type_rr_graph);
  *
  * Molecule Packing
  * ----------------
@@ -230,6 +230,7 @@
 
 #include "atom_netlist.h"
 #include "cluster_legalizer_fwd.h"
+#include "lb_type_rr_graph.h"
 #include "physical_types.h"
 #include "vtr_strong_id.h"
 
@@ -310,7 +311,8 @@ struct ExternalConnectivityNode {
     ///        the cluster.
     ///
     /// Pins that share a source external to the cluster are grouped together.
-    std::vector<std::vector<PstPinId>> cluster_inputs;
+    /// Each group is paired with the external source node its net starts at.
+    std::vector<std::pair<LbRRNodeId, std::vector<PstPinId>>> cluster_inputs;
 
     /// @brief IDs of architectural pins that drive one or more sinks outside
     ///        the cluster.
@@ -412,7 +414,9 @@ class PackingSignatureTree {
     /// A separate PST branch is created for each logical block type.
     ///
     ///   @param cluster_logical_block_type The logical block type of the new cluster
-    void start_packing_signature(const t_logical_block_type* cluster_logical_block_type);
+    ///   @param cluster_lb_type_rr_graph The routing resource graph of that type
+    void start_packing_signature(const t_logical_block_type* cluster_logical_block_type,
+                                 const LbTypeRRGraph& cluster_lb_type_rr_graph);
 
     /// @brief Save current bookkeeping state in case rollback needs to occur.
     void set_checkpoint();
@@ -557,4 +561,7 @@ class PackingSignatureTree {
     /// reached, then we conclude that the circuit/architecture combo is highly
     /// irregular, and not benefiting from memoization, so the PST gets freed.
     size_t lcn_limit_ = 0;
+
+    /// @brief The routing resource graph of the open cluster's type.
+    const LbTypeRRGraph* cluster_lb_type_rr_graph_ = nullptr;
 };

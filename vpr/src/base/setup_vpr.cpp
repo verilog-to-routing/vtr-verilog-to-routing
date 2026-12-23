@@ -63,6 +63,17 @@ static void setup_anneal_sched(const t_options& Options,
 static void setup_router_opts(const t_options& Options, t_router_opts* RouterOpts);
 
 /**
+ * @brief Returns whether the router's timing analysis includes hold analysis (--router_hold_analysis).
+ *
+ * auto turns it on only if something reads the router's hold results. Turning it off when
+ * something does is an error.
+ *
+ *   @param options     The command-line options.
+ *   @param router_opts The router options, already set up from the command-line options.
+ */
+static bool resolve_router_hold_analysis(const t_options& options, const t_router_opts& router_opts);
+
+/**
  * Go through all the NoC options supplied by the user and store them internally.
  */
 static void setup_noc_opts(const t_options& Options,
@@ -586,6 +597,38 @@ static void setup_router_opts(const t_options& Options, t_router_opts* RouterOpt
 
     if (RouterOpts->routing_budgets_algorithm != DISABLE && RouterOpts->router_algorithm == e_router_algorithm::PARALLEL_DECOMP) {
         VPR_FATAL_ERROR(VPR_ERROR_OTHER, "--routing_budgets_algorithm is not supported with --router_algorithm parallel_decomp (net decomposition with RCV is not implemented).\n");
+    }
+
+    RouterOpts->hold_analysis = resolve_router_hold_analysis(Options, *RouterOpts);
+}
+
+static bool resolve_router_hold_analysis(const t_options& options, const t_router_opts& router_opts) {
+    // What reads the hold results of the router's timing analysis
+    std::vector<std::string> hold_readers;
+    if (router_opts.routing_budgets_algorithm != DISABLE) {
+        hold_readers.push_back("--routing_budgets_algorithm");
+    }
+    if (options.is_server_mode_enabled) {
+        hold_readers.push_back("--server");
+    }
+    if (isEchoFileEnabled(E_ECHO_FINAL_ROUTING_TIMING_GRAPH)) {
+        hold_readers.push_back("the final routing timing graph echo file");
+    }
+
+    switch (options.router_hold_analysis.value()) {
+        case e_router_hold_analysis::ON:
+            return true;
+        case e_router_hold_analysis::OFF:
+            if (!hold_readers.empty()) {
+                VPR_FATAL_ERROR(VPR_ERROR_OTHER, "--router_hold_analysis off cannot be used with %s, which needs the router's hold analysis.\n",
+                                vtr::join(hold_readers, ", ").c_str());
+            }
+            return false;
+        case e_router_hold_analysis::AUTO:
+            return !hold_readers.empty();
+        default:
+            VTR_ASSERT_MSG(false, "Unknown router hold analysis setting");
+            return false;
     }
 }
 

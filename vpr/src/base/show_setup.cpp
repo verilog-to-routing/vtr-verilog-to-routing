@@ -2,6 +2,7 @@
 
 #include <fstream>
 #include <tuple>
+#include <iostream>
 
 #include "ap_flow_enums.h"
 #include "globals.h"

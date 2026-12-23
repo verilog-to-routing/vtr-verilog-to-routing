@@ -41,9 +41,19 @@ size_t calculate_wirelength_available();
 /** Calculate wirelength for the current routing and populate a WirelengthInfo */
 WirelengthInfo calculate_wirelength_info(const RoutingNetlist& net_list, size_t available_wirelength);
 
-/** Checks that the net delays computed incrementally during timing driven
- * routing match those computed from scratch by the net_delay.cpp module. */
-bool check_net_delays(const RoutingNetlist& net_list, NetPinsMatrix<float>& net_delay);
+/**
+ * @brief Checks that the net delays loaded during timing driven routing match those computed
+ *        from scratch by the net_delay.cpp module.
+ *
+ * Errors out on a mismatch. Checking the min delays copies every route tree, so it is only
+ * meant for debug checks.
+ *
+ * @param net_list         The netlist being routed.
+ * @param net_delays       The net delays loaded during routing.
+ * @param check_min_delays Whether to also check the min delays (otherwise only the max delays).
+ * @return True (so it can be used in an assertion).
+ */
+bool check_net_delays(const RoutingNetlist& net_list, const t_net_delays& net_delays, bool check_min_delays);
 
 /**
  * @brief Grow the bounding box of each rerouted net whose routing touches its boundary.
@@ -67,8 +77,7 @@ bool early_reconvergence_exit_heuristic(const t_router_opts& router_opts,
 void generate_route_timing_reports(const t_router_opts& router_opts,
                                    const t_analysis_opts& analysis_opts,
                                    const SetupTimingInfo& timing_info,
-                                   const RoutingDelayCalculator& delay_calc,
-                                   bool is_flat);
+                                   const RoutingDelayCalculator& delay_calc);
 
 /** Get the maximum number of pins used in the netlist (used to allocate things) */
 int get_max_pins_per_net(const RoutingNetlist& net_list);
@@ -114,10 +123,22 @@ void init_net_delay_from_lookahead(const RouterLookahead& router_lookahead,
                                    NetPinsMatrix<float>& net_delay,
                                    const RRGraphView& rr_graph);
 
+/**
+ * @brief Returns true if the current routing is better than the best routing so far.
+ *
+ * Routings are ranked by setup WNS and TNS, then hold WNS and TNS, then wirelength.
+ *
+ * @param best_routing         The best routing so far (empty if there is none).
+ * @param best_routing_metrics The metrics of the best routing so far.
+ * @param wirelength_info      The wirelength of the current routing.
+ * @param timing_info          The timing analysis of the current routing.
+ * @param hold_analysis        False if \p timing_info has no hold results; hold is then not compared.
+ */
 bool is_better_quality_routing(const vtr::vector<RoutingNetId, vtr::optional<RouteTree>>& best_routing,
                                const RoutingMetrics& best_routing_metrics,
                                const WirelengthInfo& wirelength_info,
-                               std::shared_ptr<const SetupHoldTimingInfo> timing_info);
+                               std::shared_ptr<const SetupHoldTimingInfo> timing_info,
+                               bool hold_analysis);
 
 /** This function checks if a routing iteration has completed.
  * When VPR is run normally, we check if routing_budgets_algorithm is disabled, and if the routing is legal
@@ -127,6 +148,20 @@ bool is_iteration_complete(bool routing_is_feasible, const t_router_opts& router
 
 void print_overused_nodes_status(const t_router_opts& router_opts, const OveruseInfo& overuse_info);
 
+/**
+ * @brief Prints the line of the routing status table of a routing iteration.
+ *
+ * @param itry                  The routing iteration.
+ * @param elapsed_sec           The run-time of the iteration.
+ * @param pres_fac              The present congestion cost factor of the iteration.
+ * @param num_bb_updated        The number of net bounding boxes updated before the iteration.
+ * @param router_stats          The router statistics of the iteration.
+ * @param overuse_info          The routing resource overuse after the iteration.
+ * @param wirelength_info       The wirelength after the iteration.
+ * @param timing_info           The timing analysis after the iteration (nullptr without timing analysis).
+ * @param hold_analysis         False if \p timing_info has no hold results; the hold columns then print N/A.
+ * @param est_success_iteration The iteration at which routing is predicted to succeed.
+ */
 void print_route_status(int itry,
                         double elapsed_sec,
                         float pres_fac,
@@ -135,6 +170,7 @@ void print_route_status(int itry,
                         const OveruseInfo& overuse_info,
                         const WirelengthInfo& wirelength_info,
                         std::shared_ptr<const SetupHoldTimingInfo> timing_info,
+                        bool hold_analysis,
                         float est_success_iteration);
 
 void print_route_status_header();

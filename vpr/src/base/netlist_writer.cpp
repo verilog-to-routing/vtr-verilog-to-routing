@@ -86,6 +86,7 @@
 #include "vtr_log.h"
 #include "vtr_logic.h"
 #include "vtr_version.h"
+#include "tatum/TimingConstraints.hpp"
 
 /* Enable for extra output while calculating LUT masks */
 //#define DEBUG_LUT_MASK

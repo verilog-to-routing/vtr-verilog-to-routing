@@ -103,6 +103,21 @@ void PrintArchInfo(FILE* Echo, const t_arch* arch) {
             VTR_ASSERT(grid_layout.grid_type == e_grid_def_type::FIXED);
             fprintf(Echo, "Layout: '%s' Type: fixed Width: %d Height %d\n", grid_layout.name.c_str(), grid_layout.width, grid_layout.height);
         }
+
+        // Direct cuts: <direct> links removed across a grid line (formulas, as written in the architecture)
+        for (size_t layer = 0; layer < grid_layout.layers.size(); layer++) {
+            for (const t_direct_cut_inf& direct_cut : grid_layout.layers[layer].direct_cuts) {
+                std::string direct_names;
+                for (const std::string& name : direct_cut.direct_names) {
+                    direct_names += (direct_names.empty() ? "" : " ") + name;
+                }
+                fprintf(Echo, "\tDirect cut (layer %zu): directs '%s' %s='%s' repeat='%s' along_start='%s' along_end='%s' along_repeat='%s'\n",
+                        layer, direct_names.c_str(),
+                        direct_cut.dim == e_interposer_cut_type::VERT ? "x" : "y",
+                        direct_cut.loc.c_str(), direct_cut.repeat.c_str(),
+                        direct_cut.along_start.c_str(), direct_cut.along_end.c_str(), direct_cut.along_repeat.c_str());
+            }
+        }
     }
     fprintf(Echo, "*************************************************\n\n");
     //Device

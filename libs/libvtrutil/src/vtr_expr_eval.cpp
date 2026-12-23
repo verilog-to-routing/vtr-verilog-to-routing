@@ -422,30 +422,37 @@ static int get_fobj_precedence(const Formula_Object& fobj) {
     } else if (E_FML_OPERATOR == fobj.type) {
         t_operator op = fobj.data.op;
         switch (op) {
-            case E_OP_AND: //fallthrough
-            case E_OP_OR:  //fallthrough
+            // The relative precedence of these operators is the same as in C
+            case E_OP_OR:
                 precedence = 1;
                 break;
-            case E_OP_ADD: //fallthrough
-            case E_OP_SUB: //fallthrough
+            case E_OP_AND:
+                precedence = 2;
+                break;
+            case E_OP_EQ: //fallthrough
+            case E_OP_AA: // Despite its name, "a += b" is an equality test: has a increased by b?
+                precedence = 3;
+                break;
             case E_OP_GT:  //fallthrough
             case E_OP_LT:  //fallthrough
-            case E_OP_EQ:  //fallthrough
             case E_OP_GTE: //fallthrough
-            case E_OP_LTE: //fallthrough
-            case E_OP_AA:  //falthrough
-                precedence = 2;
+            case E_OP_LTE:
+                precedence = 4;
+                break;
+            case E_OP_ADD: //fallthrough
+            case E_OP_SUB:
+                precedence = 5;
                 break;
             case E_OP_MULT: //fallthrough
             case E_OP_DIV:  //fallthrough
             case E_OP_MOD:
-                precedence = 3;
+                precedence = 6;
                 break;
             case E_OP_MIN: //fallthrough
             case E_OP_MAX: //fallthrough
             case E_OP_LCM: //fallthrough
             case E_OP_GCD:
-                precedence = 4;
+                precedence = 7;
                 break;
             default:
                 throw vtr::VtrError(vtr::string_fmt("in get_fobj_precedence: unrecognized operator: %d\n", op), __FILE__, __LINE__);
@@ -608,6 +615,11 @@ static void handle_comma(const Formula_Object& fobj, vector<Formula_Object>& rpn
 static int parse_rpn_vector(vector<Formula_Object>& rpn_vec) {
     int result = -1;
 
+    // A formula with only whitespace has no entries
+    if (rpn_vec.empty()) {
+        throw vtr::VtrError(vtr::string_fmt("parse_rpn_vector: empty formula\n"), __FILE__, __LINE__);
+    }
+
     /* first entry should always be a number or variable name*/
     if (E_FML_NUMBER != rpn_vec[0].type && E_FML_VARIABLE != rpn_vec[0].type) {
         throw vtr::VtrError(vtr::string_fmt("parse_rpn_vector: first entry is not a number or variable(was %s)\n", rpn_vec[0].to_string().c_str()), __FILE__, __LINE__);
@@ -629,6 +641,11 @@ static int parse_rpn_vector(vector<Formula_Object>& rpn_vec) {
                     throw vtr::VtrError(vtr::string_fmt("parse_rpn_vector(): found multiple numbers in formula, but no operator\n"), __FILE__, __LINE__);
                 }
             } while (E_FML_OPERATOR != rpn_vec[ivec].type);
+
+            // A binary operator needs two operands before it (e.g. "t==", "t%" or the unsupported unary "-1")
+            if (ivec < 2) {
+                throw vtr::VtrError(vtr::string_fmt("parse_rpn_vector: operator '%s' is missing an operand\n", rpn_vec[ivec].to_string().c_str()), __FILE__, __LINE__);
+            }
 
             /* now we apply the selected operation to the two previous entries */
             /* the result is stored in the object that used to be the operation */
@@ -677,6 +694,9 @@ static int apply_rpn_op(const Formula_Object& arg1, const Formula_Object& arg2, 
             result = arg1.data.num * arg2.data.num;
             break;
         case E_OP_DIV:
+            if (arg2.data.num == 0) {
+                throw vtr::VtrError(vtr::string_fmt("in apply_rpn_op: division by zero\n"), __FILE__, __LINE__);
+            }
             result = arg1.data.num / arg2.data.num;
             break;
         case E_OP_MAX:
@@ -713,6 +733,9 @@ static int apply_rpn_op(const Formula_Object& arg1, const Formula_Object& arg2, 
             result = arg1.data.num == arg2.data.num;
             break;
         case E_OP_MOD:
+            if (arg2.data.num == 0) {
+                throw vtr::VtrError(vtr::string_fmt("in apply_rpn_op: modulo by zero\n"), __FILE__, __LINE__);
+            }
             result = arg1.data.num % arg2.data.num;
             break;
         case E_OP_AA:

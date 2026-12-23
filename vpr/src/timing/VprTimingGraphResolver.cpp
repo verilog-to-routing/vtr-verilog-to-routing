@@ -7,23 +7,20 @@
 #include "logic_types.h"
 #include "route_utils.h"
 #include "vpr_error.h"
+#include "blk_loc_registry.h"
 
 VprTimingGraphResolver::VprTimingGraphResolver(const AtomNetlist& netlist,
                                                const AtomLookup& netlist_lookup,
                                                const LogicalModels& models,
                                                const tatum::TimingGraph& timing_graph,
                                                const AnalysisDelayCalculator& delay_calc,
-                                               bool is_flat,
                                                const BlkLocRegistry& blk_loc_registry)
     : netlist_(netlist)
     , netlist_lookup_(netlist_lookup)
     , models_(models)
     , timing_graph_(timing_graph)
     , delay_calc_(delay_calc)
-    , is_flat_(is_flat)
-    , blk_loc_registry_(blk_loc_registry) {
-    VTR_ASSERT_MSG(is_flat_ == delay_calc_.is_flat_, "The timing graph resolver and its delay calculator must agree on whether the routing is flat");
-}
+    , blk_loc_registry_(blk_loc_registry) {}
 
 std::string VprTimingGraphResolver::node_name(tatum::NodeId node) const {
     AtomPinId pin = netlist_lookup_.tnode_atom_pin(node);
@@ -151,14 +148,14 @@ std::vector<tatum::DelayComponent> VprTimingGraphResolver::interconnect_delay_br
     // is disabled, since the delay calculator does not cache them with flat routing.
     ClusterPinId src_pin = ClusterPinId::INVALID();
     ClusterPinId sink_pin = ClusterPinId::INVALID();
-    if (!is_flat_) {
+    if (!delay_calc_.is_flat()) {
         //Force delay calculation to ensure results are cached (redundant if already up-to-date)
         delay_calc_.atom_net_delay(timing_graph_, edge, delay_type);
 
         std::tie(src_pin, sink_pin) = delay_calc_.get_cached_pins(edge, delay_type);
     }
 
-    if (!src_pin && !sink_pin && !is_flat_) {
+    if (!src_pin && !sink_pin && !delay_calc_.is_flat()) {
         //Cluster internal
         tatum::NodeId node = timing_graph_.edge_sink_node(edge);
 
@@ -187,11 +184,14 @@ std::vector<tatum::DelayComponent> VprTimingGraphResolver::interconnect_delay_br
         // yet, e.g. during placement)
         RoutingNetId routing_net = RoutingNetId::INVALID();
 
+        // True for an ignored sink of a net which is routed
+        bool is_unrouted_sink_of_routed_net = false;
+
         tatum::Time net_delay;
         tatum::Time driver_clb_delay;
         tatum::Time sink_clb_delay;
 
-        if (is_flat_) {
+        if (delay_calc_.is_flat()) {
             // With flat routing the connections of the atom nets are routed
             AtomPinId atom_src_pin = netlist_lookup_.tnode_atom_pin(timing_graph_.edge_src_node(edge));
             AtomPinId atom_sink_pin = netlist_lookup_.tnode_atom_pin(timing_graph_.edge_sink_node(edge));
@@ -209,6 +209,7 @@ std::vector<tatum::DelayComponent> VprTimingGraphResolver::interconnect_delay_br
             sink_clb_delay = tatum::Time(0);
 
             sink_net_pin_index = atom_ctx.netlist().pin_net_index(atom_sink_pin);
+            is_unrouted_sink_of_routed_net = atom_ctx.netlist().pin_is_ignored(atom_sink_pin) && !atom_ctx.netlist().net_is_ignored(atom_net);
 
             net_delay = tatum::Time(delay_calc_.inter_cluster_delay(atom_net, 0, sink_net_pin_index, delay_type));
 
@@ -229,6 +230,7 @@ std::vector<tatum::DelayComponent> VprTimingGraphResolver::interconnect_delay_br
             sink_clb_delay = delay_calc_.get_sink_clb_cached_delay(edge, delay_type);
 
             sink_net_pin_index = cluster_ctx.clb_nlist.pin_net_index(sink_pin);
+            is_unrouted_sink_of_routed_net = cluster_ctx.clb_nlist.pin_is_ignored(sink_pin) && !cluster_ctx.clb_nlist.net_is_ignored(cluster_net);
 
             net_delay = tatum::Time(delay_calc_.inter_cluster_delay(cluster_net, 0, sink_net_pin_index, delay_type));
 
@@ -265,13 +267,13 @@ std::vector<tatum::DelayComponent> VprTimingGraphResolver::interconnect_delay_br
             && routing_net.is_valid()) {
             // check if detailed timing report has been selected and that the routing
             // is not empty.
-            if (route_ctx.route_trees[routing_net]) {
+            if (route_ctx.route_trees[routing_net] && !is_unrouted_sink_of_routed_net) {
                 // the route tree exists, so we find the path of the net from source to sink.
                 // Note that the previously declared interblock_component will not be added to the
                 // vector of net components.
                 get_detailed_interconnect_components(components, routing_net, sink_net_pin_index, delay_type);
             } else {
-                // this is an unrouted net as part of global routing.
+                // this is an unrouted net (or an unrouted sink of a routed net) as part of global routing.
                 // We add the tag global net, and push the interblock into the vector of net components.
                 interblock_component.type_name += ":global net";
                 components.push_back(interblock_component);
@@ -375,13 +377,16 @@ void VprTimingGraphResolver::get_detailed_interconnect_components_helper(std::ve
 
     vtr::optional<const RouteTreeNode&> current_node = node;
     while (current_node) {
-        // Process the current interconnect component if it is of type OPIN, CHANX, CHANY, IPIN
-        // Only process SOURCE, SINK in debug report mode
+        // Process the current interconnect component if it is of type OPIN, CHANX, CHANY, CHANZ, MUX, IPIN.
+        // Only process SOURCE, SINK in debug report mode.
+        // Every node with a delay must be reported, since each component's delay is relative to its parent.
         auto rr_type = rr_graph.node_type(RRNodeId(current_node->inode));
         if (rr_type == e_rr_type::OPIN
             || rr_type == e_rr_type::IPIN
             || rr_type == e_rr_type::CHANX
             || rr_type == e_rr_type::CHANY
+            || rr_type == e_rr_type::CHANZ
+            || rr_type == e_rr_type::MUX
             || ((rr_type == e_rr_type::SOURCE || rr_type == e_rr_type::SINK) && (detail_level() == e_timing_report_detail::DEBUG))) {
             tatum::DelayComponent net_component; // declare a new instance of DelayComponent
 

@@ -101,5 +101,4 @@ void generate_post_place_timing_reports(const t_placer_opts& placer_opts,
                                         const t_analysis_opts& analysis_opts,
                                         const SetupTimingInfo& timing_info,
                                         const PlacementDelayCalculator& delay_calc,
-                                        bool is_flat,
                                         const BlkLocRegistry& blk_loc_registry);

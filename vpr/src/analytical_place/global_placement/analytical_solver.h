@@ -20,7 +20,6 @@
 #include "vtr_thread_pool.h"
 #include "vtr_vector.h"
 
-#ifdef EIGEN_INSTALLED
 // The eigen library contains a warning in GCC13 for a null dereference. This
 // causes the CI build to fail due to the warning. Ignoring the warning for
 // these include files. Using push to return to the state of GCC diagnostics.
@@ -31,7 +30,6 @@
 
 // Pop the GCC diagnostics state back to what it was before.
 #pragma GCC diagnostic pop
-#endif // EIGEN_INSTALLED
 
 // Forward declarations
 struct PartialPlacement;
@@ -233,8 +231,6 @@ class IdentityAnalyticalSolver : public AnalyticalSolver {
 };
 
 // The Eigen library is used to solve matrix equations in the following solvers.
-// The solver cannot be built if Eigen is not installed.
-#ifdef EIGEN_INSTALLED
 
 /**
  * @brief An Analytical Solver which tries to minimize the quadratic HPWL
@@ -929,5 +925,3 @@ class B2BSolver : public AnalyticalSolver {
     ///        time. Otherwise they are solved one after the other.
     bool solve_systems_concurrently_;
 };
-
-#endif // EIGEN_INSTALLED

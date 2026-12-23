@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <vector>
 
+#include "atom_netlist.h"
+#include "atom_netlist_utils.h"
 #include "vpr_utils.h"
 #include "vtr_util.h"
 #include "physical_types.h"
@@ -26,6 +28,20 @@ int LbTypeRRGraph::edge_mode(LbRRNodeId src, LbRRNodeId dst) const {
         }
     }
     return -1;
+}
+
+LbRRNodeId LbTypeRRGraph::ext_source_node(const AtomNetlist& atom_netlist, AtomNetId net_id) const {
+    AtomPinId driver_pin = atom_netlist.net_driver(net_id);
+
+    // Constant nets and nets with no driver can enter through any pin.
+    if (!driver_pin.is_valid() || is_constant_generator_net(atom_netlist, net_id)) {
+        return any_pin_ext_source_node_;
+    }
+
+    // A driver that cannot use a <direct> arrives over general routing.
+    const t_model_ports* model_port = atom_netlist.port_model(atom_netlist.pin_port(driver_pin));
+    auto source_it = direct_driver_ext_source_nodes_.find(model_port);
+    return source_it == direct_driver_ext_source_nodes_.end() ? general_routing_ext_source_node_ : source_it->second;
 }
 
 void echo_lb_type_rr_graphs(char* filename, const std::vector<LbTypeRRGraph>& lb_type_rr_graphs) {

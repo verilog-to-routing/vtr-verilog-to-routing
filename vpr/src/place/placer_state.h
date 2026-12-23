@@ -13,6 +13,7 @@
 #include "vpr_net_pins_matrix.h"
 #include "vpr_types.h"
 #include "PlacerTimingCosts.h"
+#include "blk_loc_registry.h"
 
 /**
  * @brief The proposed delay and timing cost of one connection affected by a move.
