@@ -134,8 +134,6 @@ t_wireconn_inf parse_wireconn(pugi::xml_node node,
                               const std::vector<t_arch_switch_inf>& switches,
                               bool can_skip_from_or_to) {
 
-    // Both forms of the tag accept the same attributes. With <from> or <to> children, the
-    // corresponding type and switchpoint attributes are ignored.
     expect_only_attributes(node,
                            {"num_conns", "from_type", "to_type", "from_switchpoint",
                             "to_switchpoint", "from_order", "to_order", "switch_override", "side"},

@@ -236,7 +236,6 @@ t_sb_connection_map* alloc_and_load_switchblock_permutations(const t_chan_detail
     // Holds temporary memory for parsing.
     t_wireconn_scratchpad scratchpad;
 
-    // Owned here until returned, so that it is freed if an error is thrown while it is built
     std::unique_ptr<t_sb_connection_map> sb_conns = std::make_unique<t_sb_connection_map>();
 
     const auto [wire_type_sizes_x, wire_type_sizes_y] = count_wire_type_sizes(chan_details_x, chan_details_y, nodes_per_chan);
