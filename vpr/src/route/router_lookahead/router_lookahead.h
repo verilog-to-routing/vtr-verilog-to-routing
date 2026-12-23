@@ -75,6 +75,15 @@ class RouterLookahead {
      */
     virtual float get_opin_distance_min_delay(int physical_tile_idx, const t_physical_tile_loc& from_loc, const t_physical_tile_loc& to_loc) const = 0;
 
+    /**
+     * @brief Tells whether get_opin_distance_min_delay() depends only on the physical tile type,
+     *        the two layers and the x and y distance between the two locations.
+     *
+     * When it returns false, the delay may also depend on where the two locations are,
+     * or the lookahead does not provide this delay at all.
+     */
+    virtual bool opin_min_delay_depends_only_on_distance() const { return false; }
+
     virtual ~RouterLookahead() {}
 };
 

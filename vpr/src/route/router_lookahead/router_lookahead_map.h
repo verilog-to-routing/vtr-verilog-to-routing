@@ -99,6 +99,9 @@ class MapLookahead final : public RouterLookahead {
 
         return min_delay;
     }
+
+    /// @brief The interposer delay depends on the dice of the two locations, so it is not a function of the distance.
+    bool opin_min_delay_depends_only_on_distance() const override { return !has_interposer_cuts_; }
 };
 
 /**

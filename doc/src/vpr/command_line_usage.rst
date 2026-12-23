@@ -1380,6 +1380,10 @@ The following options are only valid when the placement engine is in timing-driv
      * ``delta_override`` Like ``delta`` but also includes special overrides to ensure effects of direct connects between blocks are accounted for.
        This is potentially more accurate but is more complex and depending on the architecture (e.g. number of direct connects) may increase place run-time.
 
+    The delays of the chosen model are written to the echo file ``placement_delta_delay_model.echo`` when it is enabled with :option:`vpr --echo_file`.
+    For ``simple``, the file has one table of delay against x and y distance for each tile type that can drive a connection and each pair of layers.
+    It has a note instead of the tables when the delay does not depend on the distance alone, which is the case on devices with interposer cuts and with ``--router_lookahead separable``.
+
     **Default:** ``simple``
 
 .. option:: --place_delay_model_reducer {min, max, median, arithmean, geomean}
