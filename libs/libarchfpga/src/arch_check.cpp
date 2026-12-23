@@ -423,7 +423,11 @@ void check_models(t_arch* arch) {
                 while (sink_port != nullptr && sink_port_name != sink_port->name) {
                     sink_port = sink_port->next;
                 }
-                VTR_ASSERT_MSG(sink_port != nullptr, "Combinational sink ports are checked to be outputs when the model is read");
+                if (sink_port == nullptr) {
+                    archfpga_throw(get_arch_file_name(), 0,
+                                   "Model '%s' input port '%s' has combinational sink '%s', which is not an output port of the model\n",
+                                   model.name.c_str(), port->name, sink_port_name.c_str());
+                }
 
                 if (bit_range.high >= sink_port->size) {
                     archfpga_throw(get_arch_file_name(), 0,
