@@ -10,6 +10,7 @@
 #include "physical_types_util.h"
 #include "placer_state.h"
 #include "vpr_error.h"
+#include "vpr_utils.h"
 
 /**
  * @brief Returns the delay of one point to point connection.
@@ -25,9 +26,10 @@ float comp_td_single_connection_delay(const PlaceDelayModel* delay_model,
 
     float delay_source_to_sink = 0.;
 
-    if (!cluster_ctx.clb_nlist.net_is_ignored(net_id)) {
+    ClusterPinId sink_pin = cluster_ctx.clb_nlist.net_pin(net_id, ipin);
+
+    if (!cluster_ctx.clb_nlist.pin_is_ignored(sink_pin)) {
         ClusterPinId source_pin = cluster_ctx.clb_nlist.net_driver(net_id);
-        ClusterPinId sink_pin = cluster_ctx.clb_nlist.net_pin(net_id, ipin);
 
         ClusterBlockId source_block = cluster_ctx.clb_nlist.pin_block(source_pin);
         ClusterBlockId sink_block = cluster_ctx.clb_nlist.pin_block(sink_pin);

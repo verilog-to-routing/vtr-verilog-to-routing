@@ -33,6 +33,7 @@
 
 #include "device_grid.h"
 #include "vpr_context.h"
+#include "noc_storage.h"
 
 // a data structure to store the position information of a noc router in the FPGA device
 struct t_noc_router_tile_position {

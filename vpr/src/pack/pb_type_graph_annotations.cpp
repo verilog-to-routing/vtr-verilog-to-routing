@@ -40,6 +40,7 @@ static void load_delay_annotations(const int line_num,
 static void inferr_unspecified_pb_graph_node_delays(t_pb_graph_node* pb_graph_node);
 static void inferr_unspecified_pb_graph_pin_delays(t_pb_graph_pin* pb_graph_pin);
 static void inferr_unspecified_pb_graph_edge_delays(t_pb_graph_edge* pb_graph_pin);
+static void check_pb_graph_edge_delays(const t_pb_graph_edge* pb_graph_edge);
 
 static t_pb_graph_pin* find_clock_pin(t_pb_graph_node* gnode, std::string_view clock, int line_num);
 
@@ -529,10 +530,12 @@ static void inferr_unspecified_pb_graph_pin_delays(t_pb_graph_pin* pb_graph_pin)
      */
     for (int iedge = 0; iedge < pb_graph_pin->num_input_edges; ++iedge) {
         inferr_unspecified_pb_graph_edge_delays(pb_graph_pin->input_edges[iedge]);
+        check_pb_graph_edge_delays(pb_graph_pin->input_edges[iedge]);
     }
 
     for (int iedge = 0; iedge < pb_graph_pin->num_output_edges; ++iedge) {
         inferr_unspecified_pb_graph_edge_delays(pb_graph_pin->output_edges[iedge]);
+        check_pb_graph_edge_delays(pb_graph_pin->output_edges[iedge]);
     }
 }
 
@@ -547,6 +550,24 @@ static void inferr_unspecified_pb_graph_edge_delays(t_pb_graph_edge* pb_graph_ed
         //No delay specified, the interconnect has no delay
         pb_graph_edge->delay_min = 0.;
         pb_graph_edge->delay_max = 0.;
+    }
+}
+
+static void check_pb_graph_edge_delays(const t_pb_graph_edge* pb_graph_edge) {
+    const t_interconnect* interconnect = pb_graph_edge->interconnect;
+    VTR_ASSERT(interconnect != nullptr);
+    std::string in_pin = pb_graph_edge->input_pin()->to_string();
+    std::string out_pin = pb_graph_edge->output_pin()->to_string();
+    if (pb_graph_edge->delay_min < 0.) {
+        vpr_throw(VPR_ERROR_ARCH, get_arch_file_name(), interconnect->line_num,
+                  "Interconnect '%s' has a negative min delay (%g) from %s to %s",
+                  interconnect->name.c_str(), pb_graph_edge->delay_min, in_pin.c_str(), out_pin.c_str());
+    }
+    if (pb_graph_edge->delay_min > pb_graph_edge->delay_max) {
+        vpr_throw(VPR_ERROR_ARCH, get_arch_file_name(), interconnect->line_num,
+                  "Interconnect '%s' has a min delay (%g) larger than its max delay (%g) from %s to %s",
+                  interconnect->name.c_str(), pb_graph_edge->delay_min, pb_graph_edge->delay_max,
+                  in_pin.c_str(), out_pin.c_str());
     }
 }
 

@@ -1,0 +1,26 @@
+# One carry chain of 12 full adders, which packs into a placement macro of 3 clb on
+# test_direct_cut_arch.xml. Used by the <direct_cut> unit tests (test_direct_cut.cpp).
+.model direct_cut_chain
+.inputs a0 b0
+.outputs s0
+
+.subckt adder a=a0 b=b0 cin=unconn cout=c0_0 sumout=s0_0
+.subckt adder a=a0 b=b0 cin=c0_0 cout=c0_1 sumout=s0_1
+.subckt adder a=a0 b=b0 cin=c0_1 cout=c0_2 sumout=s0_2
+.subckt adder a=a0 b=b0 cin=c0_2 cout=c0_3 sumout=s0_3
+.subckt adder a=a0 b=b0 cin=c0_3 cout=c0_4 sumout=s0_4
+.subckt adder a=a0 b=b0 cin=c0_4 cout=c0_5 sumout=s0_5
+.subckt adder a=a0 b=b0 cin=c0_5 cout=c0_6 sumout=s0_6
+.subckt adder a=a0 b=b0 cin=c0_6 cout=c0_7 sumout=s0_7
+.subckt adder a=a0 b=b0 cin=c0_7 cout=c0_8 sumout=s0_8
+.subckt adder a=a0 b=b0 cin=c0_8 cout=c0_9 sumout=s0_9
+.subckt adder a=a0 b=b0 cin=c0_9 cout=c0_10 sumout=s0_10
+.subckt adder a=a0 b=b0 cin=c0_10 cout=c0_11 sumout=s0
+
+.end
+
+.model adder
+.inputs a b cin
+.outputs cout sumout
+.blackbox
+.end

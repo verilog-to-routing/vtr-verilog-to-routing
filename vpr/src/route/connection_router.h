@@ -30,6 +30,7 @@
 #include "router_stats.h"
 #include "rr_graph_view.h"
 #include "spatial_route_tree_lookup.h"
+#include "route_common.h"
 
 /**
  * @class ConnectionRouter defines the interface for the serial and parallel connection

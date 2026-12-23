@@ -54,6 +54,7 @@
 
 #include "rr_types.h"
 #include "rr_node_indices.h"
+#include "router_lookahead.h"
 
 //#define VERBOSE
 //used for getting the exact count of each edge type and printing it to std out.
@@ -419,6 +420,14 @@ void create_rr_graph(e_graph_type graph_type,
                                router_opts.route_verbosity,
                                router_opts.device_model_warnings);
             } else {
+                // The tileable builder (also used by CRR) does not build scatter-gather patterns
+                if (!device_ctx.arch->scatter_gather_patterns.empty()) {
+                    VPR_FATAL_ERROR(VPR_ERROR_ARCH,
+                                    "Scatter-gather patterns (<scatter_gather_list>) are not supported by the tileable RR graph generator, "
+                                    "which is used for a tileable=\"true\" layout with unidirectional segments and by CRR. "
+                                    "Remove the patterns or use a non-tileable layout.\n");
+                }
+
                 // Note: We do not support dedicated network for clocks in tileable rr_graph generation
                 build_tileable_unidir_rr_graph(block_types,
                                                grid,
@@ -867,6 +876,9 @@ static void build_rr_graph(e_graph_type graph_type,
                                                                                                       route_verbosity,
                                                                                                       device_model_warnings);
 
+    // Scatter-gather nodes are allocated below, after expected_node_count was set; count them too
+    const int num_rr_nodes_before_sg = num_rr_nodes;
+
     // Check whether RR graph need to allocate new nodes for 3D connections.
     // To avoid wasting memory, the data structures are only allocated if we have more than one die in device grid.
     if (grid.get_num_layers() > 1) {
@@ -880,6 +892,7 @@ static void build_rr_graph(e_graph_type graph_type,
                                                                                                              nodes_per_chan,
                                                                                                              num_rr_nodes);
     device_ctx.rr_graph_builder.resize_nodes(num_rr_nodes);
+    expected_node_count += num_rr_nodes - num_rr_nodes_before_sg;
 
     // START IPIN MAP
     // Create ipin map lookups

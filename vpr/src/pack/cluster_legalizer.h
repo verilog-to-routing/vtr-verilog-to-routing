@@ -333,6 +333,8 @@ class ClusterLegalizer {
      *  @param models
      *  @param logical_block_types
      *          The logical block types of the architecture.
+     *  @param directs
+     *          The <direct> connections of the architecture.
      *  @param log_verbosity
      *          Controls how verbose the log messages will be within this class.
      */
@@ -350,6 +352,7 @@ class ClusterLegalizer {
                      float cluster_router_initial_pres_fac,
                      const LogicalModels& models,
                      const std::vector<t_logical_block_type>& logical_block_types,
+                     const std::vector<t_direct_inf>& directs,
                      int log_verbosity);
 
     // This class allocates and deallocates memory within. This class should not

@@ -6,6 +6,8 @@
 #include "physical_types.h"
 #include "physical_types_util.h"
 #include "vpr_context.h"
+#include "partition_region.h"
+#include "region.h"
 
 GridTileLookup::GridTileLookup()
     : max_placement_locations(g_vpr_ctx.device().logical_block_types.size()) {

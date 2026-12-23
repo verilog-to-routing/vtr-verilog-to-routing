@@ -1,6 +1,9 @@
 #include "setup_vib_utils.h"
 
 #include "vpr_error.h"
+#include "vtr_log.h"
+
+#include <cstring>
 
 static void process_from_or_to_tokens(const std::vector<std::string> tokens,
                                       const std::vector<t_physical_tile_type>& physical_tile_types,

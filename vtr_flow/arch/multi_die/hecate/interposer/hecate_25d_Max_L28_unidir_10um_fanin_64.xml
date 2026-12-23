@@ -21,6 +21,11 @@
     wires while tiles farther from the cut (up to Max_L/2 = 14 tiles away) use longer wires
     reaching deeper across the cut.
 
+    The Hecate architecture family is introduced in:
+    A. Poolad, S. Gholami Shahrouz, A. Boutros and V. Betz, "Modeling, Optimizing and
+    Exploring Multi-Die FPGA Routing Architectures," FPL 2026.
+    https://ieeexplore.ieee.org/document/11754250
+
     ##############################
     Parameters
     ##############################

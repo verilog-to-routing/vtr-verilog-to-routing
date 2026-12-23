@@ -1,0 +1,4 @@
+%include "vpr_fixed_chan_width.txt"
+
+#Number of placement macros (carry chains), to show that the chains were placed as macros
+num_place_macros;vpr.out;Placement contains (\d+) placement macros

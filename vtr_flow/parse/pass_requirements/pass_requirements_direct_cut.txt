@@ -1,0 +1,5 @@
+%include "common/pass_requirements.vpr_status.txt"
+
+#Every carry chain must still be placed as a macro, at a position that no <direct_cut> splits
+#(placement is checked by VPR, and a split carry link could not be routed)
+num_place_macros;Equal()

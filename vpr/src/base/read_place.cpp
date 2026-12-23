@@ -13,6 +13,7 @@
 #include "read_place.h"
 #include "read_xml_arch_file.h"
 #include "place_util.h"
+#include "blk_loc_registry.h"
 
 static void read_place_header(std::ifstream& placement_file,
                               const char* net_file,

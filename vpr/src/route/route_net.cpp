@@ -34,7 +34,7 @@ void setup_net(int itry,
     // otherwise, we incrementally reroute by reusing legal parts of the previous iteration.
     // ripup_for_skew forces a full rip-up when the low-skew clock algorithm has just loaded
     // new per-connection delay budgets for this net.
-    if (num_sinks < router_opts.min_incremental_reroute_fanout || itry == 1 || ripup_high_fanout_nets || ripup_for_skew) {
+    if (int(net_list.net_num_non_ignored_sinks(net_id)) < router_opts.min_incremental_reroute_fanout || itry == 1 || ripup_high_fanout_nets || ripup_for_skew) {
         profiling::net_rerouted();
 
         /* rip up the whole net */
@@ -177,11 +177,13 @@ bool should_route_net(const RoutingNetlist& net_list,
         }
     }
 
-    /* If all sinks have been routed to without overuse, no need to route this */
-    if (tree.get_remaining_isinks().empty())
-        return false;
+    // If all sinks have been routed to without overuse, no need to route this.
+    for (size_t isink : tree.get_remaining_isinks()) {
+        if (!net_list.pin_is_ignored(net_list.net_pin(net_id, isink)))
+            return true;
+    }
 
-    return true;
+    return false;
 }
 
 float get_net_pin_criticality(const SetupHoldTimingInfo* timing_info,
@@ -234,5 +236,31 @@ void update_net_delays_from_route_tree(float* net_delay,
         if (!is_isink_reached.get(isink))
             continue;
         update_net_delay_from_isink(net_delay, tree, isink, net_list, inet, timing_info, pin_timing_invalidator);
+    }
+}
+
+void update_net_min_delays_from_route_tree(std::span<float> net_delay_min,
+                                           const RoutingNetlist& net_list,
+                                           RoutingNetId inet,
+                                           RoutingPinTimingInvalidator* pin_timing_invalidator) {
+    const RoutingContext& route_ctx = g_vpr_ctx.routing();
+    const RouteTree& tree = route_ctx.route_trees[inet].value();
+    const vtr::dynamic_bitset<>& is_isink_reached = tree.get_is_isink_reached();
+
+    VTR_ASSERT(net_delay_min.size() == net_list.net_pins(inet).size());
+    std::vector<float> new_delays(net_delay_min.size(), 0.f);
+    tree.load_sink_delays(new_delays, DelayType::MIN);
+
+    for (unsigned int isink = 1; isink < net_list.net_pins(inet).size(); isink++) {
+        if (!is_isink_reached.get(isink))
+            continue;
+
+        if (pin_timing_invalidator && new_delays[isink] != net_delay_min[isink]) {
+            // Delay changed, invalidate for incremental timing update
+            RoutingPinId pin = net_list.net_pin(inet, isink);
+            pin_timing_invalidator->invalidate_connection(pin);
+        }
+
+        net_delay_min[isink] = new_delays[isink];
     }
 }

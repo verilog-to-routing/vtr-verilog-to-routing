@@ -159,6 +159,7 @@ jobs:
     - uses: hendrikmuhs/ccache-action@v1.2.24
       with:
         key: ${{ github.job }}
+        save: ${{ github.ref == 'refs/heads/master' }}
 
     - name: Test
       env:

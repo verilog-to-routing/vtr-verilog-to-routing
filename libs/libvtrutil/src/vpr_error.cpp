@@ -1,5 +1,6 @@
 #include <cstdarg>
 #include <string>
+#include <unordered_set>
 
 #include "vtr_util.h"
 #include "vtr_log.h"

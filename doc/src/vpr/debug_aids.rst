@@ -107,3 +107,5 @@ Available Operators
           * Ex. in_blocks_affected == 11 || temp_count == 9
   * +=
           * Ex. move_num += 8
+
+Operators are evaluated in the same order as in C: arithmetic first, then ``<``, ``>``, ``<=`` and ``>=``, then ``==`` and ``+=``, then ``&&``, and finally ``||``. Brackets can be used to change the order.

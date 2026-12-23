@@ -363,18 +363,9 @@ static void load_pin_classes_in_pb_graph_node(t_pb_graph_node* pb_graph_node) {
 
     // Collect all primitive nodes in the subtree.
     std::vector<t_pb_graph_node*> primitives;
-    std::queue<t_pb_graph_node*> node_queue;
-    node_queue.push(pb_graph_node);
-    while (!node_queue.empty()) {
-        t_pb_graph_node* node = node_queue.front();
-        node_queue.pop();
-        if (node->is_primitive()) {
-            primitives.push_back(node);
-        } else {
-            for (int mode_idx = 0; mode_idx < node->pb_type->num_modes; mode_idx++)
-                for (int pb_type_idx = 0; pb_type_idx < node->pb_type->modes[mode_idx].num_pb_type_children; pb_type_idx++)
-                    for (int pb_num_idx = 0; pb_num_idx < node->pb_type->modes[mode_idx].pb_type_children[pb_type_idx].num_pb; pb_num_idx++)
-                        node_queue.push(&node->child_pb_graph_nodes[mode_idx][pb_type_idx][pb_num_idx]);
+    for (t_pb_graph_node& node : pb_graph_node->subtree()) {
+        if (node.is_primitive()) {
+            primitives.push_back(&node);
         }
     }
 

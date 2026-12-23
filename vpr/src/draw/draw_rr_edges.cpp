@@ -606,6 +606,12 @@ void draw_rr_edge(RRNodeId inode, RRNodeId prev_node, ezgl::color color, ezgl::r
         return;
     }
 
+    // MUX nodes (e.g. local scatter-gather muxes) are not drawn yet, so skip their edges rather than
+    // failing on an unexpected connection (e.g. when drawing a routed net that goes through a mux)
+    if (rr_type == e_rr_type::MUX || prev_type == e_rr_type::MUX) {
+        return;
+    }
+
     g->set_color(color, edge_visibility.alpha);
 
     if (!inode_inter_cluster && !prev_node_inter_cluster) {

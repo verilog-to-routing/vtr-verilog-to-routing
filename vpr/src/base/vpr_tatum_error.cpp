@@ -1,5 +1,6 @@
 #include "vpr_tatum_error.h"
 #include "globals.h"
+#include "tatum/TimingGraph.hpp"
 
 std::string format_tatum_error(const tatum::Error& error) {
     std::string msg;
