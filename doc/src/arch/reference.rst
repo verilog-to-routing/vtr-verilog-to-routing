@@ -3296,7 +3296,7 @@ The full format is documented below.
             In a bidirectional switch block, each connection between the filtered sets is also made in the reverse direction.
             The filters are not evaluated again for the reverse direction.
 
-            .. note:: ``filter`` must not be empty, and is not supported in :ref:`scatter_gather_patterns`. It is only available on ``<from>`` and ``<to>`` tags, not with the ``from_type``/``to_type`` attributes of ``<wireconn>``.
+            .. note:: ``filter`` must not be empty. It is only available on ``<from>`` and ``<to>`` tags, not with the ``from_type``/``to_type`` attributes of ``<wireconn>``.
 
             **Default:** All wires that match ``type`` and ``switchpoint`` are used.
 

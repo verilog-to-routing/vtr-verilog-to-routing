@@ -162,17 +162,6 @@ t_wireconn_inf parse_wireconn(pugi::xml_node node,
         wireconn.sides.insert(CHAR_SIDE_MAP.at(side_char));
     }
 
-    // Only scatter-gather patterns can skip the from or to set
-    if (can_skip_from_or_to) {
-        for (const std::vector<t_wire_switchpoints>* switchpoint_set : {&wireconn.from_switchpoint_set, &wireconn.to_switchpoint_set}) {
-            for (const t_wire_switchpoints& wire_switchpoints : *switchpoint_set) {
-                if (!wire_switchpoints.filter.empty()) {
-                    archfpga_throw(loc_data.filename_c_str(), loc_data.line(node), "filter is not supported in scatter-gather patterns\n");
-                }
-            }
-        }
-    }
-
     return wireconn;
 }
 
