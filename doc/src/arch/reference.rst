@@ -61,6 +61,9 @@ Each of these contains ``<port>`` tags:
 
     :opt_param combinational_sink_ports: A space-separated list of output ports which are combinationally connected to the current input port. Default: No combinational connections (if unspecified)
 
+        For example, ``v[3:1]`` connects the input port to bits 3, 2, and 1 of output port ``v``.
+        Write ``v[3]`` to connect only bit 3, or just ``v`` to connect all bits.
+
     Defines the port for a model.
 
 An example models section containing a combinational primitive ``adder`` and a sequential primitive ``single_port_ram`` follows:
