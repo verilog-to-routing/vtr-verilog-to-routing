@@ -1,66 +1,44 @@
 # VTR Agent Guide
 
-This file provides guidance to AI coding agents working in this repository.
+Guidance for AI coding agents working in this repository.
 
-## Quick Reference
+## Detailed Guides
 
-Detailed guides are in `doc/agents/`. Read the relevant file before starting work in that area:
+Read the relevant guide in `doc/agents/` before working in that area:
 
-- `doc/agents/coding.md` — read before writing or reviewing any C++ code
-- `doc/agents/codebase.md` — read before exploring or navigating the codebase
-- `doc/agents/testing.md` — read before adding or running tests
-- `doc/agents/build.md` — read before building or changing build configuration
+- `doc/agents/coding.md` — C++/Python style, formatting, Doxygen, assertions, errors, logging
+- `doc/agents/codebase.md` — repo layout, VPR stages/data flow, `g_vpr_ctx`, external code
+- `doc/agents/build.md` — `make` targets, build types, cache gotchas, faster dev builds
+- `doc/agents/testing.md` — unit tests, VTR flow/task runs, regression tests, golden results
+
+## Working Rules
+
+- **No autonomous builds or test runs.** Only build or run tests when prompted. Suggest a build at natural checkpoints or when you need compiler output.
+- **No autonomous commits or PRs.** VTR requires humans to author all commits and pull requests. Produce code and explanations for review; never add `Co-Authored-By` lines.
+- **Do not edit external code directly.** `libs/EXTERNAL/` and `abc/` come from upstream repos (see `doc/agents/codebase.md`).
+- **Stay architecture-agnostic.** VTR reads the target FPGA architecture from XML at runtime (`libarchfpga`); never hardcode architecture-specific assumptions in CAD algorithms.
 
 ## Project Overview
 
-VTR (Verilog-to-Routing) is an open-source FPGA CAD framework. It takes Verilog as input and produces place-and-route results for FPGA architectures. The full flow runs:
+VTR (Verilog-to-Routing) is an open-source FPGA CAD framework (Verilog → place-and-route):
 
-1. **PARMYS** (Yosys-based) — Elaboration, synthesis, partial mapping (maintained here; Yosys itself is external)
-2. **ABC** — Logic optimization and technology mapping (external, do not modify)
-3. **VPR** — Packing, placement, routing, and timing analysis (**primary development target**)
+1. **Parmys** (`parmys/`) or **Mosaic** (`mosaic/`) — Yosys-based synthesis frontends (Yosys is external)
+2. **ABC** (`abc/`) — Logic optimization and tech-mapping (external; skipped by Mosaic, which runs Yosys's internal ABC)
+3. **VPR** (`vpr/`) — Packing, placement, routing, and timing analysis (**primary development target**)
 
-A defining feature: VTR targets many different FPGA architectures, with the target architecture passed in as an XML file at runtime. CAD algorithms must therefore avoid hardcoding architecture-specific assumptions — the architecture is parsed at startup into data structures defined in `libarchfpga`.
+## Essential Commands
 
-See `doc/agents/codebase.md` for the full directory layout and VPR internal structure.
-
-## Building
-
-Always run `make` from the root directory — never invoke `cmake` directly. Build artifacts go in `build/`.
+Always invoke `make` from the repo root (never `cmake` directly); build output goes in `build/`.
 
 ```shell
-make          # full build
-make -j8 vpr  # specific target with parallel jobs
+# Build
+make -j$(nproc) vpr            # build VPR only (or `make` for everything)
+
+# Python environment (required for vtr_flow/scripts/ and run_reg_test.py)
+source .venv/bin/activate      # run `make env` first if .venv does not exist
+
+# Tests (when prompted)
+make && make test              # build and run unit tests
+./run_reg_test.py vtr_reg_basic       # fast smoke regression (~1 min)
+./run_reg_test.py vtr_reg_strong -j4  # main functionality suite (~20 min)
 ```
-
-Only build the project when prompted to. Suggest a build to the user once you reach a natural checkpoint (e.g., a self-contained change is complete and ready for review) or when you need see the compiler output.
-
-See `doc/agents/build.md` for debug builds, CMake options, and build speed tips.
-
-## Python Environment
-
-Many scripts in `vtr_flow/scripts/` require the Python virtual environment. activate it with:
-
-```shell
-source .venv/bin/activate
-```
-
-## Running Tests
-
-Only run tests when prompted to.
-
-```shell
-# Fast smoke test (~1 min)
-./run_reg_test.py vtr_reg_basic
-
-# Full functionality check (~20 min)
-./run_reg_test.py vtr_reg_strong -j4
-
-# All unit tests
-make && make test
-```
-
-See `doc/agents/testing.md` for unit test details and how to add or update regression tests.
-
-## AI Usage Policy
-
-VTR requires that humans author all commits and pull requests. Do not create commits or open pull requests autonomously. When helping a developer, produce code and explanations for them to review, and let them decide what to commit and how to phrase the commit message. Do not add `Co-Authored-By: Claude` or similar lines to commit messages.
