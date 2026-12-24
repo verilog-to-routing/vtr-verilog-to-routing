@@ -155,12 +155,7 @@ static void load_pack_pattern_annotations(const int line_num,
                     /* jluu Todo: This is inefficient, I know the interconnect so I know what edges exist
                      * can use this info to only annotate existing edges */
                     if (iedge != in_port[i][j]->num_output_edges) {
-                        t_pb_graph_edge* edge = in_port[i][j]->output_edges[iedge];
-                        edge->num_pack_patterns++;
-                        edge->pack_pattern_names.resize(edge->num_pack_patterns);
-                        edge->pack_pattern_names[edge->num_pack_patterns - 1] = std::string(value);
-                        edge->pack_pattern_allow_multi_fanout.resize(edge->num_pack_patterns, false);
-                        edge->pack_pattern_allow_multi_fanout[edge->num_pack_patterns - 1] = allow_multi_fanout;
+                        in_port[i][j]->output_edges[iedge]->add_pack_pattern(std::string(value), allow_multi_fanout);
                     }
                 }
             }
