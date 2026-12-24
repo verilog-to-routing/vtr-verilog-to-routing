@@ -472,7 +472,7 @@ void get_switchpoint_wires(const t_chan_seg_details* chan_details,
                            bool is_dest,
                            std::vector<t_wire_switchpoint>& output_wires,
                            std::vector<t_wire_switchpoint>& scratch_wires,
-                           SbFormulaCache* formula_cache) {
+                           SbFormulaCache& formula_cache) {
     output_wires.clear();
 
     int seg_coord = (chan_type == e_rr_type::CHANY) ? y : x;
@@ -480,13 +480,14 @@ void get_switchpoint_wires(const t_chan_seg_details* chan_details,
     for (const t_wire_switchpoints& wire_switchpoints : wire_switchpoints_vec) {
         std::string_view wire_type = wire_switchpoints.segment_name;
 
-        if (wire_type_sizes.find(wire_type) == wire_type_sizes.end()) {
+        auto type_it = wire_type_sizes.find(wire_type);
+        if (type_it == wire_type_sizes.end()) {
             // wire_type_sizes may not contain wire_type if its seg freq is 0
             continue;
         }
 
         // Get the starting index and range of wires belonging to this type
-        const t_wire_info& type_info = wire_type_sizes.at(wire_type);
+        const t_wire_info& type_info = type_it->second;
         int first_type_wire = type_info.start;
         int last_type_wire = first_type_wire + type_info.num_wires - 1;
 
@@ -541,15 +542,14 @@ void get_switchpoint_wires(const t_chan_seg_details* chan_details,
         // Keep only the wires selected by the filter of this entry. In the filter, t is the index of the wire
         // among the wires collected for this entry, and W is the number of these wires.
         if (!wire_switchpoints.filter.empty()) {
-            VTR_ASSERT_MSG(formula_cache != nullptr, "A formula cache is required to evaluate wire filters");
             const size_t num_collected = output_wires.size() - first_collected;
             size_t num_kept = 0;
             for (size_t t = 0; t < num_collected; ++t) {
                 int keep_wire;
                 try {
-                    keep_wire = formula_cache->evaluate(wire_switchpoints.filter, num_collected, t);
+                    keep_wire = formula_cache.evaluate(wire_switchpoints.filter, num_collected, t);
                 } catch (const vtr::VtrError& error) {
-                    VPR_FATAL_ERROR(VPR_ERROR_ARCH, "Could not evaluate the filter \"%s\" of a switch block <%s> (t=%zu, W=%zu): %s",
+                    VPR_FATAL_ERROR(VPR_ERROR_ARCH, "Could not evaluate the filter \"%s\" of a wireconn <%s> (t=%zu, W=%zu): %s",
                                     wire_switchpoints.filter.c_str(), is_dest ? "to" : "from", t, num_collected, error.what());
                 }
                 if (keep_wire != 0) {
@@ -572,7 +572,13 @@ int evaluate_num_conns_formula(vtr::FormulaParser& formula_parser,
     formula_data.set_var_value("from", from_wire_count);
     formula_data.set_var_value("to", to_wire_count);
 
-    return formula_parser.parse_formula(num_conns_formula, formula_data);
+    int num_conns = formula_parser.parse_formula(num_conns_formula, formula_data);
+    if (num_conns < 0) {
+        VPR_FATAL_ERROR(VPR_ERROR_ARCH, "num_conns \"%s\" of a wireconn is negative (%d) with from=%zu and to=%zu",
+                        num_conns_formula.c_str(), num_conns, from_wire_count, to_wire_count);
+    }
+
+    return num_conns;
 }
 
 int SbFormulaCache::evaluate(const std::string& formula, int W, int t) {

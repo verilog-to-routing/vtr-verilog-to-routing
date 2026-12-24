@@ -29,6 +29,7 @@ struct t_sg_scratchpad {
     std::vector<t_chan_loc> scatter_channels;      ///< Valid channel locations adjacent to scatter_loc
     std::vector<t_wire_switchpoint> chan_wires;    ///< Matching wires collected for a single channel
     std::vector<t_wire_switchpoint> scratch_wires; ///< Direction-filtered wire buffer reused by get_switchpoint_wires()
+    SbFormulaCache formula_cache;                  ///< Memoized wire filter formula results reused across channels and locations
 };
 
 //
@@ -445,7 +446,8 @@ static void find_candidate_wires(const std::vector<t_chan_loc>& channels,
 
         get_switchpoint_wires(chan_details, chan.chan_type, chan.location.x, chan.location.y, chan.side,
                               wire_switchpoints_vec, wire_type_sizes, is_dest,
-                              scratchpad.chan_wires, scratchpad.scratch_wires);
+                              scratchpad.chan_wires, scratchpad.scratch_wires,
+                              scratchpad.formula_cache);
 
         for (const t_wire_switchpoint& wire_switchpoint : scratchpad.chan_wires) {
             candidates.push_back({chan, wire_switchpoint});

@@ -115,7 +115,38 @@ int get_switchpoint_of_wire(e_rr_type chan_type,
                             int seg_coord,
                             e_side sb_side);
 
-class SbFormulaCache;
+/**
+ * @brief Memoizes switch block permutation and wire filter formula results.
+ *
+ * A formula's result depends only on the formula string and the values of its
+ * variables W and t. These repeat across connections and switch block locations,
+ * so results are cached to avoid re-parsing the formula for every connection.
+ */
+class SbFormulaCache {
+  public:
+    /**
+     * @brief Evaluates a formula for the given W and t.
+     *
+     * Returns the raw (unadjusted) formula result. Parses the formula only on the
+     * first call for a given (formula, W, t) and returns the cached result afterwards.
+     *
+     * @param formula Formula string from the architecture file.
+     * @param W       Effective wire set size.
+     * @param t       Index of the wire within the set.
+     */
+    int evaluate(const std::string& formula, int W, int t);
+
+  private:
+    /// Parser used on cache misses
+    vtr::FormulaParser formula_parser_;
+
+    /// Variable values passed to the parser
+    vtr::t_formula_data formula_data_;
+
+    /// Cached raw formula results, indexed by the formula string as written in the
+    /// architecture file, then by the (W, t) pair the formula was evaluated with
+    std::unordered_map<std::string, std::unordered_map<std::pair<int, int>, int, vtr::hash_pair>> results_;
+};
 
 /**
  * @brief Collects wire indices and switchpoints in a channel segment matching the given wire types and switchpoints.
@@ -135,7 +166,7 @@ class SbFormulaCache;
  *                              false if collecting source wires (driving into the switch block).
  * @param output_wires          Cleared and populated with matching wire/switchpoint pairs.
  * @param scratch_wires         Scratch buffer reused across calls to hold direction-filtered per-wire switchpoints.
- * @param formula_cache         Optional cache used to evaluate per-entry wire filters when any entry has a non-empty filter.
+ * @param formula_cache         Cache used to evaluate per-entry wire filters when any entry has a non-empty filter.
  */
 void get_switchpoint_wires(const t_chan_seg_details* chan_details,
                            e_rr_type chan_type,
@@ -147,49 +178,16 @@ void get_switchpoint_wires(const t_chan_seg_details* chan_details,
                            bool is_dest,
                            std::vector<t_wire_switchpoint>& output_wires,
                            std::vector<t_wire_switchpoint>& scratch_wires,
-                           SbFormulaCache* formula_cache = nullptr);
+                           SbFormulaCache& formula_cache);
 
 /**
  * @brief Evaluates a connection formula for scatter/gather and custom switchblock patterns.
  *
  * Sets variables "from" and "to" to the given wire counts and evaluates
- * the formula string using the provided parser
+ * the formula string using the provided parser. Throws an architecture error if the result is negative.
  */
 int evaluate_num_conns_formula(vtr::FormulaParser& formula_parser,
                                vtr::t_formula_data& formula_data,
                                const std::string& num_conns_formula,
                                size_t from_wire_count,
                                size_t to_wire_count);
-
-/**
- * @brief Memoizes switch block permutation formula results.
- *
- * A permutation formula's result depends only on the formula string and the values
- * of its variables W and t. These repeat across connections and switch block locations,
- * so results are cached to avoid re-parsing the formula for every connection.
- */
-class SbFormulaCache {
-  public:
-    /**
-     * @brief Evaluates a permutation formula for the given W and t.
-     *
-     * Returns the raw (unadjusted) formula result. Parses the formula only on the
-     * first call for a given (formula, W, t) and returns the cached result afterwards.
-     *
-     * @param formula Permutation formula string from the architecture file.
-     * @param W       Size of the destination wire set.
-     * @param t       Index of the source wire within the source set.
-     */
-    int evaluate(const std::string& formula, int W, int t);
-
-  private:
-    /// Parser used on cache misses
-    vtr::FormulaParser formula_parser_;
-
-    /// Variable values passed to the parser
-    vtr::t_formula_data formula_data_;
-
-    /// Cached raw formula results, indexed by the formula string as written in the
-    /// architecture file, then by the (W, t) pair the formula was evaluated with
-    std::unordered_map<std::string, std::unordered_map<std::pair<int, int>, int, vtr::hash_pair>> results_;
-};

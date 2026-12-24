@@ -366,13 +366,13 @@ static void compute_wireconn_connections(e_directionality directionality,
     get_switchpoint_wires(from_chan_details[from_loc.x][from_loc.y].data(), from_chan_type, from_loc.x, from_loc.y, sb_conn.from_side,
                           wireconn.from_switchpoint_set, wire_type_sizes_from, /*is_dest=*/false,
                           scratchpad->potential_src_wires, scratchpad->scratch_wires,
-                          &scratchpad->formula_cache);
+                          scratchpad->formula_cache);
     apply_switchpoint_order(scratchpad->potential_src_wires, wireconn.from_switchpoint_order, rng);
 
     get_switchpoint_wires(to_chan_details[to_loc.x][to_loc.y].data(), to_chan_type, to_loc.x, to_loc.y, sb_conn.to_side,
                           wireconn.to_switchpoint_set, wire_type_sizes_to, /*is_dest=*/true,
                           scratchpad->potential_dest_wires, scratchpad->scratch_wires,
-                          &scratchpad->formula_cache);
+                          scratchpad->formula_cache);
     apply_switchpoint_order(scratchpad->potential_dest_wires, wireconn.to_switchpoint_order, rng);
 
     const std::vector<t_wire_switchpoint>& potential_src_wires = scratchpad->potential_src_wires;
@@ -434,10 +434,6 @@ static void compute_wireconn_connections(e_directionality directionality,
                                                wireconn.num_conns_formula,
                                                potential_src_wires.size(),
                                                potential_dest_wires.size());
-    if (num_conns < 0) {
-        VPR_FATAL_ERROR(VPR_ERROR_ARCH, "num_conns \"%s\" of a switch block wireconn is negative (%d) with from=%zu and to=%zu",
-                        wireconn.num_conns_formula.c_str(), num_conns, potential_src_wires.size(), potential_dest_wires.size());
-    }
 
     VTR_LOGV(verbose, "  num_conns: %zu\n", num_conns);
 
