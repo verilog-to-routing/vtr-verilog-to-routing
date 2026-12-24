@@ -1329,6 +1329,8 @@ constexpr int NO_FIXED_CHANNEL_WIDTH = -1;
 struct t_router_opts {
     bool read_rr_edge_metadata = false;
     bool do_check_rr_graph = true;
+    /// Whether to adjust RR graph SINK node locations to the average coordinate of their connected cluster-edge IPINs.
+    bool correct_rr_sink_locs = true;
 
     /// Present sharing penalty factor used for the very first (congestion mapping) Pathfinder iteration.
     float first_iter_pres_fac;

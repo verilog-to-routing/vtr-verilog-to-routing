@@ -3394,6 +3394,13 @@ static void add_routing_options(argparse::ArgumentParser& parser, t_options& arg
               " End users who are given fixed architecture and RR graph files can safely set this parameter to off.")
         .default_value("on")
         .show_in(argparse::ShowIn::HELP_ONLY);
+
+    route_grp.add_argument<bool, ParseOnOff>(args.correct_rr_sink_locs, "--correct_rr_sink_locs")
+        .help("Controls whether VTR adjusts the locations of RR graph SINK nodes to the average coordinate of their connected cluster-edge IPINs."
+              " Skipping this correction (off) makes sense if you are loading an externally generated RR graph (via --read_rr_graph) and you do not want VTR to change the position of the SINK nodes."
+              " Otherwise, this correction speeds up routing.")
+        .default_value("on")
+        .show_in(argparse::ShowIn::HELP_ONLY);
 }
 
 /**

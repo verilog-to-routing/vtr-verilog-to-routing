@@ -238,6 +238,7 @@ struct t_options {
 
     // Router Options
     argparse::ArgValue<bool> check_rr_graph;
+    argparse::ArgValue<bool> correct_rr_sink_locs;
     argparse::ArgValue<int> max_router_iterations;
     argparse::ArgValue<float> first_iter_pres_fac;
     argparse::ArgValue<float> initial_pres_fac;

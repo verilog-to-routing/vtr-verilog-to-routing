@@ -371,6 +371,7 @@ static void show_router_opts(const t_router_opts& router_opts) {
     VTR_LOG("router_opts.initial_acc_cost_chan_congestion_threshold: %f\n", router_opts.initial_acc_cost_chan_congestion_threshold);
     VTR_LOG("router_opts.initial_acc_cost_chan_congestion_weight: %f\n", router_opts.initial_acc_cost_chan_congestion_weight);
     VTR_LOG("router_opts.do_check_rr_graph: %s\n", router_opts.do_check_rr_graph ? "true" : "false");
+    VTR_LOG("router_opts.correct_rr_sink_locs: %s\n", router_opts.correct_rr_sink_locs ? "true" : "false");
     VTR_LOG("router_opts.verify_binary_search: %s\n", router_opts.verify_binary_search ? "true" : "false");
     VTR_LOG("router_opts.min_channel_width_hint: %d\n", router_opts.min_channel_width_hint);
     VTR_LOG("router_opts.read_rr_edge_metadata: %s\n", router_opts.read_rr_edge_metadata ? "true" : "false");
