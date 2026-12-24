@@ -100,6 +100,7 @@ struct t_lb_router_params {
     float pres_fac;
     float pres_fac_mult;
     float hist_fac;
+    float astar_fac;
 };
 
 /**
@@ -206,7 +207,7 @@ enum class e_commit_remove {
  *
  * Example usage:
  *      // Construct the router object.
- *      ClusterRouter cluster_router(lb_type_rr_graphs[cluster_type->index], cluster_type, valid_feedback_pins, lookahead);
+ *      ClusterRouter cluster_router(lb_type_rr_graphs[cluster_type->index], cluster_type, valid_feedback_pins, lookahead, astar_fac, initial_pres_fac);
  *
  *      // Add atoms as targets for the router.
  *      cluster_router.add_atom_as_target(blk_id1, atom_to_pb);
@@ -259,6 +260,8 @@ class ClusterRouter {
      *                              caller and must outlive this router.
      *  @param lookahead            Estimate of the remaining cost to the sinks of this type.
      *                              Owned by the caller and must outlive this router.
+     *  @param astar_fac            Factor the lookahead's estimate is multiplied by.
+     *  @param initial_pres_fac     Congestion factor of the first routing iteration.
      *  @param enable_hot_start     When true, each call to try_intra_lb_route
      *                              seeds unchanged nets from the last successful
      *                              route before running pathfinder, reducing
@@ -268,6 +271,8 @@ class ClusterRouter {
                   t_logical_block_type_ptr type,
                   const std::unordered_set<int>& valid_feedback_pins,
                   ClusterRouterLookahead& lookahead,
+                  float astar_fac,
+                  float initial_pres_fac,
                   bool enable_hot_start = false);
 
     /**
