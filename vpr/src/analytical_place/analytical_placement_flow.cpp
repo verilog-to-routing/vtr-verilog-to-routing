@@ -280,7 +280,8 @@ void run_analytical_placement_flow(t_vpr_setup& vpr_setup) {
     const Prepacker prepacker(atom_nlist,
                               device_ctx.arch->models,
                               device_ctx.logical_block_types,
-                              g_vpr_ctx.floorplanning().relative_macros);
+                              g_vpr_ctx.floorplanning().relative_macros,
+                              g_vpr_ctx.floorplanning().constraints);
 
     // Pre-compute the pre-clustering timing delays. This object will be passed
     // into the global placer and the full legalizer to make them timing driven.

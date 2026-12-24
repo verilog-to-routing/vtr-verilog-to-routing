@@ -49,6 +49,7 @@
 #include "attraction_groups.h"
 #include "cluster_legalizer.h"
 #include "cluster_util.h"
+#include "globals.h"
 #include "greedy_candidate_selector.h"
 #include "greedy_seed_selector.h"
 #include "logic_types.h"
@@ -56,8 +57,10 @@
 #include "prepack.h"
 #include "relative_macro_packing.h"
 #include "logical_ram_infer.h"
+#include "user_place_constraints.h"
 #include "vpr_context.h"
 #include "vtr_math.h"
+#include "vtr_util.h"
 
 namespace {
 
@@ -96,6 +99,33 @@ const char* block_pack_status_name(e_block_pack_status status) {
         default:
             VPR_FATAL_ERROR(VPR_ERROR_PACK, "Unknown block pack status %d.", static_cast<int>(status));
     }
+}
+
+/**
+ * @brief List the floorplan-constrained atoms of a molecule and their partitions, for an error message.
+ *
+ * Call it only when floorplanning ruled out a cluster for the molecule, so at least one atom is constrained.
+ */
+std::string describe_molecule_floorplan_constraints(const t_pack_molecule& molecule,
+                                                    const AtomNetlist& atom_netlist,
+                                                    const UserPlaceConstraints& place_constraints) {
+    std::string description = "\tFloorplan constraints ruled out candidate logic blocks. Constrained atoms of the molecule:\n";
+    int num_constrained_atoms = 0;
+    for (AtomBlockId blk_id : molecule.atom_block_ids) {
+        if (!blk_id.is_valid()) {
+            continue;
+        }
+        PartitionId part_id = place_constraints.get_atom_partition(blk_id);
+        if (!part_id.is_valid()) {
+            continue;
+        }
+        description += vtr::string_fmt("\t\t'%s' in partition '%s'\n",
+                                       atom_netlist.block_name(blk_id).c_str(),
+                                       place_constraints.get_partition(part_id).get_name().c_str());
+        num_constrained_atoms++;
+    }
+    VTR_ASSERT(num_constrained_atoms > 0);
+    return description;
 }
 
 } // namespace
@@ -502,6 +532,7 @@ LegalizationClusterId GreedyClusterer::start_new_cluster_(
 
     //Try packing into each candidate type
     bool success = false;
+    bool failed_floorplanning = false;
     t_logical_block_type_ptr block_type;
     LegalizationClusterId new_cluster_id;
     for (auto type : candidate_types) {
@@ -510,6 +541,7 @@ LegalizationClusterId GreedyClusterer::start_new_cluster_(
         for (int j = 0; j < type->pb_graph_head->pb_type->num_modes && !success; j++) {
             std::tie(pack_result, new_cluster_id) = cluster_legalizer.start_new_cluster(seed_mol_id, type, j);
             success = (pack_result == e_block_pack_status::BLK_PASSED);
+            failed_floorplanning |= (pack_result == e_block_pack_status::BLK_FAILED_FLOORPLANNING);
         }
 
         if (success) {
@@ -524,9 +556,13 @@ LegalizationClusterId GreedyClusterer::start_new_cluster_(
 
     if (!success) {
         // Include site-specific failures in the error if the seed is locked.
-        std::string locked_site_reason;
+        std::string failure_reason;
         if (cluster_legalizer.relative_macro_packer())
-            locked_site_reason = cluster_legalizer.relative_macro_packer()->describe_locked_site_failure(seed_mol_id, candidate_types);
+            failure_reason = cluster_legalizer.relative_macro_packer()->describe_locked_site_failure(seed_mol_id, candidate_types);
+
+        // Name the constrained atoms, since their floorplan constraints may be what no block type can meet.
+        if (failed_floorplanning)
+            failure_reason += describe_molecule_floorplan_constraints(seed_mol, atom_netlist_, g_vpr_ctx.floorplanning().constraints);
 
         // All candidate block types and modes have failed.
         if (seed_mol.type == e_pack_pattern_molecule_type::MOLECULE_FORCED_PACK) {
@@ -535,13 +571,13 @@ LegalizationClusterId GreedyClusterer::start_new_cluster_(
                             "\tPattern %s %s\n%s",
                             seed_mol.pack_pattern->name.c_str(),
                             root_atom_name.c_str(),
-                            locked_site_reason.c_str());
+                            failure_reason.c_str());
         } else {
             VPR_FATAL_ERROR(VPR_ERROR_PACK,
                             "Can not find any logic block that can implement molecule.\n"
                             "\tAtom %s (%s)\n%s",
                             root_atom_name.c_str(), arch_.models.model_name(root_model_id).c_str(),
-                            locked_site_reason.c_str());
+                            failure_reason.c_str());
         }
     }
 
