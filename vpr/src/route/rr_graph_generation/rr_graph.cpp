@@ -1434,14 +1434,21 @@ std::vector<vtr::Matrix<int>> alloc_and_load_actual_fc(const std::vector<t_physi
             // For example, a in 2-layer architecture, an OPIN at the bottom layer may connect to CHANZ wires
             // going upward, but it doesn't make sense to connect it to CHANZ wires going downward.
             int fac = 1;
+            // Pins that only drive wires of one direction connect to single wires instead of INC/DEC pairs
+            bool single_dir = false;
             if (directionality == UNI_DIRECTIONAL && segment_inf[iseg].parallel_axis != e_parallel_axis::Z_AXIS) {
-                fac = 2;
+                single_dir = (fc_spec.dir != e_fc_dir::BOTH);
+                fac = single_dir ? 1 : 2;
             }
 
             // Calculate how many connections there should be across all the pins in this fc_spec
             int total_connections = 0;
             if (fc_spec.fc_value_type == e_fc_value_type::FRACTIONAL) {
                 float conns_per_pin = fac * sets_per_seg_type[iseg] * fc_spec.fc_value;
+                if (single_dir) {
+                    // The fraction is still of all the tracks (2 per set), but only half of them go in the pin's direction
+                    conns_per_pin = 2 * sets_per_seg_type[iseg] * std::min(fc_spec.fc_value, 0.5f);
+                }
                 float flt_total_connections = conns_per_pin * fc_spec.pins.size();
                 total_connections = vtr::nint(flt_total_connections); //Round to integer
             } else {
@@ -1495,14 +1502,15 @@ std::vector<vtr::Matrix<int>> alloc_and_load_actual_fc(const std::vector<t_physi
             if (segment_inf[iseg].parallel_axis != e_parallel_axis::Z_AXIS) {
                 for (int ipin : fc_spec.pins) {
                     // It is possible that we may want more connections that wires of this type exist;
-                    // clip to the maximum number of wires
-                    if (Fc[itype][ipin][iseg] > sets_per_seg_type[iseg] * fac) {
+                    // clip to the maximum number of wires. Single-direction pins are clipped (with a warning) when
+                    // their edges are created, to the number of wires that start next to the pin.
+                    if (!single_dir && Fc[itype][ipin][iseg] > sets_per_seg_type[iseg] * fac) {
                         *Fc_clipped = true;
                         Fc[itype][ipin][iseg] = sets_per_seg_type[iseg] * fac;
                     }
 
                     VTR_ASSERT_MSG(Fc[itype][ipin][iseg] >= 0, "Calculated absolute Fc must be positive");
-                    VTR_ASSERT_MSG(Fc[itype][ipin][iseg] % fac == 0, "Calculated absolute Fc must be divisible by 1 (bidir architecture) or 2 (unidir architecture)"); //Required by connection block construction code
+                    VTR_ASSERT_MSG(Fc[itype][ipin][iseg] % fac == 0, "Calculated absolute Fc must be divisible by 2 for pins that connect to INC/DEC wire pairs, or by 1 otherwise"); //Required by connection block construction code
                 }
             }
         }
