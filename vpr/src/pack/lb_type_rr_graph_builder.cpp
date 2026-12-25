@@ -45,9 +45,9 @@ static float get_cost_of_pb_edge(const t_pb_graph_edge* /*edge*/) {
 }
 
 /// @brief Returns two flags per top level pin of lb_type, indexed by node id. The first is true for a pin
-///        with a non-zero Fc and the second for a global pin, in any tile the type can be placed in.
-///        Fc decides which pins general routing reaches. A pin with Fc = 0 is assumed to be reachable
-///        only through a <direct> or a global network.
+///        that general routing reaches and the second for a global pin, in any tile the type can be placed in.
+///        A pin reaches general routing with a non-zero Fc or through a local scatter-gather mux. Any other
+///        pin is assumed to be reachable only through a <direct> or a global network.
 static std::pair<vtr::vector<LbRRNodeId, bool>, vtr::vector<LbRRNodeId, bool>>
 find_wired_and_global_top_level_pins(const t_logical_block_type& lb_type) {
     int num_top_level_pins = lb_type.pb_type->num_pins;
@@ -55,16 +55,8 @@ find_wired_and_global_top_level_pins(const t_logical_block_type& lb_type) {
     vtr::vector<LbRRNodeId, bool> is_global(num_top_level_pins, false);
 
     for (t_physical_tile_type_ptr tile : lb_type.equivalent_tiles) {
-        // Find the tile pins with a non-zero Fc to any segment type.
-        std::vector<bool> tile_pin_has_wires(tile->num_pins, false);
-        for (const t_fc_specification& fc_spec : tile->fc_specs) {
-            if (fc_spec.fc_value <= 0) {
-                continue;
-            }
-            for (int pin : fc_spec.pins) {
-                tile_pin_has_wires[pin] = true;
-            }
-        }
+        // Find the tile pins that general routing reaches.
+        std::vector<bool> tile_pin_has_wires = get_pins_reaching_general_routing(tile, g_vpr_ctx.device().arch->scatter_gather_patterns);
 
         for (LbRRNodeId pin : has_wires.keys()) {
             int physical_pin = get_physical_pin(tile, &lb_type, size_t(pin));

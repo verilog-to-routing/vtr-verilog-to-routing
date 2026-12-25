@@ -957,3 +957,34 @@ int get_tile_num_internal_pin(t_physical_tile_type_ptr tile) {
 int get_tile_total_num_pin(t_physical_tile_type_ptr tile) {
     return (int)(tile->num_pins + tile->pin_num_to_pb_pin.size());
 }
+
+std::vector<bool> get_pins_reaching_general_routing(t_physical_tile_type_ptr tile,
+                                                    const std::vector<t_scatter_gather_pattern>& sg_patterns) {
+    std::vector<bool> reaches(tile->num_pins, false);
+    for (const t_fc_specification& fc_spec : tile->fc_specs) {
+        if (fc_spec.fc_value <= 0) {
+            continue;
+        }
+        for (int pin : fc_spec.pins) {
+            reaches[pin] = true;
+        }
+    }
+
+    for (const t_scatter_gather_pattern& pattern : sg_patterns) {
+        if (!pattern.is_local()) {
+            continue;
+        }
+        for (const std::vector<t_sg_conn>* conns : {&pattern.gather_conns, &pattern.scatter_conns}) {
+            for (const t_sg_conn& conn : *conns) {
+                if (conn.kind != e_sg_conn_kind::PIN || conn.tile_type_index != tile->index) {
+                    continue;
+                }
+                for (int pin : conn.tile_pins) {
+                    VTR_ASSERT(pin >= 0 && pin < tile->num_pins);
+                    reaches[pin] = true;
+                }
+            }
+        }
+    }
+    return reaches;
+}
