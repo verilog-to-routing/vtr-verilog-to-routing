@@ -411,8 +411,7 @@ int get_tile_total_num_pin(t_physical_tile_type_ptr tile);
  * @brief Returns one flag per physical pin of the tile: true if general routing can reach the pin.
  *
  * A pin reaches general routing if it has a non-zero Fc to some segment type, or if a <pinconn> of a
- * local scatter-gather pattern selects it (the local mux then joins it to the wires). A pin with
- * neither can only be reached through a <direct> or a global network.
+ * local scatter-gather pattern selects it (the local mux then joins it to the wires).
  */
 std::vector<bool> get_pins_reaching_general_routing(t_physical_tile_type_ptr tile,
                                                     const std::vector<t_scatter_gather_pattern>& sg_patterns);

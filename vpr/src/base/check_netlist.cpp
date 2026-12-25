@@ -408,7 +408,8 @@ static bool pin_lacks_general_routing(t_logical_block_type_ptr lb, int pin_count
 
     const t_physical_tile_type* tile = lb->equivalent_tiles.front();
     int phys_pin = get_physical_pin(tile, lb, pin_count_in_cluster);
-    return !get_pins_reaching_general_routing(tile, g_vpr_ctx.device().arch->scatter_gather_patterns)[phys_pin];
+    std::vector<bool> reaches = get_pins_reaching_general_routing(tile, g_vpr_ctx.device().arch->scatter_gather_patterns);
+    return !reaches[phys_pin];
 }
 
 static int find_top_level_input_pin_of_sink(const t_pb_routes& pb_route,
