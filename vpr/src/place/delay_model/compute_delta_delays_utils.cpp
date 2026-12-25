@@ -5,6 +5,7 @@
 #include "vtr_math.h"
 #include "physical_types.h"
 #include "globals.h"
+#include "physical_types_util.h"
 #include "router_delay_profiling.h"
 
 /// Indicates the delta delay value has not been calculated
@@ -924,28 +925,21 @@ bool find_direct_connect_sample_locations(const t_direct_inf* direct,
 std::vector<int> get_best_classes(enum e_pin_type pintype, t_physical_tile_type_ptr type) {
     std::vector<int> best_classes;
 
-    //Record any non-zero Fc pins
-    //
-    //Note that we track non-zero Fc pins, since certain Fc overrides
-    //may apply to only a subset of wire types. This ensures we record
-    //which pins can potentially connect to global routing.
-    std::unordered_set<int> non_zero_fc_pins;
-    for (const t_fc_specification& fc_spec : type->fc_specs) {
-        if (fc_spec.fc_value == 0) continue;
-
-        non_zero_fc_pins.insert(fc_spec.pins.begin(), fc_spec.pins.end());
-    }
+    //Record the pins that general routing reaches: those with a non-zero Fc to some
+    //wire type (certain Fc overrides may apply to only a subset of wire types), and
+    //those used by a local scatter-gather mux.
+    std::vector<bool> pin_reaches_routing = get_pins_reaching_general_routing(type, g_vpr_ctx.device().arch->scatter_gather_patterns);
 
     // Collect all classes of matching type which connect to general routing
     for (int i = 0; i < (int)type->class_inf.size(); i++) {
         if (type->class_inf[i].type == pintype) {
-            //Check whether all pins in this class are ignored or have zero fc
+            //Check whether all pins in this class are ignored or can't reach general routing
             bool any_pins_connect_to_general_routing = false;
             for (int ipin = 0; ipin < type->class_inf[i].num_pins; ++ipin) {
                 int pin = type->class_inf[i].pinlist[ipin];
-                //If the pin isn't ignored, and has a non-zero Fc to some general
-                //routing the class is suitable for delay profiling
-                if (!type->is_ignored_pin[pin] && non_zero_fc_pins.contains(pin)) {
+                //If the pin isn't ignored, and general routing reaches it,
+                //the class is suitable for delay profiling
+                if (!type->is_ignored_pin[pin] && pin_reaches_routing[pin]) {
                     any_pins_connect_to_general_routing = true;
                     break;
                 }
