@@ -5895,7 +5895,9 @@
 
   </models>
   <tiles>
-    <tile height="2" name="iolane">
+    <!-- One I/O tile is one row high and holds two io_cell sites: half of the 1x2 tile with four sites that it replaces,
+         so a column of them holds the same number of I/Os per row. -->
+    <tile name="iolane">
       <sub_tile name="io_cell1">
         <equivalent_sites>
           <site pb_type="io_cell" pin_mapping="direct"/>
@@ -5977,56 +5979,6 @@
           <loc side="top">   io_cell2.core_in  io_cell2.core_out io_cell2.clk</loc>
           <loc side="left">  io_cell2.core_in[17:0]  io_cell2.core_out[2:0]  io_cell2.clk</loc>
           <loc side="right">  io_cell2.core_in[35:18]  io_cell2.core_out[5:3]  io_cell2.clk</loc>
-        </pinlocations>
-        <fc in_type="abs" in_val="2" out_type="abs" out_val="4">
-          <fc_override fc_type="abs" fc_val="2" port_name="core_in" segment_name="H4"/>
-          <fc_override fc_type="abs" fc_val="6" port_name="core_out" segment_name="H4"/>
-          <fc_override fc_type="abs" fc_val="4" port_name="core_in" segment_name="H10"/>
-          <fc_override fc_type="abs" fc_val="4" port_name="core_out" segment_name="H10"/>
-          <fc_override fc_type="abs" fc_val="2" port_name="core_in" segment_name="V2"/>
-          <fc_override fc_type="abs" fc_val="6" port_name="core_out" segment_name="V2"/>
-          <fc_override fc_type="abs" fc_val="2" port_name="core_in" segment_name="V3"/>
-          <fc_override fc_type="abs" fc_val="12" port_name="core_out" segment_name="V3"/>
-          <fc_override fc_type="abs" fc_val="2" port_name="core_in" segment_name="V4"/>
-          <fc_override fc_type="abs" fc_val="4" port_name="core_out" segment_name="V4"/>
-        </fc>
-      </sub_tile>
-      <sub_tile name="io_cell3">
-        <equivalent_sites>
-          <site pb_type="io_cell" pin_mapping="direct"/>
-        </equivalent_sites>
-        <input equivalent="none" name="core_in" num_pins="36"/>
-        <output equivalent="none" name="core_out" num_pins="6"/>
-        <clock name="clk" num_pins="1"/>
-        <pinlocations pattern="custom">
-          <loc side="top">   io_cell3.core_in  io_cell3.core_out io_cell3.clk</loc>
-          <loc side="left">  io_cell3.core_in[17:0]  io_cell3.core_out[2:0]  io_cell3.clk</loc>
-          <loc side="right">  io_cell3.core_in[35:18]  io_cell3.core_out[5:3]  io_cell3.clk</loc>
-        </pinlocations>
-        <fc in_type="abs" in_val="2" out_type="abs" out_val="4">
-          <fc_override fc_type="abs" fc_val="2" port_name="core_in" segment_name="H4"/>
-          <fc_override fc_type="abs" fc_val="6" port_name="core_out" segment_name="H4"/>
-          <fc_override fc_type="abs" fc_val="4" port_name="core_in" segment_name="H10"/>
-          <fc_override fc_type="abs" fc_val="4" port_name="core_out" segment_name="H10"/>
-          <fc_override fc_type="abs" fc_val="2" port_name="core_in" segment_name="V2"/>
-          <fc_override fc_type="abs" fc_val="6" port_name="core_out" segment_name="V2"/>
-          <fc_override fc_type="abs" fc_val="2" port_name="core_in" segment_name="V3"/>
-          <fc_override fc_type="abs" fc_val="12" port_name="core_out" segment_name="V3"/>
-          <fc_override fc_type="abs" fc_val="2" port_name="core_in" segment_name="V4"/>
-          <fc_override fc_type="abs" fc_val="4" port_name="core_out" segment_name="V4"/>
-        </fc>
-      </sub_tile>
-      <sub_tile name="io_cell4">
-        <equivalent_sites>
-          <site pb_type="io_cell" pin_mapping="direct"/>
-        </equivalent_sites>
-        <input equivalent="none" name="core_in" num_pins="36"/>
-        <output equivalent="none" name="core_out" num_pins="6"/>
-        <clock name="clk" num_pins="1"/>
-        <pinlocations pattern="custom">
-          <loc side="top">   io_cell4.core_in  io_cell4.core_out io_cell4.clk</loc>
-          <loc side="left">  io_cell4.core_in[17:0]  io_cell4.core_out[2:0]  io_cell4.clk</loc>
-          <loc side="right">  io_cell4.core_in[35:18]  io_cell4.core_out[5:3]  io_cell4.clk</loc>
         </pinlocations>
         <fc in_type="abs" in_val="2" out_type="abs" out_val="4">
           <fc_override fc_type="abs" fc_val="2" port_name="core_in" segment_name="H4"/>
@@ -6598,12 +6550,13 @@
 
       <!-- In Stratix 10 devices, IO pins are located in two columns each with a 20% margin from the side borders -->
 
-      <!--Column of 'IO' declared with 'EMPTY' blocks of length 1 wherever an IO block of length 4 does not fit. Vertical offset by 1 for perimeter.-->
+      <!--Column of 'IO' (one block per row) declared over a column of 'EMPTY', so that a row the IO or PLL blocks leave free is not given to the LAB fill.
+          Vertical offset by 1 for perimeter.-->
       <col type="EMPTY" startx="W/5" priority="1000"/>
-      <col type="iolane" startx="W/5" priority="1001"/>
+      <col type="iolane" startx="W/5" starty="1" priority="1001"/>
       <!-- Left column -->
       <col type="EMPTY" startx="4*W/5" priority="1000"/>
-      <col type="iolane" startx="4*W/5" priority="1001"/>
+      <col type="iolane" startx="4*W/5" starty="1" priority="1001"/>
       <!-- Right column -->
 
 
@@ -6621,9 +6574,9 @@
       <col type="LABMLAB" startx="3" starty="0" repeatx="4" priority="11"/>
 
       <!--Column of 'DSP'. Vertical offset by 1 for perimeter.-->
-      <col type="DSP" startx="20" starty="2" repeatx="20" priority="150"/>
+      <col type="DSP" startx="20" starty="1" repeatx="20" priority="150"/>
       <!--Column of 'M20K'. Vertical offset by 1 for perimeter.-->
-      <col type="M20K" startx="5" starty="2" repeatx="10" priority="50"/>
+      <col type="M20K" startx="5" starty="1" repeatx="10" priority="50"/>
 
     </auto_layout>
     <fixed_layout height="146" name="1SX040HH1F35E1VG" width="148">
