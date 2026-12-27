@@ -49,11 +49,14 @@ static int check_clb_conn(ClusterBlockId iblk,
 
 static int check_clb_internal_nets(ClusterBlockId iblk);
 
-/** @brief Checks Fc_out = 0 top-level OUT pins are only used by legal external <direct>s. */
+/** @brief Checks that top-level OUT pins without general-routing access are only used by legal external <direct>s. */
 static int check_external_directs_legality(const t_arch& arch);
 
-/** @brief True if the given top-level OUT pin has Fc_out == 0 (no general-routing access). */
-static bool pin_has_fc_out_zero(t_logical_block_type_ptr lb, int pin_count_in_cluster);
+/**
+ * @brief True if general routing can't reach the given top-level OUT pin: it has Fc_out == 0 and no local
+ *        scatter-gather mux uses it.
+ */
+static bool pin_lacks_general_routing(t_logical_block_type_ptr lb, int pin_count_in_cluster);
 
 /**
  * @brief Walks pb_route up from a primitive sink pin to the top-level IN pin it enters
@@ -311,8 +314,8 @@ static int check_external_directs_legality(const t_arch& arch) {
             AtomNetId net_id = pb_route_entry.second.atom_net_id;
             if (!net_id) continue;
 
-            // Fc_out > 0 pins have general-routing access; nothing to check.
-            if (!pin_has_fc_out_zero(cluster_type, out_pin_id)) continue;
+            // Pins with general-routing access (Fc_out > 0 or a local mux) need no check.
+            if (!pin_lacks_general_routing(cluster_type, out_pin_id)) continue;
             // Bypass global nets under clock modeling ideal mode, it is not going to be routed. No need to ensure routing path feasibility
             if (atom_nlist.net_is_global(net_id) && atom_nlist.net_is_ignored(net_id)) {
                 continue;
@@ -397,7 +400,7 @@ static int check_external_directs_legality(const t_arch& arch) {
     return violations.size();
 }
 
-static bool pin_has_fc_out_zero(t_logical_block_type_ptr lb, int pin_count_in_cluster) {
+static bool pin_lacks_general_routing(t_logical_block_type_ptr lb, int pin_count_in_cluster) {
     // LIMITATION: only the first equivalent tile is considered. A logical
     // block placeable in multiple physical tiles with differing Fc is not
     // supported.
@@ -405,14 +408,8 @@ static bool pin_has_fc_out_zero(t_logical_block_type_ptr lb, int pin_count_in_cl
 
     const t_physical_tile_type* tile = lb->equivalent_tiles.front();
     int phys_pin = get_physical_pin(tile, lb, pin_count_in_cluster);
-    for (const t_fc_specification& fc_spec : tile->fc_specs) {
-        if (fc_spec.fc_value <= 0) continue;
-        if (std::find(fc_spec.pins.begin(), fc_spec.pins.end(), phys_pin) != fc_spec.pins.end()) {
-            return false;
-        }
-    }
-
-    return true;
+    std::vector<bool> reaches = get_pins_reaching_general_routing(tile, g_vpr_ctx.device().arch->scatter_gather_patterns);
+    return !reaches[phys_pin];
 }
 
 static int find_top_level_input_pin_of_sink(const t_pb_routes& pb_route,

@@ -569,6 +569,75 @@ static bool is_wire(e_rr_type type) {
     return type == e_rr_type::CHANX || type == e_rr_type::CHANY;
 }
 
+/**
+ * @brief Reads kBaseArchFile with the given <scatter_gather_list> and the clb's Fc set to `clb_fc`, and returns
+ *        get_pins_reaching_general_routing() for the clb.
+ */
+static std::vector<bool> clb_pins_reaching_routing(const std::string& sg_list_xml, const std::string& clb_fc, t_arch& arch, std::vector<t_physical_tile_type>& physical_tile_types) {
+    std::string arch_xml = arch_xml_with_sg(sg_list_xml);
+    const std::string base_fc = R"(<fc in_type="frac" in_val="0.15" out_type="frac" out_val="0.10"/>)";
+    size_t clb_pos = arch_xml.find(R"(<tile name="clb">)");
+    REQUIRE(clb_pos != std::string::npos);
+    size_t fc_pos = arch_xml.find(base_fc, clb_pos);
+    REQUIRE(fc_pos != std::string::npos);
+    arch_xml.replace(fc_pos, base_fc.size(), clb_fc);
+
+    {
+        std::ofstream arch_file(kLocalSgArchFile);
+        arch_file << arch_xml;
+    }
+    std::vector<t_logical_block_type> logical_block_types;
+    xml_read_arch(kLocalSgArchFile, /*timing_enabled=*/false,
+                  &arch, physical_tile_types, logical_block_types, /*device_model_warnings=*/true);
+    std::remove(kLocalSgArchFile);
+
+    for (const t_physical_tile_type& tile : physical_tile_types) {
+        if (tile.name == "clb") {
+            return get_pins_reaching_general_routing(&tile, arch.scatter_gather_patterns);
+        }
+    }
+    FAIL("No clb tile");
+    return {};
+}
+
+TEST_CASE("local_sg_pins_reaching_general_routing", "[vpr]") {
+    const std::string zero_fc = R"(<fc in_type="frac" in_val="0" out_type="frac" out_val="0"/>)";
+    t_arch arch;
+    std::vector<t_physical_tile_type> physical_tile_types;
+
+    SECTION("With a non-zero Fc, every input and output pin reaches general routing") {
+        std::vector<bool> reaches = clb_pins_reaching_routing("\n</architecture>",
+                                                              R"(<fc in_type="frac" in_val="0.15" out_type="frac" out_val="0.10"/>)",
+                                                              arch, physical_tile_types);
+        const t_physical_tile_type& clb = *std::ranges::find(physical_tile_types, "clb", &t_physical_tile_type::name);
+        for (int ipin = 0; ipin < 33; ipin++) {
+            REQUIRE(reaches[clb.find_pin("I", ipin)]);
+        }
+        for (int ipin = 0; ipin < 20; ipin++) {
+            REQUIRE(reaches[clb.find_pin("O", ipin)]);
+        }
+    }
+
+    SECTION("With Fc = 0 and no local pattern, no pin reaches general routing") {
+        std::vector<bool> reaches = clb_pins_reaching_routing("\n</architecture>", zero_fc, arch, physical_tile_types);
+        REQUIRE(std::ranges::find(reaches, true) == reaches.end());
+    }
+
+    SECTION("With Fc = 0, exactly the pins of the local patterns' <pinconn>s reach general routing") {
+        // kValidLocalSg gathers from clb.O and scatters to clb.I[9:2]
+        std::vector<bool> reaches = clb_pins_reaching_routing(kValidLocalSg, zero_fc, arch, physical_tile_types);
+        const t_physical_tile_type& clb = *std::ranges::find(physical_tile_types, "clb", &t_physical_tile_type::name);
+        for (int ipin = 0; ipin < 33; ipin++) {
+            INFO("clb.I[" << ipin << "]");
+            REQUIRE(reaches[clb.find_pin("I", ipin)] == (ipin >= 2 && ipin <= 9));
+        }
+        for (int ipin = 0; ipin < 20; ipin++) {
+            REQUIRE(reaches[clb.find_pin("O", ipin)]);
+        }
+        REQUIRE_FALSE(reaches[clb.find_pin("clk", 0)]);
+    }
+}
+
 TEST_CASE("local_sg_rr_graph", "[vpr]") {
     const t_rr_graph_summary summary = build_rr_graph_summary(kRrLocalSg);
 
