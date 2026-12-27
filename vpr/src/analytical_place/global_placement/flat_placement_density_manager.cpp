@@ -72,7 +72,9 @@ static std::vector<float> get_physical_type_target_densities(const std::vector<s
     // By default (auto), make the CLB target density 80%, leaving the other
     // blocks at 100%.
     t_logical_block_type_ptr logic_block_type = infer_logic_block_type(device_grid);
-    phy_ty_target_density[logic_block_type->index] = 0.8f;
+    for (t_physical_tile_type_ptr tile_type : logic_block_type->equivalent_tiles) {
+        phy_ty_target_density[tile_type->index] = 0.8f;
+    }
 
     // Set to auto if no user args are provided.
     if (target_density_arg_strs.size() == 0)
