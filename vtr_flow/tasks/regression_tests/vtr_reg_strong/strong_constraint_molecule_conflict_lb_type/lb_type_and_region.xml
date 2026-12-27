@@ -1,0 +1,16 @@
+<!-- LUT 'c' and FF 'out' form a ble6 molecule but are constrained to
+     different logical block types AND to the disjoint regions holding those types. -->
+<vpr_constraints tool_name="vpr">
+  <partition_list>
+    <partition name="lut_part">
+      <add_atom name_pattern="c"/>
+      <add_region x_low="1" y_low="1" x_high="22" y_high="44"/>
+      <add_logical_block name_pattern="clbA"/>
+    </partition>
+    <partition name="ff_part">
+      <add_atom name_pattern="out"/>
+      <add_region x_low="23" y_low="1" x_high="44" y_high="44"/>
+      <add_logical_block name_pattern="clbB"/>
+    </partition>
+  </partition_list>
+</vpr_constraints>

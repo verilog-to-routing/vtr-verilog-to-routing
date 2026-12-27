@@ -1,0 +1,34 @@
+##############################################
+# Configuration file for running experiments
+##############################################
+
+# Path to directory of circuits to use
+circuits_dir=benchmarks/microbenchmarks
+
+# Path to directory of architectures to use
+archs_dir=arch/timing
+
+# Add circuits to list to sweep
+circuit_list_add=and_latch.blif
+
+# Add architectures to list to sweep
+arch_list_add=k6_frac_N10_frac_chain_mem32K_40nm.xml
+
+# Parse info and how to parse
+parse_file=vpr_fixed_chan_width.txt
+
+# How to parse QoR info
+qor_parse_file=qor_standard.txt
+
+# Pass requirements
+pass_requirements_file=pass_requirements_fixed_chan_width.txt
+
+# Script parameters
+# The LUT and FF of and_latch match the ble5 pack pattern. The constraint files put them in
+# overlapping or disjoint regions. --target_utilization 0.05 sizes the device to 6x6 for the
+# overlapping case (one clb, with clb tiles at x = 3 and 4) and to 8x8 for the disjoint case (two
+# clbs, with clb tiles at x = 1 and 3).
+script_params_common = -starting_stage vpr --target_utilization 0.05 --route_chan_width 100
+script_params_list_add = --read_vpr_constraints ../../../../overlapping_regions.xml
+script_params_list_add = --read_vpr_constraints ../../../../disjoint_regions.xml
+script_params_list_add = --analytical_place --route --read_vpr_constraints ../../../../disjoint_regions.xml

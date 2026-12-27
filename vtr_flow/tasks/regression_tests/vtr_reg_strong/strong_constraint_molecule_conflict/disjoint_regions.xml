@@ -1,0 +1,13 @@
+<!-- LUT 'c' and FF 'out' form a ble5/ble6 molecule but are constrained to different tiles. -->
+<vpr_constraints tool_name="vpr">
+  <partition_list>
+    <partition name="lut_part">
+      <add_atom name_pattern="c"/>
+      <add_region x_low="1" y_low="1" x_high="1" y_high="1"/>
+    </partition>
+    <partition name="ff_part">
+      <add_atom name_pattern="out"/>
+      <add_region x_low="3" y_low="3" x_high="3" y_high="3"/>
+    </partition>
+  </partition_list>
+</vpr_constraints>
