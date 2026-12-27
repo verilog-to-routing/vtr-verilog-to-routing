@@ -64,7 +64,8 @@ bool is_cblock(const int chan,
                const int seg,
                const int track,
                const t_chan_seg_details* seg_details,
-               const std::vector<int>& seg_dimension_cuts) {
+               const std::vector<int>& seg_dimension_cuts,
+               const e_cb_pins cb_pins) {
     // Get the length of the segment
     int length = seg_details[track].length();
 
@@ -81,7 +82,7 @@ bool is_cblock(const int chan,
         ofs = (length - 1) - ofs;
     }
 
-    return seg_details[track].cb(ofs);
+    return (cb_pins == e_cb_pins::IN) ? seg_details[track].cb_in(ofs) : seg_details[track].cb_out(ofs);
 }
 
 void dump_seg_details(const t_chan_seg_details* seg_details,
@@ -109,9 +110,14 @@ void dump_seg_details(const t_chan_seg_details* seg_details,
         fprintf(fp, "direction: %s\n",
                 DIRECTION_STRING[static_cast<int>(seg_details[i].direction())]);
 
-        fprintf(fp, "cb list:  ");
+        fprintf(fp, "cb_in list:  ");
         for (int j = 0; j < seg_details[i].length(); j++)
-            fprintf(fp, "%d ", seg_details[i].cb(j));
+            fprintf(fp, "%d ", seg_details[i].cb_in(j));
+        fprintf(fp, "\n");
+
+        fprintf(fp, "cb_out list:  ");
+        for (int j = 0; j < seg_details[i].length(); j++)
+            fprintf(fp, "%d ", seg_details[i].cb_out(j));
         fprintf(fp, "\n");
 
         fprintf(fp, "sb list: ");
@@ -629,19 +635,19 @@ void label_wire_muxes(const int chan_num,
 
             // Count the labels and load if LOAD pass
             if (is_endpoint) {
-                // not all wire endpoints can be driven by OPIN (depending on the <cb> pattern in the arch file)
+                // not all wire endpoints can be driven by OPIN (depending on the output <cb> pattern in the arch file)
                 // the check_cb is targeting this arch specification:
                 // if this function is called by get_unidir_opin_connections(),
                 // then we need to check if mux connections can be added to this type of wire,
                 // otherwise, this function should not consider <cb> specification.
-                if (!check_cb || seg_details[itrack].cb(0) == true) {
+                if (!check_cb || seg_details[itrack].cb_out(0) == true) {
                     if (pass > 0) {
                         labels[num_labels] = itrack;
                     }
                     ++num_labels;
                 }
                 if (pass > 0)
-                    num_labels_restricted += (seg_details[itrack].cb(0) == true) ? 1 : 0;
+                    num_labels_restricted += (seg_details[itrack].cb_out(0) == true) ? 1 : 0;
             }
         }
     }

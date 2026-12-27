@@ -9,6 +9,9 @@
     - cut_8:  'adder_carry' cut between rows 8/9, 16/17 and 24/25 (uncut spans of 4 clb).
 
   The parsing tests replace the <layout> section with the layouts they test.
+
+  Also used by test_cb_in_out.cpp, which replaces the <layout> and <segmentlist> sections, and the
+  size and Fc values of the clb tile.
 -->
 <!-- Use Virtex II-like architecture  N04K04L04.FC15FO25.AREA1DELAY1.CMOS130NM.BPTM     Width = 72 
   Assume adder delay == LUT delay

@@ -7,6 +7,7 @@
  *  producing large FPGA fabrics.
  ***********************************************************************/
 /* Headers from vtrutil library */
+#include <algorithm>
 #include <fstream>
 
 #include "vtr_assert.h"
@@ -108,6 +109,18 @@ void build_tileable_unidir_rr_graph(const std::vector<t_physical_tile_type>& typ
 
     // Reset warning flag
     *Warnings = RR_GRAPH_NO_WARN;
+
+    // This builder connects output pins based on the <sb> pattern, and never uses the output <cb> pattern.
+    // Raise an error if the architecture gives a separate one which is not all 1, instead of silently
+    // ignoring it. A <cb> without the pins attribute is still accepted, but only affects the input pins.
+    for (const t_segment_inf& segment : segment_inf) {
+        if (segment.has_separate_cb_out && std::ranges::find(segment.cb_out, false) != segment.cb_out.end()) {
+            VPR_FATAL_ERROR(VPR_ERROR_ARCH,
+                            "Segment '%s' has a <cb pins=\"out\"> pattern which is not all 1. This is not supported by the tileable "
+                            "RR graph builder, where the connections of output pins are controlled by the <sb> pattern.",
+                            segment.name.c_str());
+        }
+    }
 
     // Create a matrix of grid
     // Create a vector of channel width, we support X-direction and Y-direction has different W

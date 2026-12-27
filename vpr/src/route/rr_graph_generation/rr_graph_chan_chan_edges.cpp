@@ -767,7 +767,7 @@ static int get_track_to_ipins(RRGraphBuilder& rr_graph_builder,
     int num_conn = 0;
 
     for (int j = seg; j <= end; j++) {
-        if (is_cblock(chan, j, track, seg_details, chan_interposer_cuts)) {
+        if (is_cblock(chan, j, track, seg_details, chan_interposer_cuts, e_cb_pins::IN)) {
             for (int pass = 0; pass < 2; ++pass) { //pass == 0 => TOP/RIGHT, pass == 1 => BOTTOM/LEFT
                 e_side side;
                 int x, y;

@@ -6,21 +6,29 @@
 #include "rr_types.h"
 #include "device_grid.h"
 
-/// @brief Check if a track drives a connection block at a given location.
+/// @brief Selects which connection-block pattern of a wire to use.
+enum class e_cb_pins {
+    IN, ///< The pattern for block input pins, which the wire drives
+    OUT ///< The pattern for block output pins, which drive the wire
+};
+
+/// @brief Check if a track connects to block pins at a given location.
 ///
-/// Maps (@p chan, @p seg) to an offset along the wire containing that
-/// location and checks the wire's connection-block pattern via @c seg_details[track].cb().
+/// Maps (@p chan, @p seg) to an offset along the wire containing that location and checks the
+/// wire's connection-block pattern via @c seg_details[track].cb_in() or @c cb_out().
 ///
 /// @param chan               Routing channel index.
 /// @param seg                Segment coordinate along the channel.
 /// @param track              Routing track index within the channel.
 /// @param seg_details        Per-track segment details for the channel.
 /// @param seg_dimension_cuts Positions where interposer cuts split the routing channel.
+/// @param cb_pins            Whether to check the pattern for input or output pins.
 bool is_cblock(const int chan,
                const int seg,
                const int track,
                const t_chan_seg_details* seg_details,
-               const std::vector<int>& seg_dimension_cuts);
+               const std::vector<int>& seg_dimension_cuts,
+               const e_cb_pins cb_pins);
 
 /// @brief Check if a track connects to a switch block at a given location.
 ///
