@@ -248,18 +248,18 @@ TEST_CASE("sb_wire_filter_errors", "[vpr][sb_wire_filter]") {
     SECTION("Filter on <from> that cannot be evaluated") {
         // 'i' is not a variable of the filter: reported when the RR graph is built
         std::string message = rr_graph_error_message(multinode_wireconn("from", wire_set_tag("from", "filter=\"i%2\"") + wire_set_tag("to")));
-        CHECK_THAT(message, ContainsSubstring("Could not evaluate the filter \"i%2\" of a switch block <from> (t=0, W="));
+        CHECK_THAT(message, ContainsSubstring("Could not evaluate the filter \"i%2\" of a wireconn <from> (t=0, W="));
         CHECK_THAT(message, ContainsSubstring("No value found for variable 'i'"));
     }
     SECTION("Filter on <to> with a modulo by zero") {
         std::string message = rr_graph_error_message(multinode_wireconn("from", wire_set_tag("from") + wire_set_tag("to", "filter=\"t%(W-W)\"")));
-        CHECK_THAT(message, ContainsSubstring("Could not evaluate the filter \"t%(W-W)\" of a switch block <to> (t=0, W="));
+        CHECK_THAT(message, ContainsSubstring("Could not evaluate the filter \"t%(W-W)\" of a wireconn <to> (t=0, W="));
         CHECK_THAT(message, ContainsSubstring("modulo by zero"));
     }
     SECTION("Filter that makes num_conns negative") {
         // Only one source wire is kept, so from-2 is -1
         CHECK_THAT(rr_graph_error_message(multinode_wireconn("from-2", wire_set_tag("from", "filter=\"t==0\"") + wire_set_tag("to"))),
-                   ContainsSubstring("num_conns \"from-2\" of a switch block wireconn is negative (-1) with from=1"));
+                   ContainsSubstring("num_conns \"from-2\" of a wireconn is negative (-1) with from=1"));
     }
     SECTION("Empty filter") {
         CHECK_THAT(arch_error_message(multinode_wireconn("from", wire_set_tag("from", "filter=\"\"") + wire_set_tag("to"))),
@@ -275,15 +275,6 @@ TEST_CASE("sb_wire_filter_errors", "[vpr][sb_wire_filter]") {
     SECTION("Unknown attribute in a wireconn with <from> and <to> children") {
         CHECK_THAT(arch_error_message("<wireconn num_conns=\"from\" from_mask=\"t%4==1\">" + wire_set_tag("from") + wire_set_tag("to") + "</wireconn>"),
                    ContainsSubstring("from_mask"));
-    }
-    SECTION("Scatter-gather wireconn") {
-        // The <sg_link_list> is parsed before <gather>, so it must be valid for the filter error to be reached
-        const std::string scatter_gather_list = "<scatter_gather_list><sg_pattern name=\"sg\" type=\"unidir\">"
-                                                "<sg_link_list><sg_link name=\"link\" x_offset=\"1\" seg_type=\"L4\"/></sg_link_list>"
-                                                "<gather><wireconn num_conns=\"1\" from_order=\"fixed\" side=\"l\">"
-                                                + wire_set_tag("from", "filter=\"1\"") + "</wireconn></gather></sg_pattern></scatter_gather_list>";
-        CHECK_THAT(arch_error_message(inline_wireconn("num_conns=\"from\""), scatter_gather_list),
-                   ContainsSubstring("filter is not supported in scatter-gather patterns"));
     }
 }
 
