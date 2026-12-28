@@ -383,7 +383,6 @@ int find_empty_compatible_subtile(t_logical_block_type_ptr type,
  * search_range: the minimum and maximum coordinates of the search range in the compressed grid
  * from_loc: the coordinates of the old location
  * to_loc: the coordinates of the new location on the compressed grid
- * is_median: true if this is called from find_to_loc_median
  * to_layer_num: the layer number of the new location (set by the caller)
  * search_for_empty: indicates that the returned location must be empty
  * is_range_fixed: indicates that the search range is fixed and should not be adjusted
@@ -393,7 +392,6 @@ bool find_compatible_compressed_loc_in_range(t_logical_block_type_ptr type,
                                              const t_physical_tile_loc& from_loc,
                                              t_bb search_range,
                                              t_physical_tile_loc& to_loc,
-                                             bool is_median,
                                              int to_layer_num,
                                              bool search_for_empty,
                                              const BlkLocRegistry& blk_loc_registry,
