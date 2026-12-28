@@ -430,10 +430,8 @@ int mark_constant_generators(AtomNetlist& netlist, e_const_gen_inference const_g
 }
 
 int mark_undriven_primitive_outputs_as_constant(AtomNetlist& netlist, int verbosity) {
-    //For each model/primtiive we know the set of internal timing edges.
-    //
-    //If there is not upstream pin/net driving *any* of an outputs timing edges
-    //we assume that pin is a constant.
+    // If the model has no timing path from a connected input to an output bit,
+    // treat that output bit as constant.
 
     size_t num_pins_marked_constant = 0;
 
@@ -452,28 +450,27 @@ int mark_undriven_primitive_outputs_as_constant(AtomNetlist& netlist, int verbos
             //Find the upstream combinationally connected ports
             std::vector<AtomPortId> upstream_ports = find_combinationally_connected_input_ports(netlist, output_port);
 
-            //Check if any of the 'upstream' input pins have connected nets
-            //
-            //Note that we only check to see whether they are *connected* not whether they are non-constant.
-            //Inference of pins as constant generators from upstream *constant nets* is handled elsewhere.
-            bool has_connected_inputs = false;
-            for (AtomPortId input_port : upstream_ports) {
-                for (AtomPinId input_pin : netlist.port_pins(input_port)) {
-                    AtomNetId input_net = netlist.pin_net(input_pin);
+            for (AtomPinId output_pin : netlist.port_pins(output_port)) {
+                if (netlist.pin_is_constant(output_pin)) continue;
 
-                    if (input_net) {
-                        has_connected_inputs = true;
-                        break;
+                // Only check inputs that the model connects to this output bit.
+                // Whether their signals are constant is checked separately below.
+                const BitIndex output_bit = netlist.pin_port_bit(output_pin);
+                bool has_connected_inputs = false;
+                for (AtomPortId input_port : upstream_ports) {
+                    if (!netlist.port_model(input_port)->drives_combinational_sink_bit(model_port->name, output_bit)) continue;
+
+                    for (AtomPinId input_pin : netlist.port_pins(input_port)) {
+                        if (netlist.pin_net(input_pin)) {
+                            has_connected_inputs = true;
+                            break;
+                        }
                     }
+                    if (has_connected_inputs) break;
                 }
-            }
 
-            if (!has_connected_inputs) {
-                //The current output port has no inputs driving the primitive's internal
-                //timing edges. Therefore we treat all its pins as constant generators.
-                for (AtomPinId output_pin : netlist.port_pins(output_port)) {
-                    if (netlist.pin_is_constant(output_pin)) continue;
-
+                if (!has_connected_inputs) {
+                    // This bit has no connected input that can change it.
                     VTR_LOGV(verbosity > 1, "Marking pin '%s' as constant since it has no combinationally connected inputs\n",
                              netlist.pin_name(output_pin).c_str());
                     netlist.set_pin_is_constant(output_pin, true);
@@ -544,30 +541,28 @@ int infer_and_mark_block_combinational_outputs_constant(AtomNetlist& netlist, At
         //Find the upstream combinationally connected ports
         std::vector<AtomPortId> upstream_ports = find_combinationally_connected_input_ports(netlist, output_port);
 
-        //Check if any of the 'upstream' input pins have connected nets
-        //
-        //Here we check whether *all* of the upstream nets are constants
-        bool all_constant_inputs = true;
-        for (AtomPortId input_port : upstream_ports) {
-            for (AtomPinId input_pin : netlist.port_pins(input_port)) {
-                AtomNetId input_net = netlist.pin_net(input_pin);
+        // Different output bits may depend on different input ports.
+        // Mark a bit as constant when every connected input that drives it is constant.
+        for (AtomPinId output_pin : netlist.port_pins(output_port)) {
+            if (netlist.pin_is_constant(output_pin)) continue;
 
-                if (input_net && !netlist.net_is_constant(input_net)) {
-                    all_constant_inputs = false;
-                    break;
-                } else {
-                    VTR_ASSERT(!input_net || netlist.net_is_constant(input_net));
+            const BitIndex output_bit = netlist.pin_port_bit(output_pin);
+            bool all_constant_inputs = true;
+            for (AtomPortId input_port : upstream_ports) {
+                if (!netlist.port_model(input_port)->drives_combinational_sink_bit(model_port->name, output_bit)) continue;
+
+                for (AtomPinId input_pin : netlist.port_pins(input_port)) {
+                    AtomNetId input_net = netlist.pin_net(input_pin);
+                    if (input_net && !netlist.net_is_constant(input_net)) {
+                        all_constant_inputs = false;
+                        break;
+                    }
                 }
+                if (!all_constant_inputs) break;
             }
-        }
 
-        if (all_constant_inputs) {
-            //The current output port is combinational and has only constant upstream inputs.
-            //Therefore we treat all its pins as constant generators.
-            for (AtomPinId output_pin : netlist.port_pins(output_port)) {
-                if (netlist.pin_is_constant(output_pin)) continue;
-
-                VTR_LOGV(verbosity > 1, "Marking combinational pin '%s' as constant since all it's upstream inputs are constant\n",
+            if (all_constant_inputs) {
+                VTR_LOGV(verbosity > 1, "Marking combinational pin '%s' as constant since all its upstream inputs are constant\n",
                          netlist.pin_name(output_pin).c_str());
                 netlist.set_pin_is_constant(output_pin, true);
                 ++num_pins_marked_constant;

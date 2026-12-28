@@ -9,6 +9,22 @@
 #include "vtr_assert.h"
 #include "vtr_util.h"
 
+#include <algorithm>
+
+bool t_model_ports::drives_combinational_sink_bit(const std::string& sink_port_name, int sink_bit) const {
+    if (std::find(combinational_sink_ports.begin(), combinational_sink_ports.end(), sink_port_name) == combinational_sink_ports.end()) {
+        return false;
+    }
+
+    auto range_it = combinational_sink_port_bits.find(sink_port_name);
+    if (range_it == combinational_sink_port_bits.end()) {
+        // No range was given, so all bits of this output port are connected.
+        return true;
+    }
+
+    return sink_bit >= range_it->second.low && sink_bit <= range_it->second.high;
+}
+
 /**
  * @brief Frees all the model ports in a linked list
  */

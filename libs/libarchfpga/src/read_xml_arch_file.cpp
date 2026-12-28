@@ -35,9 +35,11 @@
  *			the two files are swapped on command line.
  *
  */
+#include <charconv>
 #include <cstring>
 #include <map>
 #include <string>
+#include <string_view>
 #include <sstream>
 #include <algorithm>
 #include <unordered_set>
@@ -318,6 +320,17 @@ static void process_chan_width_distr_dir(pugi::xml_node node,
 
 static void process_models(pugi::xml_node node, t_arch* arch, const pugiutil::loc_data& loc_data, bool device_model_warnings);
 static void process_model_ports(pugi::xml_node port_group, t_model& model, std::set<std::string>& port_names, const pugiutil::loc_data& loc_data);
+
+/**
+ * @brief Reads the output connections listed in combinational_sink_ports.
+ *
+ * A port name alone connects all bits. For example, "v[3:1]" connects bits
+ * 3, 2, and 1, while "v[3]" connects only bit 3. List each port only once.
+ */
+static void process_model_port_combinational_sinks(pugi::xml_attribute attr,
+                                                   pugi::xml_node port,
+                                                   t_model_ports* model_port,
+                                                   const pugiutil::loc_data& loc_data);
 static void process_layout(pugi::xml_node node, t_arch* arch, const pugiutil::loc_data& loc_data, int& num_of_avail_layer);
 static t_grid_def process_grid_layout(vtr::string_internment& strings, pugi::xml_node layout_type_tag, const pugiutil::loc_data& loc_data, t_arch* arch, int& num_of_avail_layer);
 static void process_block_type_locs(t_grid_def& grid_def, int die_number, vtr::string_internment& strings, pugi::xml_node layout_block_type_tag, const pugiutil::loc_data& loc_data);
@@ -2509,6 +2522,58 @@ static void process_models(pugi::xml_node node, t_arch* arch, const pugiutil::lo
     return;
 }
 
+static void process_model_port_combinational_sinks(pugi::xml_attribute attr,
+                                                   pugi::xml_node port,
+                                                   t_model_ports* model_port,
+                                                   const pugiutil::loc_data& loc_data) {
+    for (const std::string& sink : vtr::StringToken(attr.value()).split(" \t\n")) {
+        const size_t open_bracket = sink.find('[');
+        const std::string sink_port_name = sink.substr(0, open_bracket);
+
+        if (sink_port_name.empty() || sink_port_name.find_first_of(".]:") != std::string::npos) {
+            archfpga_throw(loc_data.filename_c_str(), loc_data.line(port),
+                           "Combinational sink '%s' must be a port name, optionally followed by a bit range",
+                           sink.c_str());
+        }
+
+        if (std::find(model_port->combinational_sink_ports.begin(), model_port->combinational_sink_ports.end(), sink_port_name)
+            != model_port->combinational_sink_ports.end()) {
+            archfpga_throw(loc_data.filename_c_str(), loc_data.line(port),
+                           "Combinational sink port '%s' is listed more than once",
+                           sink_port_name.c_str());
+        }
+
+        if (open_bracket != std::string::npos) {
+            if (sink.back() != ']') {
+                archfpga_throw(loc_data.filename_c_str(), loc_data.line(port),
+                               "Invalid bit range in combinational sink '%s', expected '%s[msb:lsb]' or '%s[bit]' with non-negative bits",
+                               sink.c_str(), sink_port_name.c_str(), sink_port_name.c_str());
+            }
+
+            // Read the whole bit number. Reject extra text and numbers too large for int.
+            const auto parse_bit = [&](std::string_view text) {
+                int bit = -1;
+                const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), bit);
+                if (error != std::errc{} || end != text.data() + text.size() || bit < 0) {
+                    archfpga_throw(loc_data.filename_c_str(), loc_data.line(port),
+                                   "Invalid bit range in combinational sink '%s', expected non-negative integer bit indices",
+                                   sink.c_str());
+                }
+                return bit;
+            };
+
+            const std::string_view range(sink.data() + open_bracket + 1, sink.size() - open_bracket - 2);
+            const size_t colon = range.find(':');
+            const int first_bit = parse_bit(range.substr(0, colon));
+            const int last_bit = colon == std::string_view::npos ? first_bit : parse_bit(range.substr(colon + 1));
+            model_port->combinational_sink_port_bits.emplace(sink_port_name,
+                                                             t_model_port_bit_range{std::min(first_bit, last_bit), std::max(first_bit, last_bit)});
+        }
+
+        model_port->combinational_sink_ports.push_back(sink_port_name);
+    }
+}
+
 static void process_model_ports(pugi::xml_node port_group, t_model& model, std::set<std::string>& port_names, const pugiutil::loc_data& loc_data) {
     for (pugi::xml_attribute attr : port_group.attributes()) {
         bad_attribute(attr, port_group, loc_data);
@@ -2553,7 +2618,7 @@ static void process_model_ports(pugi::xml_node port_group, t_model& model, std::
                 model_port->clock = std::string(attr.value());
 
             } else if (attr.name() == std::string("combinational_sink_ports")) {
-                model_port->combinational_sink_ports = vtr::StringToken(attr.value()).split(" \t\n");
+                process_model_port_combinational_sinks(attr, port, model_port, loc_data);
 
             } else {
                 bad_attribute(attr, port, loc_data);
