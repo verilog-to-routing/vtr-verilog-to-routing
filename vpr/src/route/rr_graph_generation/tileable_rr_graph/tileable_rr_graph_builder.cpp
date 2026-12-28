@@ -29,6 +29,7 @@
 #include "tileable_rr_graph_builder.h"
 
 #include "globals.h"
+#include "physical_types_util.h"
 
 /**
  * @brief Remove dangling chan nodes (chan nodes with no incoming edges) from the rr_graph
@@ -108,6 +109,17 @@ void build_tileable_unidir_rr_graph(const std::vector<t_physical_tile_type>& typ
 
     // Reset warning flag
     *Warnings = RR_GRAPH_NO_WARN;
+
+    // Output pins that drive wires in a single direction are only supported by the default rr_graph builder
+    for (const t_physical_tile_type& type : types) {
+        for (const t_fc_specification& fc_spec : type.fc_specs) {
+            if (fc_spec.dir != e_fc_dir::BOTH && fc_spec.fc_value != 0) {
+                VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
+                                "The tileable RR graph only supports the Fc direction 'both' for output pins, but pin '%s' uses another one",
+                                block_type_pin_index_to_name(&type, fc_spec.pins[0], /*is_flat=*/false).c_str());
+            }
+        }
+    }
 
     // Create a matrix of grid
     // Create a vector of channel width, we support X-direction and Y-direction has different W
