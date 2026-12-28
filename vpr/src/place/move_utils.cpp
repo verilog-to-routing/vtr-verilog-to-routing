@@ -773,7 +773,6 @@ bool find_to_loc_uniform(t_logical_block_type_ptr type,
                                                     compressed_locs[to_layer_num],
                                                     search_range,
                                                     to_compressed_loc,
-                                                    /*is_median=*/false,
                                                     to_layer_num,
                                                     /*search_for_empty=*/false,
                                                     blk_loc_registry,
@@ -869,7 +868,6 @@ bool find_to_loc_median(t_logical_block_type_ptr blk_type,
                                                     from_compressed_locs[to_layer_num],
                                                     search_range,
                                                     to_compressed_loc,
-                                                    /*is_median=*/true,
                                                     to_layer_num,
                                                     /*search_for_empty=*/false,
                                                     blk_loc_registry,
@@ -979,7 +977,6 @@ bool find_to_loc_centroid(t_logical_block_type_ptr blk_type,
                                                     from_compressed_loc[to_layer_num],
                                                     search_range,
                                                     to_compressed_loc,
-                                                    /*is_median=*/false,
                                                     to_layer_num,
                                                     /*search_for_empty=*/false,
                                                     blk_loc_registry,
@@ -1074,7 +1071,6 @@ bool find_compatible_compressed_loc_in_range(t_logical_block_type_ptr type,
                                              const t_physical_tile_loc& from_loc,
                                              t_bb search_range,
                                              t_physical_tile_loc& to_loc,
-                                             bool is_median,
                                              int to_layer_num,
                                              bool search_for_empty,
                                              const BlkLocRegistry& blk_loc_registry,
@@ -1086,15 +1082,11 @@ bool find_compatible_compressed_loc_in_range(t_logical_block_type_ptr type,
     to_loc.layer_num = to_layer_num;
     std::unordered_set<int> tried_cx_to;
     bool legal = false;
-    int possibilities;
-    if (is_median)
-        possibilities = delta_cx + 1;
-    else
-        possibilities = delta_cx;
+    const int num_columns = delta_cx + 1; // The search range includes both end columns
 
-    while (!legal && (int)tried_cx_to.size() < possibilities) { //Until legal or all possibilities exhausted
-        //Pick a random x-location within [min_cx, max_cx],
-        //until we find a legal swap, or have exhausted all possibilities
+    while (!legal && (int)tried_cx_to.size() < num_columns) { // Until legal or all possibilities exhausted
+        // Pick a random x-location within [min_cx, max_cx],
+        // until we find a legal swap, or have exhausted all possibilities
         to_loc.x = search_range.xmin + rng.irand(delta_cx);
 
         VTR_ASSERT(to_loc.x >= search_range.xmin);
