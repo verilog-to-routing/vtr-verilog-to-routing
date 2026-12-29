@@ -323,8 +323,7 @@ float ConnectionRouter<Heap>::evaluate_timing_driven_backward_costs(RTExploredNo
 
     float cong_cost = 0.;
     if (reached_configurably) {
-        cong_cost = has_non_config_nodes_ ? get_rr_cong_cost(to->index, cost_params.pres_fac)
-                                          : get_single_rr_cong_cost(to->index, cost_params.pres_fac);
+        cong_cost = get_rr_cong_cost(to->index, cost_params.pres_fac);
         if (has_bus_muxes_) {
             // Control congestion: bits of a bus mux already routed on other input sets.
             cong_cost += get_bus_mux_cong_cost(from_node, to->index, cost_params.pres_fac);

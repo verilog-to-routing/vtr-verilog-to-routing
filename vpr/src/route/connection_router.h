@@ -69,7 +69,6 @@ class ConnectionRouter : public ConnectionRouterInterface {
                                            .buffered = switch_inf.buffered(),
                                            .configurable = switch_inf.configurable()});
         }
-        has_non_config_nodes_ = !g_vpr_ctx.device().rr_node_to_non_config_node_set.empty();
     }
 
     virtual ~ConnectionRouter() {}
@@ -400,9 +399,6 @@ class ConnectionRouter : public ConnectionRouterInterface {
     /// Compact copy of the RR switch data
     /// [0..num_rr_switches-1]
     vtr::vector<RRSwitchId, t_compact_switch_inf> compact_switch_inf_;
-
-    /// Whether the RR graph has nodes connected by non-configurable edges
-    bool has_non_config_nodes_;
 
     /** RR node extra information needed during routing */
     vtr::vector<RRNodeId, t_rr_node_route_inf>& rr_node_route_inf_;

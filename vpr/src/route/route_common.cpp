@@ -356,7 +356,8 @@ float get_rr_cong_cost(RRNodeId inode, float pres_fac) {
 
     float cost = get_single_rr_cong_cost(inode, pres_fac);
 
-    if (route_ctx.non_configurable_bitset.get(inode)) {
+    // Skip reading the bitset if the device has no non-configurable sets
+    if (!device_ctx.rr_node_to_non_config_node_set.empty() && route_ctx.non_configurable_bitset.get(inode)) {
         // Access unordered_map only when the node is part of a non-configurable set
         auto itr = device_ctx.rr_node_to_non_config_node_set.find(inode);
         if (itr != device_ctx.rr_node_to_non_config_node_set.end()) {
