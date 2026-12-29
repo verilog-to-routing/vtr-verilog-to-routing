@@ -277,31 +277,29 @@ float ConnectionRouter<Heap>::evaluate_timing_driven_backward_costs(RTExploredNo
      */
 
     // Info for the switch connecting from_node to_node (i.e., to->index)
-    int iswitch = rr_nodes_.edge_switch(to->prev_edge);
-    bool switch_buffered = rr_switch_inf_[iswitch].buffered();
-    bool reached_configurably = rr_switch_inf_[iswitch].configurable();
-    float switch_R = rr_switch_inf_[iswitch].R;
-    float switch_Cinternal = rr_switch_inf_[iswitch].Cinternal;
+    RRSwitchId iswitch(rr_nodes_.edge_switch(to->prev_edge));
+    const t_compact_switch_inf& switch_inf = compact_switch_inf_[iswitch];
 
     // To node info
     NodeRCIndex rc_index = rr_graph_->node_rc_index(to->index);
     float node_R = rr_rc_data_[rc_index].R;
+    float node_C = rr_rc_data_[rc_index].C;
 
     // From node info
     float from_node_R = rr_rc_data_[rr_graph_->node_rc_index(from_node)].R;
 
     // Update R_upstream
-    if (switch_buffered) {
+    if (switch_inf.buffered) {
         to->R_upstream = 0.; // No upstream resistance
     } else {
         // R_Upstream already initialized
     }
 
-    to->R_upstream += switch_R; // Switch resistance
-    to->R_upstream += node_R;   // Node resistance
+    to->R_upstream += switch_inf.R; // Switch resistance
+    to->R_upstream += node_R;       // Node resistance
 
     // Calculate delay
-    float Tdel = get_rr_node_delay_cost(to->index, to->prev_edge);
+    float Tdel = get_rr_node_delay_cost(switch_inf.R, switch_inf.Tdel_max, node_R, node_C);
 
     // Depending on the switch used, the Tdel of the upstream node (from_node) may change due to
     // increased loading from the switch's internal capacitance.
@@ -317,10 +315,10 @@ float ConnectionRouter<Heap>::evaluate_timing_driven_backward_costs(RTExploredNo
     float Rdel_adjust = to->R_upstream - 0.5 * from_node_R;
 
     // Second, we adjust the Tdel to account for the delay caused by the internal capacitance.
-    Tdel += Rdel_adjust * switch_Cinternal;
+    Tdel += Rdel_adjust * switch_inf.Cinternal;
 
     float cong_cost = 0.;
-    if (reached_configurably) {
+    if (switch_inf.configurable) {
         cong_cost = get_rr_cong_cost(to->index, cost_params.pres_fac);
         if (has_bus_muxes_) {
             // Control congestion: bits of a bus mux already routed on other input sets.

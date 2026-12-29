@@ -19,8 +19,6 @@
  * through the rr_node_route_inf. See update_traceback as an example of this tracing.
  */
 
-#include <span>
-
 #include "connection_router_interface.h"
 #include "globals.h"
 #include "route_path_manager.h"
@@ -54,7 +52,6 @@ class ConnectionRouter : public ConnectionRouterInterface {
         , rr_nodes_(rr_nodes.view())
         , rr_graph_(rr_graph)
         , rr_rc_data_(rr_rc_data)
-        , rr_switch_inf_(rr_switch_inf.data(), rr_switch_inf.size())
         , rr_node_route_inf_(rr_node_route_inf)
         , is_flat_(is_flat)
         , has_bus_muxes_(is_flat && !g_vpr_ctx.device().rr_bus_muxes.empty())
@@ -63,6 +60,15 @@ class ConnectionRouter : public ConnectionRouterInterface {
         , router_debug_(false)
         , path_search_cumulative_time(0) {
         heap_.init_heap(grid);
+
+        compact_switch_inf_.reserve(rr_switch_inf.size());
+        for (const t_rr_switch_inf& switch_inf : rr_switch_inf) {
+            compact_switch_inf_.push_back({.R = switch_inf.R,
+                                           .Tdel_max = switch_inf.Tdel_max,
+                                           .Cinternal = switch_inf.Cinternal,
+                                           .buffered = switch_inf.buffered(),
+                                           .configurable = switch_inf.configurable()});
+        }
     }
 
     virtual ~ConnectionRouter() {}
@@ -381,8 +387,19 @@ class ConnectionRouter : public ConnectionRouterInterface {
     /** RR node resistance/capacitance data */
     const RRRCData& rr_rc_data_;
 
-    /** RR switch data */
-    std::span<const t_rr_switch_inf> rr_switch_inf_;
+    /// The switch parameters read for every evaluated edge, packed to share a cache line
+    struct t_compact_switch_inf {
+        float R;           ///< Equivalent resistance
+        float Tdel_max;    ///< Maximum intrinsic delay
+        float Cinternal;   ///< Internal capacitance
+        bool buffered;     ///< Whether the switch isolates its input from its output
+        bool configurable; ///< Whether the switch can be turned off
+    };
+    static_assert(sizeof(t_compact_switch_inf) <= 16, "Four switches should fit in a cache line");
+
+    /// Compact copy of the RR switch data
+    /// [0..num_rr_switches-1]
+    vtr::vector<RRSwitchId, t_compact_switch_inf> compact_switch_inf_;
 
     /** RR node extra information needed during routing */
     vtr::vector<RRNodeId, t_rr_node_route_inf>& rr_node_route_inf_;

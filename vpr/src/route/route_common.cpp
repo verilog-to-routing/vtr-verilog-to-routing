@@ -348,11 +348,9 @@ void reset_path_costs(const std::vector<RRNodeId>& visited_rr_nodes) {
     }
 }
 
-/* Returns the congestion cost of using this rr-node plus that of any      *
- * non-configurably connected rr_nodes that must be used when it is used.  */
-float get_rr_cong_cost(RRNodeId inode, float pres_fac) {
-    auto& device_ctx = g_vpr_ctx.device();
-    auto& route_ctx = g_vpr_ctx.routing();
+float get_non_config_rr_cong_cost(RRNodeId inode, float pres_fac) {
+    const DeviceContext& device_ctx = g_vpr_ctx.device();
+    const RoutingContext& route_ctx = g_vpr_ctx.routing();
 
     float cost = get_single_rr_cong_cost(inode, pres_fac);
 
@@ -369,7 +367,7 @@ float get_rr_cong_cost(RRNodeId inode, float pres_fac) {
             }
         }
     }
-    return (cost);
+    return cost;
 }
 
 //Calculates how many (and allocates space for) OPINs which must be reserved to
@@ -1119,10 +1117,5 @@ float get_rr_node_delay_cost(RRNodeId to_node, RREdgeId connecting_edge) {
     float node_C = rr_graph.node_C(to_node);
     float node_R = rr_graph.node_R(to_node);
 
-    float R_upstream = switch_R + node_R;
-
-    // Calculate delay
-    float Rdel = R_upstream - 0.5 * node_R; // Only consider half node's resistance for delay
-    float Tdel = switch_Tdel + Rdel * node_C;
-    return Tdel;
+    return get_rr_node_delay_cost(switch_R, switch_Tdel, node_R, node_C);
 }

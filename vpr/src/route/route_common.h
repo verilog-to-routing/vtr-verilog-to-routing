@@ -112,7 +112,8 @@ void pathfinder_update_cost_from_route_tree(const RouteTreeNode& root, int add_o
 
 void reset_path_costs(const std::vector<RRNodeId>& visited_rr_nodes);
 
-float get_rr_cong_cost(RRNodeId inode, float pres_fac);
+/// @brief Congestion cost of an RR node on a device with non-configurable sets. Too large to be inlined.
+float get_non_config_rr_cong_cost(RRNodeId inode, float pres_fac);
 
 /* Returns the base cost of using this rr_node */
 inline float get_single_rr_cong_base_cost(RRNodeId inode) {
@@ -170,6 +171,21 @@ inline float get_single_rr_cong_cost(RRNodeId inode, float pres_fac) {
         "Single rr node congestion cost is inaccurate");
 
     return cost;
+}
+
+/// @brief Returns the congestion cost of an RR node plus that of all nodes in its non-configurable set.
+inline float get_rr_cong_cost(RRNodeId inode, float pres_fac) {
+    if (g_vpr_ctx.device().rr_node_to_non_config_node_set.empty()) {
+        return get_single_rr_cong_cost(inode, pres_fac);
+    }
+    return get_non_config_rr_cong_cost(inode, pres_fac);
+}
+
+/// @brief Delay of an RR node and its driving switch, ignoring the rest of the path.
+inline float get_rr_node_delay_cost(float switch_R, float switch_Tdel, float node_R, float node_C) {
+    // Only half of the node's resistance is considered
+    float Rdel = (switch_R + node_R) - 0.5 * node_R;
+    return switch_Tdel + Rdel * node_C;
 }
 
 /**
