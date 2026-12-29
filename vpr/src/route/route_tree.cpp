@@ -754,7 +754,9 @@ RouteTree::prune_x(RouteTreeNode& rt_node, CBRR& connections_inf, bool force_pru
         force_prune = true;
     }
 
-    if (connections_inf.should_force_reroute_connection(_net_id, rt_node.inode)) {
+    // Only connections to SINKs can be flagged
+    if (rr_graph.node_type(rt_node.inode) == e_rr_type::SINK
+        && connections_inf.should_force_reroute_connection(_net_id, rt_node.inode)) {
         //Forcibly re-route (e.g. to improve delay)
         force_prune = true;
     }
