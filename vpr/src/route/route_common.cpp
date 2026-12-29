@@ -348,16 +348,13 @@ void reset_path_costs(const std::vector<RRNodeId>& visited_rr_nodes) {
     }
 }
 
-/* Returns the congestion cost of using this rr-node plus that of any      *
- * non-configurably connected rr_nodes that must be used when it is used.  */
-float get_rr_cong_cost(RRNodeId inode, float pres_fac) {
-    auto& device_ctx = g_vpr_ctx.device();
-    auto& route_ctx = g_vpr_ctx.routing();
+float get_non_config_rr_cong_cost(RRNodeId inode, float pres_fac) {
+    const DeviceContext& device_ctx = g_vpr_ctx.device();
+    const RoutingContext& route_ctx = g_vpr_ctx.routing();
 
     float cost = get_single_rr_cong_cost(inode, pres_fac);
 
-    // Skip reading the bitset if the device has no non-configurable sets
-    if (!device_ctx.rr_node_to_non_config_node_set.empty() && route_ctx.non_configurable_bitset.get(inode)) {
+    if (route_ctx.non_configurable_bitset.get(inode)) {
         // Access unordered_map only when the node is part of a non-configurable set
         auto itr = device_ctx.rr_node_to_non_config_node_set.find(inode);
         if (itr != device_ctx.rr_node_to_non_config_node_set.end()) {
@@ -370,7 +367,7 @@ float get_rr_cong_cost(RRNodeId inode, float pres_fac) {
             }
         }
     }
-    return (cost);
+    return cost;
 }
 
 //Calculates how many (and allocates space for) OPINs which must be reserved to
