@@ -395,6 +395,7 @@ class ConnectionRouter : public ConnectionRouterInterface {
         bool buffered;     ///< Whether the switch isolates its input from its output
         bool configurable; ///< Whether the switch can be turned off
     };
+    static_assert(sizeof(t_compact_switch_inf) <= 16, "Four switches should fit in a cache line");
 
     /// Compact copy of the RR switch data
     /// [0..num_rr_switches-1]
