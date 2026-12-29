@@ -64,7 +64,7 @@ class ConnectionRouter : public ConnectionRouterInterface {
         compact_switch_inf_.reserve(rr_switch_inf.size());
         for (const t_rr_switch_inf& switch_inf : rr_switch_inf) {
             compact_switch_inf_.push_back({.R = switch_inf.R,
-                                           .Tdel = switch_inf.Tdel_max,
+                                           .Tdel_max = switch_inf.Tdel_max,
                                            .Cinternal = switch_inf.Cinternal,
                                            .buffered = switch_inf.buffered(),
                                            .configurable = switch_inf.configurable()});
@@ -390,7 +390,7 @@ class ConnectionRouter : public ConnectionRouterInterface {
     /// The switch parameters read for every evaluated edge, packed to share a cache line
     struct t_compact_switch_inf {
         float R;           ///< Equivalent resistance
-        float Tdel;        ///< Maximum intrinsic delay
+        float Tdel_max;    ///< Maximum intrinsic delay
         float Cinternal;   ///< Internal capacitance
         bool buffered;     ///< Whether the switch isolates its input from its output
         bool configurable; ///< Whether the switch can be turned off
