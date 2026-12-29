@@ -582,6 +582,8 @@ RouteTree::add_subtree_from_heap(RTExploredNode* hptr, int target_net_pin_index,
     std::vector<RRNodeId> new_branch_inodes;
     std::vector<RRSwitchId> new_branch_iswitches;
 
+    // Only needed to add non-configurably connected nodes
+    const bool has_non_config_nodes = !device_ctx.rr_node_to_non_config_node_set.empty();
     std::unordered_set<RRNodeId> all_visited;
     std::unordered_set<RRNodeId> main_branch_visited;
 
@@ -607,7 +609,9 @@ RouteTree::add_subtree_from_heap(RTExploredNode* hptr, int target_net_pin_index,
 
     /* Build the new tree branch starting from the existing node we found */
     RouteTreeNode* last_node = _rr_node_to_rt_node[new_inode];
-    all_visited.insert(last_node->inode);
+    if (has_non_config_nodes) {
+        all_visited.insert(last_node->inode);
+    }
 
     /* In the code below I'm marking SINKs and IPINs as not to be re-expanded.
      * It makes the code more efficient (though not vastly) to prune this way
@@ -632,8 +636,10 @@ RouteTree::add_subtree_from_heap(RTExploredNode* hptr, int target_net_pin_index,
 
         last_node = new_node;
 
-        main_branch_visited.insert(new_branch_inodes[i]);
-        all_visited.insert(new_branch_inodes[i]);
+        if (has_non_config_nodes) {
+            main_branch_visited.insert(new_branch_inodes[i]);
+            all_visited.insert(new_branch_inodes[i]);
+        }
     }
 
     // Expand (recursively) each of the main-branch nodes adding any

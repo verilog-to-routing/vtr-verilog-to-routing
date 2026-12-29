@@ -172,6 +172,13 @@ inline float get_single_rr_cong_cost(RRNodeId inode, float pres_fac) {
     return cost;
 }
 
+/// @brief Delay of an RR node and its driving switch, ignoring the rest of the path.
+inline float get_rr_node_delay_cost(float switch_R, float switch_Tdel, float node_R, float node_C) {
+    // Only half of the node's resistance is considered
+    float Rdel = (switch_R + node_R) - 0.5 * node_R;
+    return switch_Tdel + Rdel * node_C;
+}
+
 /**
  * @brief Calculate delay of a single RR Node using 'connecting_edge' as it's driver/switch
  * This function ignores all upstream and downstream effects on the delay values.

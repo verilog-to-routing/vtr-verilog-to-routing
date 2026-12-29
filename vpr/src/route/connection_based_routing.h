@@ -38,6 +38,16 @@ class Connection_based_routing_resources {
      */
     vtr::vector<RoutingNetId, std::unordered_map<RRNodeId, bool>> forcible_reroute_connection_flag;
 
+    /// Number of connections of each net that are flagged in forcible_reroute_connection_flag
+    /// [0..num_nets-1]
+    vtr::vector<RoutingNetId, int> num_forced_connections_;
+
+    /// @brief Sets the flag of a connection and updates the count of its net.
+    void set_force_reroute_flag_(RoutingNetId net_id, bool& flag, bool value) {
+        num_forced_connections_[net_id] += int(value) - int(flag);
+        flag = value;
+    }
+
     // the optimal delay for a connection [inet][ipin] ([0...num_net][1...num_pin])
     // determined after the first routing iteration when only optimizing for timing delay
     vtr::vector<RoutingNetId, std::vector<float>> lower_bound_connection_delay;
@@ -74,6 +84,10 @@ class Connection_based_routing_resources {
 
     // get whether the connection to rr_sink_node of net_id should be forcibly rerouted (can either assign or just read)
     bool should_force_reroute_connection(RoutingNetId net_id, RRNodeId rr_sink_node) const {
+        if (num_forced_connections_[net_id] == 0) {
+            return false;
+        }
+
         auto itr = forcible_reroute_connection_flag[net_id].find(rr_sink_node);
 
         if (itr == forcible_reroute_connection_flag[net_id].end()) {

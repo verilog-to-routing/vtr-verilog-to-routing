@@ -1119,10 +1119,5 @@ float get_rr_node_delay_cost(RRNodeId to_node, RREdgeId connecting_edge) {
     float node_C = rr_graph.node_C(to_node);
     float node_R = rr_graph.node_R(to_node);
 
-    float R_upstream = switch_R + node_R;
-
-    // Calculate delay
-    float Rdel = R_upstream - 0.5 * node_R; // Only consider half node's resistance for delay
-    float Tdel = switch_Tdel + Rdel * node_C;
-    return Tdel;
+    return get_rr_node_delay_cost(switch_R, switch_Tdel, node_R, node_C);
 }

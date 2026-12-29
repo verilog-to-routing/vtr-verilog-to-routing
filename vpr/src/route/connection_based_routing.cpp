@@ -23,6 +23,7 @@ Connection_based_routing_resources::Connection_based_routing_resources(const Rou
     size_t routing_num_nets = net_list_.nets().size();
     lower_bound_connection_delay.resize(routing_num_nets);
     forcible_reroute_connection_flag.resize(routing_num_nets);
+    num_forced_connections_.resize(routing_num_nets, 0);
 
     for (auto net_id : net_list_.nets()) {
         auto& net_lower_bound_connection_delay = lower_bound_connection_delay[net_id];
@@ -80,7 +81,8 @@ bool Connection_based_routing_resources::forcibly_reroute_connections(float max_
             auto rr_sink_node = net_terminals_[net_id][ipin];
 
             //Clear any forced re-routing from the previous iteration
-            forcible_reroute_connection_flag[net_id][rr_sink_node] = false;
+            bool& force_reroute_flag = forcible_reroute_connection_flag[net_id][rr_sink_node];
+            set_force_reroute_flag_(net_id, force_reroute_flag, false);
 
             // skip if connection is internal to a block such that SOURCE->OPIN->IPIN->SINK directly, which would have 0 time delay
             if (lower_bound_connection_delay[net_id][ipin] == 0)
@@ -102,7 +104,7 @@ bool Connection_based_routing_resources::forcibly_reroute_connections(float max_
             if (net_delay[net_id][ipin] < (lower_bound_connection_delay[net_id][ipin] * connection_delay_optimality_tolerance))
                 continue;
 
-            forcible_reroute_connection_flag[net_id][rr_sink_node] = true;
+            set_force_reroute_flag_(net_id, force_reroute_flag, true);
             // note that we don't set forcible_reroute_connection_flag to false when the converse is true
             // resetting back to false will be done during tree pruning, after the sink has been legally reached [!]
             any_connection_rerouted = true;
@@ -116,7 +118,7 @@ bool Connection_based_routing_resources::forcibly_reroute_connections(float max_
 }
 
 void Connection_based_routing_resources::clear_force_reroute_for_connection(RoutingNetId net_id, RRNodeId rr_sink_node) {
-    forcible_reroute_connection_flag[net_id][rr_sink_node] = false;
+    set_force_reroute_flag_(net_id, forcible_reroute_connection_flag[net_id][rr_sink_node], false);
     profiling::perform_forced_reroute();
 }
 
@@ -124,7 +126,7 @@ void Connection_based_routing_resources::clear_force_reroute_for_net(RoutingNetI
     auto& net_flags = forcible_reroute_connection_flag[net_id];
     for (auto& force_reroute_flag : net_flags) {
         if (force_reroute_flag.second) {
-            force_reroute_flag.second = false;
+            set_force_reroute_flag_(net_id, force_reroute_flag.second, false);
             profiling::perform_forced_reroute();
         }
     }
