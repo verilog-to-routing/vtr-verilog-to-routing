@@ -152,6 +152,17 @@ struct t_molecule_external_nets {
 };
 
 /**
+ * @brief Adds combined pack pattern annotations to block types with
+ *        combine_pack_patterns enabled.
+ *
+ * Call once after all pb graphs and their XML annotations have been loaded.
+ * This adds pattern names to the edges.
+ *
+ * @param logical_block_types Logical block types whose pb graphs are updated.
+ */
+void add_combined_pack_patterns(std::vector<t_logical_block_type>& logical_block_types);
+
+/**
  * @brief Class that performs prepacking.
  *
  * This class maintains the prepacking state, allowing the use of molecules

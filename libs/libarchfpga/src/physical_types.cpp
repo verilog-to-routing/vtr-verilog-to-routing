@@ -404,6 +404,13 @@ const t_pb_graph_node* t_pb_graph_edge::bus_mux_owner() const {
     return out_node->parent_pb_graph_node;
 }
 
+void t_pb_graph_edge::add_pack_pattern(const std::string& name, bool allow_multi_fanout) {
+    num_pack_patterns++;
+    pack_pattern_names.push_back(name);
+    pack_pattern_indices.push_back(ARCH_FPGA_UNDEFINED_VAL);
+    pack_pattern_allow_multi_fanout.push_back(allow_multi_fanout);
+}
+
 bool t_pb_graph_edge::annotated_with_pattern(int pattern_index) const {
     for (int ipattern = 0; ipattern < this->num_pack_patterns; ipattern++) {
         if (this->pack_pattern_indices[ipattern] == pattern_index) {

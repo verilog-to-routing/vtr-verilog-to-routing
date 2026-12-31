@@ -1,0 +1,68 @@
+# Circuit for testing the combination of pack patterns. Five 2x2 multipliers:
+#   m1: both input ports are registered
+#   m2: only port a is registered
+#   m3: only port b is registered
+#   m4: the output port is registered and two of its registers feed port a
+#   m5: both input ports and the output port are registered
+# and one three-input adder, x, with an input driven by an output register of m5.
+.model combine_pack_patterns
+.inputs clk \
+ m1_a0 m1_a1 m1_b0 m1_b1 \
+ m2_a0 m2_a1 m2_b0 m2_b1 \
+ m3_a0 m3_a1 m3_b0 m3_b1 \
+ m4_b0 m4_b1 \
+ m5_a0 m5_a1 m5_b0 m5_b1 \
+ x_c
+.outputs \
+ m1_o0 m1_o1 m1_o2 m1_o3 \
+ m2_o0 m2_o1 m2_o2 m2_o3 \
+ m3_o0 m3_o1 m3_o2 m3_o3 \
+ m4_o2 m4_o3 \
+ m5_o0 m5_o1 m5_o2 m5_o3 \
+ x_o
+
+.latch m1_a0 m1_ar0 re clk 0
+.latch m1_a1 m1_ar1 re clk 0
+.latch m1_b0 m1_br0 re clk 0
+.latch m1_b1 m1_br1 re clk 0
+.subckt multiply a[0]=m1_ar0 a[1]=m1_ar1 b[0]=m1_br0 b[1]=m1_br1 out[0]=m1_o0 out[1]=m1_o1 out[2]=m1_o2 out[3]=m1_o3
+
+.latch m2_a0 m2_ar0 re clk 0
+.latch m2_a1 m2_ar1 re clk 0
+.subckt multiply a[0]=m2_ar0 a[1]=m2_ar1 b[0]=m2_b0 b[1]=m2_b1 out[0]=m2_o0 out[1]=m2_o1 out[2]=m2_o2 out[3]=m2_o3
+
+.latch m3_b0 m3_br0 re clk 0
+.latch m3_b1 m3_br1 re clk 0
+.subckt multiply a[0]=m3_a0 a[1]=m3_a1 b[0]=m3_br0 b[1]=m3_br1 out[0]=m3_o0 out[1]=m3_o1 out[2]=m3_o2 out[3]=m3_o3
+
+.subckt multiply a[0]=m4_r0 a[1]=m4_r1 b[0]=m4_b0 b[1]=m4_b1 out[0]=m4_p0 out[1]=m4_p1 out[2]=m4_p2 out[3]=m4_p3
+.latch m4_p0 m4_r0 re clk 0
+.latch m4_p1 m4_r1 re clk 0
+.latch m4_p2 m4_o2 re clk 0
+.latch m4_p3 m4_o3 re clk 0
+
+.latch m5_a0 m5_ar0 re clk 0
+.latch m5_a1 m5_ar1 re clk 0
+.latch m5_b0 m5_br0 re clk 0
+.latch m5_b1 m5_br1 re clk 0
+.subckt multiply a[0]=m5_ar0 a[1]=m5_ar1 b[0]=m5_br0 b[1]=m5_br1 out[0]=m5_p0 out[1]=m5_p1 out[2]=m5_p2 out[3]=m5_p3
+.latch m5_p0 m5_o0 re clk 0
+.latch m5_p1 m5_o1 re clk 0
+.latch m5_p2 m5_o2 re clk 0
+.latch m5_p3 m5_o3 re clk 0
+
+.subckt add3 a=m5_o3 b=x_c c=x_c out=x_o
+
+.end
+
+.model multiply
+.inputs a[0] a[1] b[0] b[1]
+.outputs out[0] out[1] out[2] out[3]
+.blackbox
+.end
+
+.model add3
+.inputs a b c
+.outputs out
+.blackbox
+.end
