@@ -14,16 +14,17 @@
 #include "router_lookahead_map_utils.h"
 
 /**
- * @brief Wire delay and congestion indexed by source layer, target layer, channel type
- * (CHANX/CHANY/CHANZ), segment type, direction (INC/DEC/BIDIR), source x and target x.
- * [0..num_layers-1][0..num_layers-1][0..2][0..num_seg_types-1][0..2][0..device_ctx.grid.width()-1][0..device_ctx.grid.width()-1]
+ * @brief Wire delay and congestion indexed by source layer, target layer,
+ *        active wire-direction slice (collapsing active (chan_type, seg_index, direction) /
+ *        (cost_index, direction) entries), source x and target x.
+ * [0..num_layers-1][0..num_layers-1][0..num_active_wire_dir_slices-1][0..device_ctx.grid.width()-1][0..device_ctx.grid.width()-1]
  */
-using t_x_wire_cost_map = vtr::NdMatrix<util::Cost_Entry, 7>;
+using t_x_wire_cost_map = vtr::NdMatrix<util::Cost_Entry, 5>;
 
 /** @brief The y-coordinate counterpart of t_x_wire_cost_map.
- * [0..num_layers-1][0..num_layers-1][0..2][0..num_seg_types-1][0..2][0..device_ctx.grid.height()-1][0..device_ctx.grid.height()-1]
+ * [0..num_layers-1][0..num_layers-1][0..num_active_wire_dir_slices-1][0..device_ctx.grid.height()-1][0..device_ctx.grid.height()-1]
  */
-using t_y_wire_cost_map = vtr::NdMatrix<util::Cost_Entry, 7>;
+using t_y_wire_cost_map = vtr::NdMatrix<util::Cost_Entry, 5>;
 
 /**
  * @brief RouterLookahead implementation which estimates delay/congestion by
@@ -43,6 +44,7 @@ class SeparableLookahead final : public RouterLookahead {
   private:
     // MapLookahead overrides are protected, so access them through the base interface.
     std::unique_ptr<RouterLookahead> map_lookahead_; ///< SOURCE/OPIN estimates and fallback for unsampled wire costs.
+    util::DirWireSliceMap wire_slice_map_;           ///< Compact active (cost_index, direction) slice mapping.
     t_x_wire_cost_map x_wire_cost_map_;              ///< Profiled wire costs along x.
     t_y_wire_cost_map y_wire_cost_map_;              ///< Profiled wire costs along y.
 
@@ -76,4 +78,8 @@ class SeparableLookahead final : public RouterLookahead {
   public:
     /// @brief Minimum OPIN delay from from_loc to to_loc, as the sum of the per-axis OPIN delays.
     float get_opin_distance_min_delay(int physical_tile_idx, const t_physical_tile_loc& from_loc, const t_physical_tile_loc& to_loc) const override;
+
+    const util::DirWireSliceMap& wire_slice_map() const { return wire_slice_map_; }
+    const t_x_wire_cost_map& x_wire_cost_map() const { return x_wire_cost_map_; }
+    const t_y_wire_cost_map& y_wire_cost_map() const { return y_wire_cost_map_; }
 };

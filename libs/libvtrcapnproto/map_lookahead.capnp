@@ -6,8 +6,13 @@ struct VprMapCostEntry {
     delay @0 :Float32;
     congestion @1 :Float32;
 }
+struct VprMapWireSlice {
+    chanType @0 :Int32;
+    segIndex @1 :Int32;
+}
 struct VprMapLookahead {
     costMap @0 :Matrix.Matrix(VprMapCostEntry);
+    wireSlices @1 :List(VprMapWireSlice);
 }
 
 struct VprIntraClusterLookahead {

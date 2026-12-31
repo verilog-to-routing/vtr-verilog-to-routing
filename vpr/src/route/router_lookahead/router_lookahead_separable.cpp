@@ -170,9 +170,9 @@ static t_bb adjust_sampling_bb_to_rr_node(const t_bb& bb, const DeviceGrid& grid
  * The strip is placed far from the device edges and interposer cuts (see get_sampling_strip()).
  * Each flood spans the full profiling axis.
  */
-static void compute_wire_cost_map_for_axis(const std::vector<t_segment_inf>& segment_infs,
+static void compute_wire_cost_map_for_axis(const util::DirWireSliceMap& wire_slice_map,
                                            e_profile_axis axis,
-                                           vtr::NdMatrix<util::Cost_Entry, 7>& wire_cost_map) {
+                                           vtr::NdMatrix<util::Cost_Entry, 5>& wire_cost_map) {
     const DeviceContext& device_ctx = g_vpr_ctx.device();
     const DeviceGrid& grid = device_ctx.grid;
     const RRGraphView& rr_graph = device_ctx.rr_graph;
@@ -180,19 +180,14 @@ static void compute_wire_cost_map_for_axis(const std::vector<t_segment_inf>& seg
     const bool profile_x = (axis == e_profile_axis::X);
 
     const size_t num_layers = grid.get_num_layers();
-    // The wire look-ahead table has a dimension for channel type (CHANX/CHANY/CHANZ). In 2-d
-    // architectures there is no CHANZ, so that dimension is dropped down to CHANX/CHANY only.
-    const size_t chan_type_dim_size = (num_layers == 1) ? 2 : 3;
-    // INC/DEC/BIDIR
-    constexpr size_t direction_dim_size = 3;
-
     // Size of the profiling-axis dimension: device width when profiling x, height when profiling y.
     const size_t axis_dim_size = profile_x ? grid.width() : grid.height();
 
-    wire_cost_map.resize({num_layers, num_layers, chan_type_dim_size, segment_infs.size(),
-                          direction_dim_size, axis_dim_size, axis_dim_size});
+    wire_cost_map.resize({num_layers, num_layers, wire_slice_map.num_slices(),
+                          axis_dim_size, axis_dim_size});
 
     util::t_dijkstra_data dijkstra_data;
+    const auto& slices = wire_slice_map.slices();
 
     for (size_t from_layer_num = 0; from_layer_num < num_layers; from_layer_num++) {
         // Skip layers without inter-cluster routing resources.
@@ -205,84 +200,58 @@ static void compute_wire_cost_map_for_axis(const std::vector<t_segment_inf>& seg
         // Row (x profiling) or column (y profiling) that sample wires are driven from.
         const int fixed_coord = profile_x ? (bb.ymin + bb.ymax) / 2 : (bb.xmin + bb.xmax) / 2;
 
-        // Pick sample points from each segment type e.g. L4, L16
-        for (const t_segment_inf& segment_inf : segment_infs) {
+        // Profile each active (cost_index, direction) slice.
+        for (size_t slice_idx = 0; slice_idx < slices.size(); slice_idx++) {
+            const util::t_dir_wire_cost_slice& slice = slices[slice_idx];
 
-            // We need to figure out what channel types this segment can be found in
-            std::vector<e_rr_type> chan_types;
-            if (segment_inf.parallel_axis == e_parallel_axis::X_AXIS) {
-                // Only CHANX
-                chan_types.push_back(e_rr_type::CHANX);
-            } else if (segment_inf.parallel_axis == e_parallel_axis::Y_AXIS) {
-                // Only CHANY
-                chan_types.push_back(e_rr_type::CHANY);
-            } else if (segment_inf.parallel_axis == e_parallel_axis::Z_AXIS) {
-                // Only CHANZ
-                chan_types.push_back(e_rr_type::CHANZ);
-            } else {
-                // Both CHANY and CHANZ
-                VTR_ASSERT(segment_inf.parallel_axis == e_parallel_axis::BOTH_AXIS);
-                // Both for BOTH_AXIS segments and special segments such as clock_networks we want to search in both directions.
-                chan_types.insert(chan_types.end(), {e_rr_type::CHANX, e_rr_type::CHANY});
-            }
-
-            // Picsk sample points from each channel type e.g. CHANX, CHANY, CHANZ
-            for (e_rr_type chan_type : chan_types) {
-                const int chan_index = util::chan_type_to_index(chan_type);
-
-                for (Direction direction : {Direction::INC, Direction::DEC, Direction::BIDIR}) {
-                    const int direction_index = static_cast<int>(direction);
-
-                    // Sample each position along the profiling axis.
-                    for (int coord = 0; coord < (int)axis_dim_size; coord++) {
-                        const int sample_x = profile_x ? coord : fixed_coord;
-                        const int sample_y = profile_x ? fixed_coord : coord;
-                        RRNodeId sample_node;
-                        if (is_chanxy(chan_type)) {
-                            sample_node = get_chanxy_start_node_sep(from_layer_num, sample_x, sample_y,
-                                                                    direction, chan_type, segment_inf.seg_index);
-                        } else {
-                            VTR_ASSERT(is_chanz(chan_type));
-                            sample_node = util::get_chanz_start_node(sample_x, sample_y, segment_inf.seg_index, 0, direction);
-                        }
-
-                        if (!sample_node) {
-                            continue;
-                        }
-
-                        // Use the driver end of the wire along the profiling axis as the start coordinate.
-                        // bidirectional wires would use the midpoint instead
-                        int start_coord;
-                        auto [start_x, start_y] = util::get_adjusted_rr_position(sample_node);
-                        if (profile_x) {
-                            start_coord = start_x;
-                        } else {
-                            start_coord = start_y;
-                        }
-
-                        auto record_cost = [&](util::PQEntry current) {
-                            RRNodeId curr_node = current.rr_node;
-
-                            // If we're profiling the y axis, we want to remove the delay of going from a channel node to an IPIN
-                            // to avoid double counting this delay when we sum up the x delay and y delay during routing
-                            if (!profile_x) {
-                                RRIndexedDataId cost_index = rr_graph.node_cost_index(curr_node);
-                                current.delay -= device_ctx.rr_indexed_data[cost_index].T_linear;
-                                current.congestion_upstream -= device_ctx.rr_indexed_data[cost_index].base_cost;
-                            }
-                            auto [ipin_x, ipin_y] = util::get_adjusted_rr_position(curr_node);
-                            const int ipin_coord = profile_x ? ipin_x : ipin_y;
-                            int ipin_layer = rr_graph.node_layer_low(curr_node);
-
-                            util::Cost_Entry& cost_entry = wire_cost_map[from_layer_num][ipin_layer][chan_index][segment_inf.seg_index][direction_index][start_coord][ipin_coord];
-                            if (!cost_entry.valid() || current.delay < cost_entry.delay) {
-                                cost_entry = util::Cost_Entry(current.delay, current.congestion_upstream);
-                            }
-                        };
-                        const t_bb sample_bb = adjust_sampling_bb_to_rr_node(bb, grid, axis, sample_node);
-                        run_dijkstra<true>(sample_node, dijkstra_data, sample_bb, record_cost);
-                    }
+            // Sample each position along the profiling axis.
+            for (int coord = 0; coord < (int)axis_dim_size; coord++) {
+                const int sample_x = profile_x ? coord : fixed_coord;
+                const int sample_y = profile_x ? fixed_coord : coord;
+                RRNodeId sample_node;
+                if (is_chanxy(slice.chan_type)) {
+                    sample_node = get_chanxy_start_node_sep(from_layer_num, sample_x, sample_y,
+                                                            slice.direction, slice.chan_type, slice.seg_index);
+                } else {
+                    VTR_ASSERT(is_chanz(slice.chan_type));
+                    sample_node = util::get_chanz_start_node(sample_x, sample_y, slice.seg_index, 0, slice.direction);
                 }
+
+                if (!sample_node) {
+                    continue;
+                }
+
+                // Use the driver end of the wire along the profiling axis as the start coordinate.
+                // bidirectional wires would use the midpoint instead
+                int start_coord;
+                auto [start_x, start_y] = util::get_adjusted_rr_position(sample_node);
+                if (profile_x) {
+                    start_coord = start_x;
+                } else {
+                    start_coord = start_y;
+                }
+
+                auto record_cost = [&](util::PQEntry current) {
+                    RRNodeId curr_node = current.rr_node;
+
+                    // If we're profiling the y axis, we want to remove the delay of going from a channel node to an IPIN
+                    // to avoid double counting this delay when we sum up the x delay and y delay during routing
+                    if (!profile_x) {
+                        RRIndexedDataId cost_index = rr_graph.node_cost_index(curr_node);
+                        current.delay -= device_ctx.rr_indexed_data[cost_index].T_linear;
+                        current.congestion_upstream -= device_ctx.rr_indexed_data[cost_index].base_cost;
+                    }
+                    auto [ipin_x, ipin_y] = util::get_adjusted_rr_position(curr_node);
+                    const int ipin_coord = profile_x ? ipin_x : ipin_y;
+                    int ipin_layer = rr_graph.node_layer_low(curr_node);
+
+                    util::Cost_Entry& cost_entry = wire_cost_map[from_layer_num][ipin_layer][slice_idx][start_coord][ipin_coord];
+                    if (!cost_entry.valid() || current.delay < cost_entry.delay) {
+                        cost_entry = util::Cost_Entry(current.delay, current.congestion_upstream);
+                    }
+                };
+                const t_bb sample_bb = adjust_sampling_bb_to_rr_node(bb, grid, axis, sample_node);
+                run_dijkstra<true>(sample_node, dijkstra_data, sample_bb, record_cost);
             }
         }
     }
@@ -303,11 +272,15 @@ struct t_opin_reachable_wire {
  * Direct connections (SINK) and channel types outside the wire cost map are skipped since they have no profiled wire cost.
  */
 static std::vector<t_opin_reachable_wire> get_opin_reachable_wires(const util::t_src_opin_delays& src_opin_delays,
-                                                                   const vtr::NdMatrix<util::Cost_Entry, 7>& wire_cost_map,
+                                                                   const util::DirWireSliceMap& wire_slice_map,
+                                                                   size_t num_layers,
                                                                    int physical_tile_idx,
                                                                    int from_layer) {
+    const size_t chan_type_dim_size = (num_layers == 1) ? 2 : 3;
+    const size_t seg_dim_size = static_cast<size_t>(std::max(0, wire_slice_map.max_seg_index() + 1));
+
     // Indexed by wire layer, channel index and segment index; infinity marks an unreachable wire type.
-    vtr::NdMatrix<float, 3> min_access_delay({wire_cost_map.dim_size(0), wire_cost_map.dim_size(2), wire_cost_map.dim_size(3)},
+    vtr::NdMatrix<float, 3> min_access_delay({num_layers, chan_type_dim_size, seg_dim_size},
                                              std::numeric_limits<float>::infinity());
 
     for (const auto& opin_delay_maps : src_opin_delays[from_layer][physical_tile_idx]) {
@@ -319,7 +292,7 @@ static std::vector<t_opin_reachable_wire> get_opin_reachable_wires(const util::t
 
                 // CHANZ has no entry in the wire cost map of a single-layer device.
                 const int chan_index = util::chan_type_to_index(reachable_wire_inf.wire_rr_type);
-                if (chan_index >= (int)wire_cost_map.dim_size(2)) {
+                if (chan_index >= (int)chan_type_dim_size) {
                     continue;
                 }
 
@@ -349,13 +322,14 @@ static std::vector<t_opin_reachable_wire> get_opin_reachable_wires(const util::t
 /**
  * @brief Minimum OPIN delay between two coordinates along one axis, over all wires reachable from the tile's OPINs.
  *
- * Reachable wires lack direction information, so minimize over all directions.
+ * Reachable wires lack direction information, so minimize over all active directions for that (chan, seg).
  * Include OPIN access delay only for x to count it once when summing the axes.
  * Fall back to MapLookahead when no reachable wire has a usable profiled cost; that estimate
  * includes OPIN access delay on either axis.
  */
 static float min_opin_axis_delay(const std::vector<t_opin_reachable_wire>& reachable_wires,
-                                 const vtr::NdMatrix<util::Cost_Entry, 7>& wire_cost_map,
+                                 const util::DirWireSliceMap& wire_slice_map,
+                                 const vtr::NdMatrix<util::Cost_Entry, 5>& wire_cost_map,
                                  e_profile_axis axis,
                                  const RouterLookahead& map_lookahead,
                                  int physical_tile_idx,
@@ -374,8 +348,8 @@ static float min_opin_axis_delay(const std::vector<t_opin_reachable_wire>& reach
     for (const t_opin_reachable_wire& wire : reachable_wires) {
         const float access_delay = profile_x ? wire.access_delay : 0.f;
 
-        for (size_t dir_index = 0; dir_index < wire_cost_map.dim_size(4); dir_index++) {
-            const float wire_delay = wire_cost_map[wire.layer][to_layer][wire.chan_index][wire.seg_index][dir_index][c1][c2].delay;
+        for (int slice_idx : wire_slice_map.slices_for_chan_seg(wire.chan_index, wire.seg_index)) {
+            const float wire_delay = wire_cost_map[wire.layer][to_layer][slice_idx][c1][c2].delay;
             if (is_usable(wire_delay)) {
                 min_delay = std::min(min_delay, access_delay + wire_delay);
             }
@@ -401,7 +375,8 @@ static float min_opin_axis_delay(const std::vector<t_opin_reachable_wire>& reach
 
 /** @brief Precompute per-axis OPIN delays for every tile type, layer pair and coordinate pair. */
 static void min_opin_axis_delay_map(const util::t_src_opin_delays& src_opin_delays,
-                                    const vtr::NdMatrix<util::Cost_Entry, 7>& wire_cost_map,
+                                    const util::DirWireSliceMap& wire_slice_map,
+                                    const vtr::NdMatrix<util::Cost_Entry, 5>& wire_cost_map,
                                     e_profile_axis axis,
                                     const RouterLookahead& map_lookahead,
                                     vtr::NdMatrix<float, 5>& axis_min_delay) {
@@ -409,7 +384,7 @@ static void min_opin_axis_delay_map(const util::t_src_opin_delays& src_opin_dela
     const int num_tile_types = (int)device_ctx.physical_tile_types.size();
     const int num_layers = device_ctx.grid.get_num_layers();
     // The wire cost map is square in its last two (coordinate) dimensions.
-    const int axis_dim_size = (int)wire_cost_map.dim_size(5);
+    const int axis_dim_size = (int)wire_cost_map.dim_size(3);
 
     axis_min_delay.resize({static_cast<size_t>(num_tile_types),
                            static_cast<size_t>(num_layers),
@@ -419,13 +394,17 @@ static void min_opin_axis_delay_map(const util::t_src_opin_delays& src_opin_dela
 
     for (int tile_type_idx = 0; tile_type_idx < num_tile_types; tile_type_idx++) {
         for (int from_layer_num = 0; from_layer_num < num_layers; from_layer_num++) {
-            const std::vector<t_opin_reachable_wire> reachable_wires = get_opin_reachable_wires(src_opin_delays, wire_cost_map, tile_type_idx, from_layer_num);
+            const std::vector<t_opin_reachable_wire> reachable_wires = get_opin_reachable_wires(src_opin_delays,
+                                                                                                wire_slice_map,
+                                                                                                static_cast<size_t>(num_layers),
+                                                                                                tile_type_idx,
+                                                                                                from_layer_num);
 
             for (int to_layer_num = 0; to_layer_num < num_layers; to_layer_num++) {
                 for (int c1 = 0; c1 < axis_dim_size; c1++) {
                     for (int c2 = 0; c2 < axis_dim_size; c2++) {
                         axis_min_delay[tile_type_idx][from_layer_num][to_layer_num][c1][c2] =
-                            min_opin_axis_delay(reachable_wires, wire_cost_map, axis, map_lookahead,
+                            min_opin_axis_delay(reachable_wires, wire_slice_map, wire_cost_map, axis, map_lookahead,
                                                 tile_type_idx, from_layer_num, to_layer_num, c1, c2);
                     }
                 }
@@ -485,17 +464,14 @@ std::pair<float, float> SeparableLookahead::get_expected_delay_and_cong(RRNodeId
     }
 
     RRIndexedDataId from_cost_index = rr_graph.node_cost_index(from_node);
-    int from_seg_index = device_ctx.rr_indexed_data[from_cost_index].seg_index;
-    VTR_ASSERT(from_seg_index >= 0);
-
-    const int chan_index = util::chan_type_to_index(from_type);
-    const int dir_index = static_cast<int>(from_dir);
+    const int slice_idx = wire_slice_map_.slice_for_cost_dir(from_cost_index, from_dir);
+    VTR_ASSERT_SAFE(slice_idx >= 0);
 
     auto [from_x, from_y] = util::get_adjusted_rr_position(from_node);
     auto [to_x, to_y] = util::get_adjusted_rr_position(to_node);
 
-    const util::Cost_Entry& x_cost = x_wire_cost_map_[from_layer_num][to_layer_num][chan_index][from_seg_index][dir_index][from_x][to_x];
-    const util::Cost_Entry& y_cost = y_wire_cost_map_[from_layer_num][to_layer_num][chan_index][from_seg_index][dir_index][from_y][to_y];
+    const util::Cost_Entry& x_cost = x_wire_cost_map_[from_layer_num][to_layer_num][slice_idx][from_x][to_x];
+    const util::Cost_Entry& y_cost = y_wire_cost_map_[from_layer_num][to_layer_num][slice_idx][from_y][to_y];
 
     float expected_delay_cost = x_cost.delay + y_cost.delay;
     float expected_cong_cost = x_cost.congestion + y_cost.congestion;
@@ -516,8 +492,10 @@ std::pair<float, float> SeparableLookahead::get_expected_delay_and_cong(RRNodeId
 void SeparableLookahead::compute(const std::vector<t_segment_inf>& segment_inf) {
     vtr::ScopedStartFinishTimer timer("Computing router lookahead separable");
 
-    compute_wire_cost_map_for_axis(segment_inf, e_profile_axis::X, x_wire_cost_map_);
-    compute_wire_cost_map_for_axis(segment_inf, e_profile_axis::Y, y_wire_cost_map_);
+    wire_slice_map_.build_from_rr_graph();
+
+    compute_wire_cost_map_for_axis(wire_slice_map_, e_profile_axis::X, x_wire_cost_map_);
+    compute_wire_cost_map_for_axis(wire_slice_map_, e_profile_axis::Y, y_wire_cost_map_);
 
     const util::t_src_opin_delays src_opin_delays = util::compute_router_src_opin_lookahead(is_flat_, route_verbosity_, device_model_warnings_);
 
@@ -525,8 +503,8 @@ void SeparableLookahead::compute(const std::vector<t_segment_inf>& segment_inf) 
     // min_opin_axis_delay_map uses the map lookahead when a separable cost is unavailable.
     map_lookahead_->compute(segment_inf);
 
-    min_opin_axis_delay_map(src_opin_delays, x_wire_cost_map_, e_profile_axis::X, *map_lookahead_, opin_x_min_delay_);
-    min_opin_axis_delay_map(src_opin_delays, y_wire_cost_map_, e_profile_axis::Y, *map_lookahead_, opin_y_min_delay_);
+    min_opin_axis_delay_map(src_opin_delays, wire_slice_map_, x_wire_cost_map_, e_profile_axis::X, *map_lookahead_, opin_x_min_delay_);
+    min_opin_axis_delay_map(src_opin_delays, wire_slice_map_, y_wire_cost_map_, e_profile_axis::Y, *map_lookahead_, opin_y_min_delay_);
 }
 
 void SeparableLookahead::compute_intra_tile() {

@@ -14,6 +14,7 @@
  *
  */
 
+#include <array>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -21,6 +22,7 @@
 #include <set>
 #include <unordered_map>
 #include "vtr_geometry.h"
+#include "vtr_ndmatrix.h"
 #include "rr_graph_view.h"
 #include "router_lookahead_constants.h"
 
@@ -221,5 +223,93 @@ inline int chan_type_to_index(e_rr_type chan_type) {
 
     return chan_index;
 }
+
+/// @brief Inverse of chan_type_to_index().
+inline e_rr_type index_to_chan_type(int chan_index) {
+    switch (chan_index) {
+        case 0:
+            return e_rr_type::CHANX;
+        case 1:
+            return e_rr_type::CHANY;
+        case 2:
+            return e_rr_type::CHANZ;
+        default:
+            VPR_FATAL_ERROR(VPR_ERROR_ROUTE, "Unsupported channel index %d.", chan_index);
+    }
+}
+
+/// @brief Metadata for one active (chan_type, seg_index) wire slice in a collapsed lookahead table.
+struct t_wire_cost_slice {
+    e_rr_type chan_type = e_rr_type::NUM_RR_TYPES;
+    int seg_index = -1;
+    RRIndexedDataId cost_index = RRIndexedDataId::INVALID();
+};
+
+/// @brief Metadata for one active (chan_type, seg_index, direction) wire slice in a direction-aware lookahead table.
+struct t_dir_wire_cost_slice {
+    e_rr_type chan_type = e_rr_type::NUM_RR_TYPES;
+    int seg_index = -1;
+    Direction direction = Direction::NONE;
+    RRIndexedDataId cost_index = RRIndexedDataId::INVALID();
+};
+
+/**
+ * @brief Compact mapping from active RR wire cost_index / (chan_type, seg_index) entries
+ *        to dense slice indices [0..num_slices()-1].
+ */
+class WireSliceMap {
+  public:
+    void build_from_rr_graph();
+    void build_from_slices(std::vector<t_wire_cost_slice> slices);
+    void sync_cost_indices_from_rr_graph();
+    void clear();
+
+    size_t num_slices() const { return slices_.size(); }
+    const std::vector<t_wire_cost_slice>& slices() const { return slices_; }
+
+    int slice_for_cost_index(RRIndexedDataId cost_index) const;
+    int slice_for_chan_seg(e_rr_type chan_type, int seg_index) const;
+    int max_seg_index() const { return max_seg_index_; }
+
+  private:
+    void rebuild_chan_seg_lookup();
+
+    std::vector<t_wire_cost_slice> slices_;
+    std::vector<int> cost_index_to_slice_;
+    std::array<std::vector<int>, 3> chan_seg_to_slice_;
+    int max_seg_index_ = -1;
+};
+
+/**
+ * @brief Compact mapping from active (cost_index, direction) / (chan_type, seg_index, direction)
+ *        tuples to dense slice indices [0..num_slices()-1].
+ */
+class DirWireSliceMap {
+  public:
+    void build_from_rr_graph();
+    void clear();
+
+    size_t num_slices() const { return slices_.size(); }
+    const std::vector<t_dir_wire_cost_slice>& slices() const { return slices_; }
+
+    int slice_for_cost_dir(RRIndexedDataId cost_index, Direction dir) const;
+    const std::vector<int>& slices_for_chan_seg(int chan_index, int seg_index) const;
+    int max_seg_index() const { return max_seg_index_; }
+
+  private:
+    static constexpr size_t kNumWireDirections = 3; // INC, DEC, BIDIR
+
+    std::vector<t_dir_wire_cost_slice> slices_;
+    std::vector<int> cost_dir_to_slice_;
+    std::array<std::vector<std::vector<int>>, 3> chan_seg_to_slices_;
+    int max_seg_index_ = -1;
+};
+
+void read_wire_cost_map_capnp(const std::string& file,
+                              vtr::NdMatrix<Cost_Entry, 5>& wire_cost_map,
+                              WireSliceMap& slice_map);
+void write_wire_cost_map_capnp(const std::string& file,
+                               const vtr::NdMatrix<Cost_Entry, 5>& wire_cost_map,
+                               const WireSliceMap& slice_map);
 
 } // namespace util
