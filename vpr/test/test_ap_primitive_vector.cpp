@@ -558,6 +558,103 @@ TEST_CASE("test_ap_primitive_vector_verify", "[vpr_ap]") {
         res.set_relu_of_difference(vec1, res);
         REQUIRE(res == expected);
     }
+
+    SECTION("Test can_fit and projected_manhattan_norm (inline and heap)") {
+        PrimitiveVector cap, mass;
+        cap.set_dim_val(dim_0, 10.f);
+        cap.set_dim_val(dim_2, 5.f);
+        mass.set_dim_val(dim_0, 4.f);
+        mass.set_dim_val(dim_2, 5.f);
+        REQUIRE(cap.can_fit(mass));
+
+        // Missing or insufficient dim fails can_fit.
+        mass.set_dim_val(dim_1, 1.f);
+        REQUIRE(!cap.can_fit(mass));
+
+        // Spilling beyond inline storage (>8 dims).
+        cap.set_dim_val(dim_1, 2.f);
+        cap.set_dim_val(dim_10, 3.f);
+        mass.set_dim_val(dim_10, 3.f);
+        REQUIRE(cap.can_fit(mass));
+        mass.set_dim_val(dim_10, 3.5f);
+        REQUIRE(!cap.can_fit(mass));
+        mass.set_dim_val(dim_42, 1.f);
+        REQUIRE(!cap.can_fit(mass));
+
+        // projected_manhattan_norm matches project() + manhattan_norm().
+        PrimitiveVector vec, mask;
+        vec.set_dim_val(dim_0, -12.f);
+        vec.set_dim_val(dim_1, 32.f);
+        vec.set_dim_val(dim_2, 8.f);
+        vec.set_dim_val(dim_10, -4.f);
+        mask.set_dim_val(dim_0, 1.f);
+        mask.set_dim_val(dim_2, 2.f);
+        mask.set_dim_val(dim_10, 1.f);
+        PrimitiveVector projected = vec;
+        projected.project(mask);
+        REQUIRE(vec.projected_manhattan_norm(mask) == projected.manhattan_norm());
+        REQUIRE(vec.projected_manhattan_norm(mask) == 24.f);
+
+        // Shrinking back from heap to inline via project preserves values.
+        PrimitiveVector small_mask;
+        small_mask.set_dim_val(dim_2, 1.f);
+        REQUIRE(vec.projected_manhattan_norm(small_mask) == 8.f);
+        vec.project(small_mask);
+        REQUIRE(vec.get_dim_val(dim_2) == 8.f);
+        REQUIRE(vec.get_dim_val(dim_0) == 0.f);
+        REQUIRE(vec.get_dim_val(dim_10) == 0.f);
+
+        // Explicit inline/heap boundary (dim 7 inline vs dim 8 heap spill).
+        PrimitiveVectorDim dim_7 = static_cast<PrimitiveVectorDim>(7);
+        PrimitiveVectorDim dim_8 = static_cast<PrimitiveVectorDim>(8);
+        PrimitiveVector boundary;
+        boundary.set_dim_val(dim_7, 7.f);
+        REQUIRE(boundary.get_dim_val(dim_7) == 7.f);
+        REQUIRE(boundary.get_dim_val(dim_8) == 0.f);
+        boundary.set_dim_val(dim_8, 8.f);
+        REQUIRE(boundary.get_dim_val(dim_7) == 7.f);
+        REQUIRE(boundary.get_dim_val(dim_8) == 8.f);
+    }
+
+    SECTION("Test move semantics on inline and heap-spilled vectors") {
+        // Inline move-construct and move-assign.
+        PrimitiveVector inline_src;
+        inline_src.set_dim_val(dim_0, 1.5f);
+        inline_src.set_dim_val(dim_4, 4.5f);
+        PrimitiveVector inline_dst(std::move(inline_src));
+        REQUIRE(inline_dst.get_dim_val(dim_0) == 1.5f);
+        REQUIRE(inline_dst.get_dim_val(dim_4) == 4.5f);
+        REQUIRE(inline_src.is_zero());
+        REQUIRE(inline_src.dims().size() == 0);
+        inline_src.set_dim_val(dim_1, 2.f);
+        REQUIRE(inline_src.get_dim_val(dim_1) == 2.f);
+
+        // Heap-spilled (>8 dims) move-construct, move-assign, and reuse.
+        PrimitiveVector heap_src;
+        heap_src.set_dim_val(dim_0, 3.f);
+        heap_src.set_dim_val(dim_10, 11.f);
+        heap_src.set_dim_val(dim_42, 43.f);
+        PrimitiveVector heap_dst(std::move(heap_src));
+        REQUIRE(heap_dst.get_dim_val(dim_0) == 3.f);
+        REQUIRE(heap_dst.get_dim_val(dim_10) == 11.f);
+        REQUIRE(heap_dst.get_dim_val(dim_42) == 43.f);
+        REQUIRE(heap_src.is_zero());
+        REQUIRE(heap_src.dims().size() == 0);
+        REQUIRE(heap_src.get_dim_val(dim_42) == 0.f);
+        heap_src.set_dim_val(dim_2, 9.f);
+        REQUIRE(heap_src.get_dim_val(dim_2) == 9.f);
+
+        PrimitiveVector heap_assigned;
+        heap_assigned.set_dim_val(dim_1, 1.f);
+        heap_assigned = std::move(heap_dst);
+        REQUIRE(heap_assigned.get_dim_val(dim_0) == 3.f);
+        REQUIRE(heap_assigned.get_dim_val(dim_10) == 11.f);
+        REQUIRE(heap_assigned.get_dim_val(dim_42) == 43.f);
+        REQUIRE(heap_dst.is_zero());
+        REQUIRE(heap_dst.dims().size() == 0);
+        heap_dst.set_dim_val(dim_10, 5.f);
+        REQUIRE(heap_dst.get_dim_val(dim_10) == 5.f);
+    }
 }
 
 } // namespace

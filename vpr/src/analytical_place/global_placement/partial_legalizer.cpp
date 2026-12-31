@@ -41,6 +41,11 @@
 #include "vtr_vector.h"
 #include "vtr_vector_map.h"
 
+#ifdef VPR_USE_TBB
+#include <tbb/global_control.h>
+#include <tbb/parallel_for.h>
+#endif
+
 std::unique_ptr<PartialLegalizer> make_partial_legalizer(e_ap_partial_legalizer legalizer_type,
                                                          const APNetlist& netlist,
                                                          std::shared_ptr<FlatPlacementDensityManager> density_manager,
@@ -1421,61 +1426,94 @@ void BiPartitioningPartialLegalizer::spread_over_windows(std::vector<SpreadingWi
         }
     }
 
-    // Insert the windows into a queue for spreading.
-    std::queue<SpreadingWindow> window_queue;
+    // Process windows in level-synchronous BFS order so that disjoint windows
+    // at each BFS level can be partitioned in parallel while producing the
+    // exact same finished_windows order as a serial queue.
+    std::vector<SpreadingWindow> finished_windows;
+    std::vector<SpreadingWindow> current_level;
+    current_level.reserve(non_overlapping_windows.size());
     for (SpreadingWindow& window : non_overlapping_windows) {
-        window_queue.push(std::move(window));
+        current_level.emplace_back(std::move(window));
     }
 
-    // For each window in the queue:
-    //      1) If the window is small enough, do not partition further.
-    //      2) Partition the window
-    //      3) Partition the blocks into the window partitions
-    //      4) Insert the new windows into the queue
-    std::vector<SpreadingWindow> finished_windows;
-    while (!window_queue.empty()) {
-        // Get a reference to the front of the queue but do not pop it yet. We
-        // can save time from having to copy the element out since these windows
-        // contain vectors.
-        SpreadingWindow& window = window_queue.front();
+#ifdef VPR_USE_TBB
+    const bool use_parallel = tbb::global_control::active_value(tbb::global_control::max_allowed_parallelism) > 1;
+#endif
 
-        // Check if the window is empty. This can happen when there is odd
-        // numbers of blocks or when things do not perfectly fit.
-        if (window.contained_blocks.empty()) {
-            // If the window does not contain any blocks, pop it from the queue
-            // and do not put it in finished windows. There is no point
-            // operating on it further.
-            window_queue.pop();
+    std::vector<SpreadingWindow> next_level;
+    while (!current_level.empty()) {
+        next_level.clear();
+
+#ifdef VPR_USE_TBB
+        const size_t level_size = current_level.size();
+        if (use_parallel && level_size >= 2) {
+            // 0 = empty (skip), 1 = finished (area <= 1), 2 = partitioned.
+            std::vector<uint8_t> window_state(level_size, 0);
+            std::vector<unsigned> window_blk_counts(level_size, 0);
+            std::vector<PartitionedWindow> partitioned_results(level_size);
+
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, level_size),
+                              [&](const tbb::blocked_range<size_t>& r) {
+                                  for (size_t i = r.begin(); i < r.end(); i++) {
+                                      SpreadingWindow& window = current_level[i];
+                                      if (window.contained_blocks.empty()) {
+                                          continue;
+                                      }
+                                      if (window.window_area() <= 1.0) {
+                                          window_state[i] = 1;
+                                          continue;
+                                      }
+                                      window_state[i] = 2;
+                                      window_blk_counts[i] = window.contained_blocks.size();
+                                      partitioned_results[i] = partition_window(window, group_id);
+                                      partition_blocks_in_window(window, partitioned_results[i], group_id, p_placement);
+                                  }
+                              });
+
+            for (size_t i = 0; i < level_size; i++) {
+                if (window_state[i] == 1) {
+                    finished_windows.emplace_back(std::move(current_level[i]));
+                } else if (window_state[i] == 2) {
+                    num_windows_partitioned_++;
+                    num_blocks_partitioned_ += window_blk_counts[i];
+                    next_level.emplace_back(std::move(partitioned_results[i].lower_window));
+                    next_level.emplace_back(std::move(partitioned_results[i].upper_window));
+                }
+            }
+            current_level.swap(next_level);
             continue;
         }
+#endif
 
-        // 1) Check if the window is small enough (one bin in size).
-        // TODO: Perhaps we can make this stopping criteria more intelligent.
-        //       Like stopping when we know there is only one bin within the
-        //       window.
-        double window_area = window.window_area();
-        if (window_area <= 1.0) {
-            finished_windows.emplace_back(std::move(window));
-            window_queue.pop();
-            continue;
+        for (SpreadingWindow& window : current_level) {
+            if (window.contained_blocks.empty()) {
+                continue;
+            }
+
+            // 1) Check if the window is small enough (one bin in size).
+            // TODO: Perhaps we can make this stopping criteria more intelligent.
+            //       Like stopping when we know there is only one bin within the
+            //       window.
+            double window_area = window.window_area();
+            if (window_area <= 1.0) {
+                finished_windows.emplace_back(std::move(window));
+                continue;
+            }
+
+            num_windows_partitioned_++;
+            num_blocks_partitioned_ += window.contained_blocks.size();
+
+            // 2) Partition the window.
+            auto partitioned_window = partition_window(window, group_id);
+
+            // 3) Partition the blocks.
+            partition_blocks_in_window(window, partitioned_window, group_id, p_placement);
+
+            // 4) Enqueue the new windows.
+            next_level.emplace_back(std::move(partitioned_window.lower_window));
+            next_level.emplace_back(std::move(partitioned_window.upper_window));
         }
-
-        num_windows_partitioned_++;
-        num_blocks_partitioned_ += window.contained_blocks.size();
-
-        // 2) Partition the window.
-        auto partitioned_window = partition_window(window, group_id);
-
-        // 3) Partition the blocks.
-        partition_blocks_in_window(window, partitioned_window, group_id, p_placement);
-
-        // 4) Enqueue the new windows.
-        window_queue.push(std::move(partitioned_window.lower_window));
-        window_queue.push(std::move(partitioned_window.upper_window));
-
-        // Pop the top element off the queue. This will invalidate the window
-        // object.
-        window_queue.pop();
+        current_level.swap(next_level);
     }
 
     if (log_verbosity_ >= 10) {
