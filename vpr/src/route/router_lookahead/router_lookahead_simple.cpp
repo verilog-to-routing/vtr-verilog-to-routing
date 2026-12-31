@@ -24,19 +24,11 @@
 #include "connection_router_interface.h"
 #include "arch_util.h"
 
-#ifdef VTR_ENABLE_CAPNPROTO
-#include "capnp/serialize.h"
-#include "map_lookahead.capnp.h"
-#include "ndmatrix_serdes.h"
-#include "intra_cluster_serdes.h"
-#include "mmap_file.h"
-#include "serdes_utils.h"
-#endif /* VTR_ENABLE_CAPNPROTO */
-
 /******** File-Scope Variables ********/
 
-//Look-up table from CHANX/CHANY (to SINKs) for various distances
+//Look-up table from active wire slices (to SINKs) for various distances
 static t_simple_cost_map simple_cost_map;
+static util::WireSliceMap simple_slice_map;
 
 /******** File-Scope Functions ********/
 
@@ -105,10 +97,14 @@ void SimpleLookahead::write(const std::string& file) const {
     VTR_ASSERT_MSG(num_layers == 1, "Simple router look-ahead does not support 3-d architectures.");
 
     if (vtr::check_file_name_extension(file, ".csv")) {
-        std::vector<int> simple_cost_map_size(simple_cost_map.ndims());
-        for (size_t i = 0; i < simple_cost_map.ndims(); ++i) {
-            simple_cost_map_size[i] = static_cast<int>(simple_cost_map.dim_size(i));
-        }
+        const int num_segs = std::max<int>(static_cast<int>(g_vpr_ctx.device().rr_graph.rr_segments().size()),
+                                           simple_slice_map.max_seg_index() + 1);
+        std::vector<int> simple_cost_map_size = {static_cast<int>(simple_cost_map.dim_size(0)),
+                                                 static_cast<int>(simple_cost_map.dim_size(1)),
+                                                 2,
+                                                 num_segs,
+                                                 static_cast<int>(simple_cost_map.dim_size(3)),
+                                                 static_cast<int>(simple_cost_map.dim_size(4))};
         dump_readable_router_lookahead_map(file, simple_cost_map_size, get_wire_cost_entry);
     } else {
         VTR_ASSERT(vtr::check_file_name_extension(file, ".capnp") || vtr::check_file_name_extension(file, ".bin"));
@@ -122,71 +118,21 @@ static util::Cost_Entry get_wire_cost_entry(e_rr_type rr_type, int seg_index, in
     VTR_ASSERT_SAFE(rr_type == e_rr_type::CHANX || rr_type == e_rr_type::CHANY);
     VTR_ASSERT_SAFE(from_layer_num < static_cast<int>(simple_cost_map.dim_size(0)));
     VTR_ASSERT_SAFE(to_layer_num < static_cast<int>(simple_cost_map.dim_size(1)));
-    VTR_ASSERT_SAFE(seg_index < static_cast<int>(simple_cost_map.dim_size(3)));
-    VTR_ASSERT_SAFE(delta_x < static_cast<int>(simple_cost_map.dim_size(4)));
-    VTR_ASSERT_SAFE(delta_y < static_cast<int>(simple_cost_map.dim_size(5)));
+    VTR_ASSERT_SAFE(delta_x < static_cast<int>(simple_cost_map.dim_size(3)));
+    VTR_ASSERT_SAFE(delta_y < static_cast<int>(simple_cost_map.dim_size(4)));
 
-    int chan_index = 0;
-    if (rr_type == e_rr_type::CHANY) {
-        chan_index = 1;
+    const int slice_idx = simple_slice_map.slice_for_chan_seg(rr_type, seg_index);
+    if (slice_idx < 0) {
+        return util::Cost_Entry();
     }
-
-    return simple_cost_map[from_layer_num][to_layer_num][chan_index][seg_index][delta_x][delta_y];
-}
-
-//
-// When writing capnp targeted serialization, always allow compilation when
-// VTR_ENABLE_CAPNPROTO=OFF.  Generally this means throwing an exception
-// instead.
-//
-#ifndef VTR_ENABLE_CAPNPROTO
-
-#define DISABLE_ERROR                               \
-    "is disabled because VTR_ENABLE_CAPNPROTO=OFF." \
-    "Re-compile with CMake option VTR_ENABLE_CAPNPROTO=ON to enable."
-
-void read_router_lookahead(const std::string& /*file*/) {
-    VPR_THROW(VPR_ERROR_PLACE, "SimpleLookahead::read_router_lookahead " DISABLE_ERROR);
-}
-
-void write_router_lookahead(const std::string& /*file*/) {
-    VPR_THROW(VPR_ERROR_PLACE, "SimpleLookahead::write_router_lookahead " DISABLE_ERROR);
-}
-
-#else /* VTR_ENABLE_CAPNPROTO */
-
-static void ToCostEntry(util::Cost_Entry* out, const VprMapCostEntry::Reader& in) {
-    out->delay = in.getDelay();
-    out->congestion = in.getCongestion();
-}
-
-static void FromCostEntry(VprMapCostEntry::Builder* out, const util::Cost_Entry& in) {
-    out->setDelay(in.delay);
-    out->setCongestion(in.congestion);
+    return simple_cost_map[from_layer_num][to_layer_num][slice_idx][delta_x][delta_y];
 }
 
 void read_router_lookahead(const std::string& file) {
     vtr::ScopedStartFinishTimer timer("Loading router wire lookahead map");
-    MmapFile f(file);
-
-    /* Increase reader limit to 1G words to allow for large files. */
-    ::capnp::ReaderOptions opts = default_large_capnp_opts();
-    ::capnp::FlatArrayMessageReader reader(f.getData(), opts);
-
-    auto map = reader.getRoot<VprMapLookahead>();
-
-    ToNdMatrix<6, VprMapCostEntry, util::Cost_Entry>(&simple_cost_map, map.getCostMap(), ToCostEntry);
+    util::read_wire_cost_map_capnp(file, simple_cost_map, simple_slice_map);
 }
 
 void write_router_lookahead(const std::string& file) {
-    ::capnp::MallocMessageBuilder builder;
-
-    auto map = builder.initRoot<VprMapLookahead>();
-
-    auto cost_map = map.initCostMap();
-    FromNdMatrix<6, VprMapCostEntry, util::Cost_Entry>(&cost_map, simple_cost_map, FromCostEntry);
-
-    writeMessageToFile(file, &builder);
+    util::write_wire_cost_map_capnp(file, simple_cost_map, simple_slice_map);
 }
-
-#endif

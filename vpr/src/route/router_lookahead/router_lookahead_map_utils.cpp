@@ -16,6 +16,7 @@
 #include "globals.h"
 #include "physical_types.h"
 #include "physical_types_util.h"
+#include "rr_graph_cost.h"
 #include "rr_graph_fwd.h"
 #include "vpr_context.h"
 #include "vpr_error.h"
@@ -29,6 +30,14 @@
 #include "vtr_util.h"
 
 #include "router_lookahead_sampling_utils.h"
+
+#ifdef VTR_ENABLE_CAPNPROTO
+#include "capnp/serialize.h"
+#include "map_lookahead.capnp.h"
+#include "ndmatrix_serdes.h"
+#include "mmap_file.h"
+#include "serdes_utils.h"
+#endif /* VTR_ENABLE_CAPNPROTO */
 
 /**
  * We will profile delay/congestion using this many tracks for each wire type.
@@ -806,6 +815,366 @@ void dump_readable_router_lookahead_map(const std::string& file_name, const std:
         }
     }
 }
+
+void WireSliceMap::clear() {
+    slices_.clear();
+    cost_index_to_slice_.clear();
+    for (auto& vec : chan_seg_to_slice_) {
+        vec.clear();
+    }
+    max_seg_index_ = -1;
+}
+
+void WireSliceMap::rebuild_chan_seg_lookup() {
+    for (auto& vec : chan_seg_to_slice_) {
+        vec.clear();
+    }
+    max_seg_index_ = -1;
+    for (const t_wire_cost_slice& slice : slices_) {
+        max_seg_index_ = std::max(max_seg_index_, slice.seg_index);
+    }
+    if (max_seg_index_ < 0) {
+        return;
+    }
+    for (auto& vec : chan_seg_to_slice_) {
+        vec.assign(static_cast<size_t>(max_seg_index_ + 1), -1);
+    }
+    for (size_t i = 0; i < slices_.size(); ++i) {
+        const int chan_idx = chan_type_to_index(slices_[i].chan_type);
+        VTR_ASSERT_SAFE(slices_[i].seg_index >= 0);
+        chan_seg_to_slice_[chan_idx][slices_[i].seg_index] = static_cast<int>(i);
+    }
+}
+
+void WireSliceMap::sync_cost_indices_from_rr_graph() {
+    const DeviceContext& device_ctx = g_vpr_ctx.device();
+    const RRGraphView& rr_graph = device_ctx.rr_graph;
+    cost_index_to_slice_.assign(device_ctx.rr_indexed_data.size(), -1);
+    if (rr_graph.empty()) {
+        return;
+    }
+
+    for (const RRNodeId node : rr_graph.nodes()) {
+        const e_rr_type rr_type = rr_graph.node_type(node);
+        if (!is_chanxy(rr_type) && !is_chanz(rr_type)) {
+            continue;
+        }
+        const RRIndexedDataId cost_index = rr_graph.node_cost_index(node);
+        const size_t ci = static_cast<size_t>(cost_index);
+        if (ci >= cost_index_to_slice_.size() || cost_index_to_slice_[ci] >= 0) {
+            continue;
+        }
+        const int seg_index = device_ctx.rr_indexed_data[cost_index].seg_index;
+        if (seg_index >= 0) {
+            cost_index_to_slice_[ci] = slice_for_chan_seg(rr_type, seg_index);
+        }
+    }
+}
+
+void WireSliceMap::build_from_rr_graph() {
+    clear();
+
+    const DeviceContext& device_ctx = g_vpr_ctx.device();
+    const RRGraphView& rr_graph = device_ctx.rr_graph;
+
+    std::vector<e_rr_type> active_chan_type(device_ctx.rr_indexed_data.size(), e_rr_type::NUM_RR_TYPES);
+    for (const RRNodeId node : rr_graph.nodes()) {
+        const e_rr_type rr_type = rr_graph.node_type(node);
+        if (!is_chanxy(rr_type) && !is_chanz(rr_type)) {
+            continue;
+        }
+        const RRIndexedDataId cost_index = rr_graph.node_cost_index(node);
+        const size_t ci = static_cast<size_t>(cost_index);
+        VTR_ASSERT_SAFE(ci < active_chan_type.size());
+        active_chan_type[ci] = rr_type;
+    }
+
+    cost_index_to_slice_.assign(device_ctx.rr_indexed_data.size(), -1);
+    for (size_t ci = CHANX_COST_INDEX_START; ci < active_chan_type.size(); ++ci) {
+        if (active_chan_type[ci] == e_rr_type::NUM_RR_TYPES) {
+            continue;
+        }
+        const int seg_index = device_ctx.rr_indexed_data[RRIndexedDataId(ci)].seg_index;
+        VTR_ASSERT_SAFE(seg_index >= 0);
+
+        // Deduplicate in case multiple cost_index entries share (chan_type, seg_index).
+        int existing = -1;
+        for (size_t i = 0; i < slices_.size(); ++i) {
+            if (slices_[i].chan_type == active_chan_type[ci] && slices_[i].seg_index == seg_index) {
+                existing = static_cast<int>(i);
+                break;
+            }
+        }
+        if (existing >= 0) {
+            cost_index_to_slice_[ci] = existing;
+            continue;
+        }
+
+        const int slice_idx = static_cast<int>(slices_.size());
+        slices_.push_back({active_chan_type[ci], seg_index, RRIndexedDataId(ci)});
+        cost_index_to_slice_[ci] = slice_idx;
+    }
+
+    rebuild_chan_seg_lookup();
+}
+
+void WireSliceMap::build_from_slices(std::vector<t_wire_cost_slice> slices) {
+    clear();
+    slices_ = std::move(slices);
+    rebuild_chan_seg_lookup();
+    sync_cost_indices_from_rr_graph();
+}
+
+int WireSliceMap::slice_for_cost_index(RRIndexedDataId cost_index) const {
+    const size_t ci = static_cast<size_t>(cost_index);
+    if (ci >= cost_index_to_slice_.size()) {
+        return -1;
+    }
+    return cost_index_to_slice_[ci];
+}
+
+int WireSliceMap::slice_for_chan_seg(e_rr_type chan_type, int seg_index) const {
+    if (seg_index < 0 || seg_index > max_seg_index_) {
+        return -1;
+    }
+    const int chan_idx = chan_type_to_index(chan_type);
+    return chan_seg_to_slice_[chan_idx][seg_index];
+}
+
+void DirWireSliceMap::clear() {
+    slices_.clear();
+    cost_dir_to_slice_.clear();
+    for (auto& vec : chan_seg_to_slices_) {
+        vec.clear();
+    }
+    max_seg_index_ = -1;
+}
+
+void DirWireSliceMap::build_from_rr_graph() {
+    clear();
+
+    const DeviceContext& device_ctx = g_vpr_ctx.device();
+    const RRGraphView& rr_graph = device_ctx.rr_graph;
+    const size_t num_cost_indices = device_ctx.rr_indexed_data.size();
+
+    std::vector<e_rr_type> active_chan_type(num_cost_indices * kNumWireDirections, e_rr_type::NUM_RR_TYPES);
+    for (const RRNodeId node : rr_graph.nodes()) {
+        const e_rr_type rr_type = rr_graph.node_type(node);
+        if (!is_chanxy(rr_type) && !is_chanz(rr_type)) {
+            continue;
+        }
+        const Direction dir = rr_graph.node_direction(node);
+        const size_t dir_idx = static_cast<size_t>(dir);
+        VTR_ASSERT_SAFE(dir_idx < kNumWireDirections);
+
+        const size_t ci = static_cast<size_t>(rr_graph.node_cost_index(node));
+        VTR_ASSERT_SAFE(ci < num_cost_indices);
+        active_chan_type[ci * kNumWireDirections + dir_idx] = rr_type;
+    }
+
+    cost_dir_to_slice_.assign(num_cost_indices * kNumWireDirections, -1);
+    for (size_t ci = CHANX_COST_INDEX_START; ci < num_cost_indices; ++ci) {
+        const int seg_index = device_ctx.rr_indexed_data[RRIndexedDataId(ci)].seg_index;
+        for (size_t d = 0; d < kNumWireDirections; ++d) {
+            const e_rr_type rr_type = active_chan_type[ci * kNumWireDirections + d];
+            if (rr_type == e_rr_type::NUM_RR_TYPES) {
+                continue;
+            }
+            VTR_ASSERT_SAFE(seg_index >= 0);
+            const Direction dir = static_cast<Direction>(d);
+
+            int existing = -1;
+            for (size_t i = 0; i < slices_.size(); ++i) {
+                if (slices_[i].chan_type == rr_type && slices_[i].seg_index == seg_index && slices_[i].direction == dir) {
+                    existing = static_cast<int>(i);
+                    break;
+                }
+            }
+            if (existing >= 0) {
+                cost_dir_to_slice_[ci * kNumWireDirections + d] = existing;
+                continue;
+            }
+
+            const int slice_idx = static_cast<int>(slices_.size());
+            slices_.push_back({rr_type, seg_index, dir, RRIndexedDataId(ci)});
+            cost_dir_to_slice_[ci * kNumWireDirections + d] = slice_idx;
+            max_seg_index_ = std::max(max_seg_index_, seg_index);
+        }
+    }
+
+    if (max_seg_index_ >= 0) {
+        for (auto& vec : chan_seg_to_slices_) {
+            vec.resize(static_cast<size_t>(max_seg_index_ + 1));
+        }
+        for (size_t i = 0; i < slices_.size(); ++i) {
+            const int chan_idx = chan_type_to_index(slices_[i].chan_type);
+            chan_seg_to_slices_[chan_idx][slices_[i].seg_index].push_back(static_cast<int>(i));
+        }
+    }
+}
+
+int DirWireSliceMap::slice_for_cost_dir(RRIndexedDataId cost_index, Direction dir) const {
+    const size_t ci = static_cast<size_t>(cost_index);
+    const size_t dir_idx = static_cast<size_t>(dir);
+    if (dir_idx >= kNumWireDirections) {
+        return -1;
+    }
+    const size_t flat_idx = ci * kNumWireDirections + dir_idx;
+    if (flat_idx >= cost_dir_to_slice_.size()) {
+        return -1;
+    }
+    return cost_dir_to_slice_[flat_idx];
+}
+
+const std::vector<int>& DirWireSliceMap::slices_for_chan_seg(int chan_index, int seg_index) const {
+    static const std::vector<int> kEmptySlices;
+    if (chan_index < 0 || chan_index >= 3 || seg_index < 0 || seg_index > max_seg_index_) {
+        return kEmptySlices;
+    }
+    return chan_seg_to_slices_[chan_index][seg_index];
+}
+
+#ifndef VTR_ENABLE_CAPNPROTO
+
+#define LOOKAHEAD_CAPNP_DISABLED_ERROR              \
+    "is disabled because VTR_ENABLE_CAPNPROTO=OFF." \
+    "Re-compile with CMake option VTR_ENABLE_CAPNPROTO=ON to enable."
+
+void read_wire_cost_map_capnp(const std::string& /*file*/,
+                              vtr::NdMatrix<Cost_Entry, 5>& /*wire_cost_map*/,
+                              WireSliceMap& /*slice_map*/) {
+    VPR_THROW(VPR_ERROR_PLACE, "read_wire_cost_map_capnp " LOOKAHEAD_CAPNP_DISABLED_ERROR);
+}
+
+void write_wire_cost_map_capnp(const std::string& /*file*/,
+                               const vtr::NdMatrix<Cost_Entry, 5>& /*wire_cost_map*/,
+                               const WireSliceMap& /*slice_map*/) {
+    VPR_THROW(VPR_ERROR_PLACE, "write_wire_cost_map_capnp " LOOKAHEAD_CAPNP_DISABLED_ERROR);
+}
+
+#else /* VTR_ENABLE_CAPNPROTO */
+
+static void ToCostEntry(Cost_Entry* out, const VprMapCostEntry::Reader& in) {
+    out->delay = in.getDelay();
+    out->congestion = in.getCongestion();
+}
+
+static void FromCostEntry(VprMapCostEntry::Builder* out, const Cost_Entry& in) {
+    out->setDelay(in.delay);
+    out->setCongestion(in.congestion);
+}
+
+void read_wire_cost_map_capnp(const std::string& file,
+                              vtr::NdMatrix<Cost_Entry, 5>& wire_cost_map,
+                              WireSliceMap& slice_map) {
+    MmapFile f(file);
+
+    /* Increase reader limit to 1G words to allow for large files. */
+    ::capnp::ReaderOptions opts = default_large_capnp_opts();
+    ::capnp::FlatArrayMessageReader reader(f.getData(), opts);
+
+    auto map = reader.getRoot<VprMapLookahead>();
+    auto cost_map_reader = map.getCostMap();
+    const size_t ndims = cost_map_reader.getDims().size();
+
+    if (ndims == 5) {
+        ToNdMatrix<5, VprMapCostEntry, Cost_Entry>(&wire_cost_map, cost_map_reader, ToCostEntry);
+        const auto wire_slices_reader = map.getWireSlices();
+        if (wire_slices_reader.size() != wire_cost_map.dim_size(2)) {
+            VPR_THROW(VPR_ERROR_ROUTE,
+                      "Router lookahead file '%s' has %u wire slice descriptors for %zu slices",
+                      file.c_str(), wire_slices_reader.size(), wire_cost_map.dim_size(2));
+        }
+
+        std::vector<t_wire_cost_slice> slices;
+        slices.reserve(wire_slices_reader.size());
+        for (const auto& slice_reader : wire_slices_reader) {
+            t_wire_cost_slice slice;
+            slice.chan_type = index_to_chan_type(slice_reader.getChanType());
+            slice.seg_index = slice_reader.getSegIndex();
+            slices.push_back(slice);
+        }
+        slice_map.build_from_slices(std::move(slices));
+    } else if (ndims == 6) {
+        // Legacy 6D format: [from_layer][to_layer][chan_type][seg_index][dx][dy].
+        // Compact out unused (all-invalid) (chan_type, seg_index) slices into 5D.
+        vtr::NdMatrix<Cost_Entry, 6> legacy_map;
+        ToNdMatrix<6, VprMapCostEntry, Cost_Entry>(&legacy_map, cost_map_reader, ToCostEntry);
+
+        const size_t from_layers = legacy_map.dim_size(0);
+        const size_t to_layers = legacy_map.dim_size(1);
+        const size_t chan_dim = legacy_map.dim_size(2);
+        const size_t seg_dim = legacy_map.dim_size(3);
+        const size_t dx_dim = legacy_map.dim_size(4);
+        const size_t dy_dim = legacy_map.dim_size(5);
+
+        std::vector<t_wire_cost_slice> slices;
+        for (size_t chan_idx = 0; chan_idx < chan_dim; ++chan_idx) {
+            const e_rr_type chan_type = index_to_chan_type(static_cast<int>(chan_idx));
+            for (size_t seg_idx = 0; seg_idx < seg_dim; ++seg_idx) {
+                bool has_valid = false;
+                for (size_t fl = 0; fl < from_layers && !has_valid; ++fl) {
+                    for (size_t tl = 0; tl < to_layers && !has_valid; ++tl) {
+                        for (size_t dx = 0; dx < dx_dim && !has_valid; ++dx) {
+                            for (size_t dy = 0; dy < dy_dim; ++dy) {
+                                if (legacy_map[fl][tl][chan_idx][seg_idx][dx][dy].valid()) {
+                                    has_valid = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (has_valid) {
+                    slices.push_back({chan_type, static_cast<int>(seg_idx), RRIndexedDataId::INVALID()});
+                }
+            }
+        }
+
+        wire_cost_map.resize({from_layers, to_layers, slices.size(), dx_dim, dy_dim});
+        for (size_t slice_idx = 0; slice_idx < slices.size(); ++slice_idx) {
+            const size_t chan_idx = static_cast<size_t>(chan_type_to_index(slices[slice_idx].chan_type));
+            const size_t seg_idx = static_cast<size_t>(slices[slice_idx].seg_index);
+            for (size_t fl = 0; fl < from_layers; ++fl) {
+                for (size_t tl = 0; tl < to_layers; ++tl) {
+                    for (size_t dx = 0; dx < dx_dim; ++dx) {
+                        for (size_t dy = 0; dy < dy_dim; ++dy) {
+                            wire_cost_map[fl][tl][slice_idx][dx][dy] = legacy_map[fl][tl][chan_idx][seg_idx][dx][dy];
+                        }
+                    }
+                }
+            }
+        }
+        slice_map.build_from_slices(std::move(slices));
+    } else {
+        VPR_THROW(VPR_ERROR_OTHER,
+                  "Wrong dimension for VprMapLookahead costMap: expected 5 or 6, got %zu",
+                  ndims);
+    }
+}
+
+void write_wire_cost_map_capnp(const std::string& file,
+                               const vtr::NdMatrix<Cost_Entry, 5>& wire_cost_map,
+                               const WireSliceMap& slice_map) {
+    VTR_ASSERT(slice_map.num_slices() == wire_cost_map.dim_size(2));
+
+    ::capnp::MallocMessageBuilder builder;
+    auto map = builder.initRoot<VprMapLookahead>();
+
+    auto cost_map = map.initCostMap();
+    FromNdMatrix<5, VprMapCostEntry, Cost_Entry>(&cost_map, wire_cost_map, FromCostEntry);
+
+    const auto& slices = slice_map.slices();
+    auto wire_slices_builder = map.initWireSlices(slices.size());
+    for (size_t i = 0; i < slices.size(); ++i) {
+        wire_slices_builder[i].setChanType(chan_type_to_index(slices[i].chan_type));
+        wire_slices_builder[i].setSegIndex(slices[i].seg_index);
+    }
+
+    writeMessageToFile(file, &builder);
+}
+
+#endif /* VTR_ENABLE_CAPNPROTO */
 } // namespace util
 
 static void dijkstra_flood_to_wires(int itile,

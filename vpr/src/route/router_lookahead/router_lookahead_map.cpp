@@ -58,21 +58,15 @@ static constexpr int VALID_NEIGHBOR_NUMBER = 3;
 
 /******** File-Scope Variables ********/
 
-//Look-up table from CHANX/CHANY (to SINKs) for various distances
+//Look-up table from active wire cost_index slices (to SINKs) for various distances
 t_wire_cost_map f_wire_cost_map;
+static util::WireSliceMap f_wire_cost_slice_map;
+
+util::WireSliceMap& get_wire_cost_slice_map() {
+    return f_wire_cost_slice_map;
+}
 
 /******** File-Scope Functions ********/
-
-/***
- * @brief Fill f_wire_cost_map. It is a look-up table from CHANX/CHANY (to SINKs) for various distances
- * @param segment_inf
- */
-static util::Cost_Entry get_wire_cost_entry(e_rr_type rr_type,
-                                            int seg_index,
-                                            int from_layer_num,
-                                            int delta_x,
-                                            int delta_y,
-                                            int to_layer_num);
 
 static void compute_router_wire_lookahead(const std::vector<t_segment_inf>& segment_inf, int route_verbosity, bool device_model_warnings);
 
@@ -135,15 +129,14 @@ static void write_intra_cluster_router_lookahead(const std::string& file,
 
 /// @brief Sets the lookahead cost map entries from the smallest-delay cost entries in routing_cost_map.
 static void set_lookahead_map_costs(unsigned from_layer_num,
-                                    int segment_index,
-                                    e_rr_type chan_type,
+                                    int slice_index,
                                     util::t_routing_cost_map& routing_cost_map);
 
 /// @brief Fills in missing lookahead map entries by copying the cost of the closest valid entry
-static void fill_in_missing_lookahead_entries(int segment_index, e_rr_type chan_type);
+static void fill_in_missing_lookahead_entries(int slice_index);
 
 /// @brief Returns a cost entry in the f_wire_cost_map that is near the specified coordinates (and preferably towards (0,0))
-static util::Cost_Entry get_nearby_cost_entry(int from_layer_num, int x, int y, int to_layer_num, int segment_index, int chan_index);
+static util::Cost_Entry get_nearby_cost_entry(int from_layer_num, int x, int y, int to_layer_num, int slice_index);
 
 /**
  * @brief Fill in the missing entry in router lookahead map
@@ -153,16 +146,14 @@ static util::Cost_Entry get_nearby_cost_entry(int from_layer_num, int x, int y, 
  * @param missing_dx Dx of the missing input
  * @param missing_dy Dy of the missing input
  * @param to_layer_num The layer num of the destination point
- * @param segment_index The segment index of the source node
- * @param chan_index The channel index of the source node
+ * @param slice_index The collapsed active wire slice index
  * @return The cost for the missing entry
  */
 static util::Cost_Entry get_nearby_cost_entry_average_neighbour(int from_layer_num,
                                                                 int missing_dx,
                                                                 int missing_dy,
                                                                 int to_layer_num,
-                                                                int segment_index,
-                                                                int chan_index);
+                                                                int slice_index);
 
 /******** Interface class member function definitions ********/
 MapLookahead::MapLookahead(const t_det_routing_arch& det_routing_arch, bool is_flat, int route_verbosity, bool device_model_warnings, float interposer_base_cost_multiplier)
@@ -408,17 +399,16 @@ std::pair<float, float> MapLookahead::get_expected_delay_and_cong_global(RRNodeI
         }
 
         RRIndexedDataId from_cost_index = rr_graph.node_cost_index(from_node);
-        int from_seg_index = device_ctx.rr_indexed_data[from_cost_index].seg_index;
-
-        VTR_ASSERT(from_seg_index >= 0);
+        int slice_idx = f_wire_cost_slice_map.slice_for_cost_index(from_cost_index);
+        if (slice_idx < 0) {
+            int from_seg_index = device_ctx.rr_indexed_data[from_cost_index].seg_index;
+            VTR_ASSERT(from_seg_index >= 0);
+            slice_idx = f_wire_cost_slice_map.slice_for_chan_seg(from_type, from_seg_index);
+        }
+        VTR_ASSERT_SAFE(slice_idx >= 0);
 
         // Now get the expected cost from our lookahead map
-        util::Cost_Entry cost_entry = get_wire_cost_entry(from_type,
-                                                          from_seg_index,
-                                                          from_layer_num,
-                                                          delta_x,
-                                                          delta_y,
-                                                          to_layer_num);
+        util::Cost_Entry cost_entry = f_wire_cost_map[from_layer_num][to_layer_num][slice_idx][delta_x][delta_y];
 
         expected_delay_cost = cost_entry.delay;
         expected_cong_cost = cost_entry.congestion;
@@ -495,6 +485,11 @@ void MapLookahead::read(const std::string& file) {
 
     min_chann_global_cost_map(chann_distance_based_min_cost);
     min_opin_distance_cost_map(src_opin_delays, opin_distance_based_min_cost);
+
+    if (has_interposer_cuts_) {
+        const DeviceContext& device_ctx = g_vpr_ctx.device();
+        interposer_lookahead_.emplace(device_ctx.rr_graph, device_ctx.grid, device_ctx, interposer_base_cost_multiplier_);
+    }
 }
 
 void MapLookahead::read_intra_cluster(const std::string& file) {
@@ -519,10 +514,19 @@ void MapLookahead::read_intra_cluster(const std::string& file) {
 
 void MapLookahead::write(const std::string& file_name) const {
     if (vtr::check_file_name_extension(file_name, ".csv")) {
-        std::vector<int> wire_cost_map_size(f_wire_cost_map.ndims());
-        for (size_t i = 0; i < f_wire_cost_map.ndims(); ++i) {
-            wire_cost_map_size[i] = static_cast<int>(f_wire_cost_map.dim_size(i));
-        }
+        const auto& device_ctx = g_vpr_ctx.device();
+        const int num_layers = static_cast<int>(f_wire_cost_map.dim_size(0));
+        const int chan_type_dim_size = (num_layers == 1) ? 2 : 3;
+        const int num_segs = std::max<int>(static_cast<int>(device_ctx.rr_graph.rr_segments().size()),
+                                           f_wire_cost_slice_map.max_seg_index() + 1);
+        const int grid_width = static_cast<int>(f_wire_cost_map.dim_size(3));
+        const int grid_height = static_cast<int>(f_wire_cost_map.dim_size(4));
+        std::vector<int> wire_cost_map_size = {num_layers,
+                                               static_cast<int>(f_wire_cost_map.dim_size(1)),
+                                               chan_type_dim_size,
+                                               num_segs,
+                                               grid_width,
+                                               grid_height};
         dump_readable_router_lookahead_map(file_name, wire_cost_map_size, get_wire_cost_entry);
     } else {
         VTR_ASSERT(vtr::check_file_name_extension(file_name, ".capnp") || vtr::check_file_name_extension(file_name, ".bin"));
@@ -537,16 +541,18 @@ void MapLookahead::write_intra_cluster(const std::string& file) const {
 
 /******** Function Definitions ********/
 
-static util::Cost_Entry get_wire_cost_entry(e_rr_type rr_type, int seg_index, int from_layer_num, int delta_x, int delta_y, int to_layer_num) {
+util::Cost_Entry get_wire_cost_entry(e_rr_type rr_type, int seg_index, int from_layer_num, int delta_x, int delta_y, int to_layer_num) {
     VTR_ASSERT_SAFE(rr_type == e_rr_type::CHANX || rr_type == e_rr_type::CHANY || rr_type == e_rr_type::CHANZ);
     VTR_ASSERT_SAFE(from_layer_num < static_cast<int>(f_wire_cost_map.dim_size(0)));
     VTR_ASSERT_SAFE(to_layer_num < static_cast<int>(f_wire_cost_map.dim_size(1)));
-    VTR_ASSERT_SAFE(seg_index < static_cast<int>(f_wire_cost_map.dim_size(3)));
-    VTR_ASSERT_SAFE(delta_x < static_cast<int>(f_wire_cost_map.dim_size(4)));
-    VTR_ASSERT_SAFE(delta_y < static_cast<int>(f_wire_cost_map.dim_size(5)));
+    VTR_ASSERT_SAFE(delta_x < static_cast<int>(f_wire_cost_map.dim_size(3)));
+    VTR_ASSERT_SAFE(delta_y < static_cast<int>(f_wire_cost_map.dim_size(4)));
 
-    const int chan_index = util::chan_type_to_index(rr_type);
-    return f_wire_cost_map[from_layer_num][to_layer_num][chan_index][seg_index][delta_x][delta_y];
+    const int slice_idx = f_wire_cost_slice_map.slice_for_chan_seg(rr_type, seg_index);
+    if (slice_idx < 0) {
+        return util::Cost_Entry();
+    }
+    return f_wire_cost_map[from_layer_num][to_layer_num][slice_idx][delta_x][delta_y];
 }
 
 static void compute_router_wire_lookahead(const std::vector<t_segment_inf>& segment_inf_vec,
@@ -558,18 +564,12 @@ static void compute_router_wire_lookahead(const std::vector<t_segment_inf>& segm
     const auto& grid = device_ctx.grid;
 
     const size_t num_layers = grid.get_num_layers();
-    // The wire look-ahead table has dimension for channel type.
-    // In 3-d architectures we have three channel types: CHANX, CHANY, and CHANZ.
-    // In 2-d architectures we only have two channel types: CHANX and CHANY.
-    // The size of this dimension is determined based on how many layers are available
-    // in the architecture.
-    const size_t chan_type_dim_size = (num_layers == 1) ? 2 : 3;
+    f_wire_cost_slice_map.build_from_rr_graph();
 
-    //Re-allocate
+    //Re-allocate only for active wire cost_index slices
     f_wire_cost_map = t_wire_cost_map({num_layers,
                                        num_layers,
-                                       chan_type_dim_size,
-                                       segment_inf_vec.size(),
+                                       f_wire_cost_slice_map.num_slices(),
                                        device_ctx.grid.width(),
                                        device_ctx.grid.height()});
 
@@ -584,66 +584,50 @@ static void compute_router_wire_lookahead(const std::vector<t_segment_inf>& segm
         }
     }
 
-    // Profile each wire segment type
+    // Profile each active wire slice
+    const auto& slices = f_wire_cost_slice_map.slices();
     for (size_t from_layer_num = 0; from_layer_num < num_layers; from_layer_num++) {
-        for (const t_segment_inf& segment_inf : segment_inf_vec) {
-            std::vector<e_rr_type> chan_types;
-            if (segment_inf.parallel_axis == e_parallel_axis::X_AXIS) {
-                chan_types.push_back(e_rr_type::CHANX);
-            } else if (segment_inf.parallel_axis == e_parallel_axis::Y_AXIS) {
-                chan_types.push_back(e_rr_type::CHANY);
-            } else if (segment_inf.parallel_axis == e_parallel_axis::Z_AXIS) {
-                chan_types.push_back(e_rr_type::CHANZ);
-            } else {
-                VTR_ASSERT(segment_inf.parallel_axis == e_parallel_axis::BOTH_AXIS);
-                // Both for BOTH_AXIS segments and special segments such as clock_networks we want to search in both directions.
-                chan_types.insert(chan_types.end(), {e_rr_type::CHANX, e_rr_type::CHANY});
+        for (size_t slice_idx = 0; slice_idx < slices.size(); ++slice_idx) {
+            const util::t_wire_cost_slice& slice = slices[slice_idx];
+            const t_segment_inf& segment_inf = segment_inf_vec[slice.seg_index];
+
+            util::t_routing_cost_map routing_cost_map = util::get_routing_cost_map(longest_seg_length,
+                                                                                   from_layer_num,
+                                                                                   slice.chan_type,
+                                                                                   segment_inf,
+                                                                                   std::unordered_map<int, std::unordered_set<int>>(),
+                                                                                   /*sample_all_locs=*/true,
+                                                                                   route_verbosity,
+                                                                                   device_model_warnings);
+            if (routing_cost_map.empty()) {
+                continue;
             }
 
-            for (e_rr_type chan_type : chan_types) {
-                util::t_routing_cost_map routing_cost_map = util::get_routing_cost_map(longest_seg_length,
-                                                                                       from_layer_num,
-                                                                                       chan_type,
-                                                                                       segment_inf,
-                                                                                       std::unordered_map<int, std::unordered_set<int>>(),
-                                                                                       /*sample_all_locs=*/true,
-                                                                                       route_verbosity,
-                                                                                       device_model_warnings);
-                if (routing_cost_map.empty()) {
-                    continue;
-                }
+            // store the smallest-delay cost entry at each coordinate in the lookahead cost map
+            set_lookahead_map_costs(from_layer_num, static_cast<int>(slice_idx), routing_cost_map);
 
-                // store the smallest-delay cost entry at each coordinate in the lookahead cost map
-                set_lookahead_map_costs(from_layer_num, segment_inf.seg_index, chan_type, routing_cost_map);
-
-                // Fill in missing entries in the lookahead cost map by copying the closest cost entries (cost map was computed based on
-                // a reference coordinate > (0,0) so some entries that represent a cross-chip distance have not been computed)
-                fill_in_missing_lookahead_entries(segment_inf.seg_index, chan_type);
-            }
+            // Fill in missing entries in the lookahead cost map by copying the closest cost entries (cost map was computed based on
+            // a reference coordinate > (0,0) so some entries that represent a cross-chip distance have not been computed)
+            fill_in_missing_lookahead_entries(static_cast<int>(slice_idx));
         }
     }
 }
 
 static void set_lookahead_map_costs(unsigned from_layer_num,
-                                    int segment_index,
-                                    e_rr_type chan_type,
+                                    int slice_index,
                                     util::t_routing_cost_map& routing_cost_map) {
-    const int chan_index = util::chan_type_to_index(chan_type);
-
     // copy the smallest-delay cost entries from routing_cost_map into the lookahead cost map
     for (unsigned to_layer = 0; to_layer < routing_cost_map.dim_size(0); to_layer++) {
         for (unsigned ix = 0; ix < routing_cost_map.dim_size(1); ix++) {
             for (unsigned iy = 0; iy < routing_cost_map.dim_size(2); iy++) {
-                f_wire_cost_map[from_layer_num][to_layer][chan_index][segment_index][ix][iy] = routing_cost_map[to_layer][ix][iy];
+                f_wire_cost_map[from_layer_num][to_layer][slice_index][ix][iy] = routing_cost_map[to_layer][ix][iy];
             }
         }
     }
 }
 
-static void fill_in_missing_lookahead_entries(int segment_index, e_rr_type chan_type) {
+static void fill_in_missing_lookahead_entries(int slice_index) {
     const DeviceContext& device_ctx = g_vpr_ctx.device();
-
-    const int chan_index = util::chan_type_to_index(chan_type);
 
     const int num_layers = device_ctx.grid.get_num_layers();
     const int grid_width = device_ctx.grid.width();
@@ -654,16 +638,15 @@ static void fill_in_missing_lookahead_entries(int segment_index, e_rr_type chan_
         for (int to_layer_num = 0; to_layer_num < num_layers; ++to_layer_num) {
             for (int ix = 0; ix < grid_width; ix++) {
                 for (int iy = 0; iy < grid_height; iy++) {
-                    util::Cost_Entry cost_entry = f_wire_cost_map[from_layer_num][to_layer_num][chan_index][segment_index][ix][iy];
+                    util::Cost_Entry cost_entry = f_wire_cost_map[from_layer_num][to_layer_num][slice_index][ix][iy];
 
                     if (std::isnan(cost_entry.delay) && std::isnan(cost_entry.congestion)) {
                         util::Cost_Entry copied_entry = get_nearby_cost_entry_average_neighbour(from_layer_num,
                                                                                                 ix,
                                                                                                 iy,
                                                                                                 to_layer_num,
-                                                                                                segment_index,
-                                                                                                chan_index);
-                        f_wire_cost_map[from_layer_num][to_layer_num][chan_index][segment_index][ix][iy] = copied_entry;
+                                                                                                slice_index);
+                        f_wire_cost_map[from_layer_num][to_layer_num][slice_index][ix][iy] = copied_entry;
                     }
                 }
             }
@@ -672,7 +655,7 @@ static void fill_in_missing_lookahead_entries(int segment_index, e_rr_type chan_
 }
 
 /* returns a cost entry in the f_wire_cost_map that is near the specified coordinates (and preferably towards (0,0)) */
-static util::Cost_Entry get_nearby_cost_entry(int from_layer_num, int x, int y, int to_layer_num, int segment_index, int chan_index) {
+static util::Cost_Entry get_nearby_cost_entry(int from_layer_num, int x, int y, int to_layer_num, int slice_index) {
     /* compute the slope from x,y to 0,0 and then move towards 0,0 by one unit to get the coordinates
      * of the cost entry to be copied */
 
@@ -699,7 +682,7 @@ static util::Cost_Entry get_nearby_cost_entry(int from_layer_num, int x, int y, 
     copy_y = std::max(copy_y, 0); //Clip to zero
     copy_x = std::max(copy_x, 0); //Clip to zero
 
-    util::Cost_Entry copy_entry = f_wire_cost_map[from_layer_num][to_layer_num][chan_index][segment_index][copy_x][copy_y];
+    util::Cost_Entry copy_entry = f_wire_cost_map[from_layer_num][to_layer_num][slice_index][copy_x][copy_y];
 
     /* if the entry to be copied is also empty, recurse */
     if (std::isnan(copy_entry.delay) && std::isnan(copy_entry.congestion)) {
@@ -713,7 +696,7 @@ static util::Cost_Entry get_nearby_cost_entry(int from_layer_num, int x, int y, 
                 copy_entry = util::Cost_Entry(ROUTER_LOOKAHEAD_NO_PATH_SENTINEL, ROUTER_LOOKAHEAD_NO_PATH_SENTINEL);
             }
         } else {
-            copy_entry = get_nearby_cost_entry(from_layer_num, copy_x, copy_y, to_layer_num, segment_index, chan_index);
+            copy_entry = get_nearby_cost_entry(from_layer_num, copy_x, copy_y, to_layer_num, slice_index);
         }
     }
 
@@ -724,11 +707,10 @@ static util::Cost_Entry get_nearby_cost_entry_average_neighbour(int from_layer_n
                                                                 int missing_dx,
                                                                 int missing_dy,
                                                                 int to_layer_num,
-                                                                int segment_index,
-                                                                int chan_index) {
+                                                                int slice_index) {
     // Make sure that the given location doesn't have a valid entry
-    VTR_ASSERT(std::isnan(f_wire_cost_map[from_layer_num][to_layer_num][chan_index][segment_index][missing_dx][missing_dy].delay));
-    VTR_ASSERT(std::isnan(f_wire_cost_map[from_layer_num][to_layer_num][chan_index][segment_index][missing_dx][missing_dy].congestion));
+    VTR_ASSERT(std::isnan(f_wire_cost_map[from_layer_num][to_layer_num][slice_index][missing_dx][missing_dy].delay));
+    VTR_ASSERT(std::isnan(f_wire_cost_map[from_layer_num][to_layer_num][slice_index][missing_dx][missing_dy].congestion));
 
     int neighbour_num = 0;                  // Number of neighbours with valid entry
     float neighbour_delay_sum = 0;          // Acc of valid delay costs
@@ -736,15 +718,15 @@ static util::Cost_Entry get_nearby_cost_entry_average_neighbour(int from_layer_n
     std::array<int, 3> window = {-1, 0, 1}; // Average window size
     for (int dx : window) {
         int neighbour_x = missing_dx + dx;
-        if (neighbour_x < 0 || neighbour_x >= (int)f_wire_cost_map.dim_size(4)) {
+        if (neighbour_x < 0 || neighbour_x >= (int)f_wire_cost_map.dim_size(3)) {
             continue;
         }
         for (int dy : window) {
             int neighbour_y = missing_dy + dy;
-            if (neighbour_y < 0 || neighbour_y >= (int)f_wire_cost_map.dim_size(5)) {
+            if (neighbour_y < 0 || neighbour_y >= (int)f_wire_cost_map.dim_size(4)) {
                 continue;
             }
-            util::Cost_Entry copy_entry = f_wire_cost_map[from_layer_num][to_layer_num][chan_index][segment_index][neighbour_x][neighbour_y];
+            util::Cost_Entry copy_entry = f_wire_cost_map[from_layer_num][to_layer_num][slice_index][neighbour_x][neighbour_y];
             if (std::isnan(copy_entry.delay) || std::isnan(copy_entry.congestion)) {
                 continue;
             }
@@ -760,7 +742,7 @@ static util::Cost_Entry get_nearby_cost_entry_average_neighbour(int from_layer_n
                 neighbour_cong_sum / static_cast<float>(neighbour_num)};
     } else {
         // If there are not enough neighbours with valid entry, retrieve to the previous way of getting the missing cost
-        return get_nearby_cost_entry(from_layer_num, missing_dx, missing_dy, to_layer_num, segment_index, chan_index);
+        return get_nearby_cost_entry(from_layer_num, missing_dx, missing_dy, to_layer_num, slice_index);
     }
 }
 
@@ -869,14 +851,12 @@ static void min_chann_global_cost_map(vtr::NdMatrix<util::Cost_Entry, 4>& distan
             for (int dx = 0; dx < width; dx++) {
                 for (int dy = 0; dy < height; dy++) {
                     util::Cost_Entry min_cost(std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
-                    for (int chan_idx = 0; chan_idx < (int)f_wire_cost_map.dim_size(2); chan_idx++) {
-                        for (int seg_idx = 0; seg_idx < (int)f_wire_cost_map.dim_size(3); seg_idx++) {
-                            auto cost = util::Cost_Entry(f_wire_cost_map[from_layer_num][to_layer_num][chan_idx][seg_idx][dx][dy].delay,
-                                                         f_wire_cost_map[from_layer_num][to_layer_num][chan_idx][seg_idx][dx][dy].congestion);
-                            if (cost.delay < min_cost.delay) {
-                                min_cost.delay = cost.delay;
-                                min_cost.congestion = cost.congestion;
-                            }
+                    for (size_t slice_idx = 0; slice_idx < f_wire_cost_map.dim_size(2); slice_idx++) {
+                        auto cost = util::Cost_Entry(f_wire_cost_map[from_layer_num][to_layer_num][slice_idx][dx][dy].delay,
+                                                     f_wire_cost_map[from_layer_num][to_layer_num][slice_idx][dx][dy].congestion);
+                        if (cost.delay < min_cost.delay) {
+                            min_cost.delay = cost.delay;
+                            min_cost.congestion = cost.congestion;
                         }
                     }
                     distance_min_cost[from_layer_num][to_layer_num][dx][dy] = min_cost;
@@ -967,12 +947,13 @@ static void min_opin_distance_cost_map(const util::t_src_opin_delays& src_opin_d
     "is disabled because VTR_ENABLE_CAPNPROTO=OFF." \
     "Re-compile with CMake option VTR_ENABLE_CAPNPROTO=ON to enable."
 
-void read_router_lookahead(const std::string& /*file*/) {
-    VPR_THROW(VPR_ERROR_PLACE, "MapLookahead::read_router_lookahead " DISABLE_ERROR);
+void read_router_lookahead(const std::string& file) {
+    vtr::ScopedStartFinishTimer timer("Loading router wire lookahead map");
+    util::read_wire_cost_map_capnp(file, f_wire_cost_map, f_wire_cost_slice_map);
 }
 
-void write_router_lookahead(const std::string& /*file*/) {
-    VPR_THROW(VPR_ERROR_PLACE, "MapLookahead::write_router_lookahead " DISABLE_ERROR);
+void write_router_lookahead(const std::string& file) {
+    util::write_wire_cost_map_capnp(file, f_wire_cost_map, f_wire_cost_slice_map);
 }
 
 static void read_intra_cluster_router_lookahead(std::vector<util::t_ipin_primitive_sink_delays>& /*intra_tile_pin_primitive_pin_delay*/,
@@ -986,16 +967,6 @@ static void write_intra_cluster_router_lookahead(const std::string& /*file*/,
 }
 
 #else /* VTR_ENABLE_CAPNPROTO */
-
-static void ToCostEntry(util::Cost_Entry* out, const VprMapCostEntry::Reader& in) {
-    out->delay = in.getDelay();
-    out->congestion = in.getCongestion();
-}
-
-static void FromCostEntry(VprMapCostEntry::Builder* out, const util::Cost_Entry& in) {
-    out->setDelay(in.delay);
-    out->setCongestion(in.congestion);
-}
 
 static void toIntEntry(std::vector<int>& out,
                        int idx,
@@ -1212,26 +1183,11 @@ static void write_intra_cluster_router_lookahead(const std::string& file,
 
 void read_router_lookahead(const std::string& file) {
     vtr::ScopedStartFinishTimer timer("Loading router wire lookahead map");
-    MmapFile f(file);
-
-    /* Increase reader limit to 1G words to allow for large files. */
-    ::capnp::ReaderOptions opts = default_large_capnp_opts();
-    ::capnp::FlatArrayMessageReader reader(f.getData(), opts);
-
-    auto map = reader.getRoot<VprMapLookahead>();
-
-    ToNdMatrix<6, VprMapCostEntry, util::Cost_Entry>(&f_wire_cost_map, map.getCostMap(), ToCostEntry);
+    util::read_wire_cost_map_capnp(file, f_wire_cost_map, f_wire_cost_slice_map);
 }
 
 void write_router_lookahead(const std::string& file) {
-    ::capnp::MallocMessageBuilder builder;
-
-    auto map = builder.initRoot<VprMapLookahead>();
-
-    auto cost_map = map.initCostMap();
-    FromNdMatrix<6, VprMapCostEntry, util::Cost_Entry>(&cost_map, f_wire_cost_map, FromCostEntry);
-
-    writeMessageToFile(file, &builder);
+    util::write_wire_cost_map_capnp(file, f_wire_cost_map, f_wire_cost_slice_map);
 }
 
 #endif

@@ -260,6 +260,12 @@ file(GLOB_RECURSE TEST_SOURCES test/*.cpp)
 # add_subdirectory(test/gui) only when VPR_USE_EZGL is "on".
 list(FILTER TEST_SOURCES EXCLUDE REGEX ".*/test/gui/.*")
 add_executable(test_vpr ${TEST_SOURCES})
+if(${VTR_ENABLE_CAPNPROTO})
+    set_source_files_properties(
+        test/test_map_lookahead_serdes.cpp
+        test/test_router_lookahead_collapse.cpp
+        PROPERTIES COMPILE_DEFINITIONS VTR_ENABLE_CAPNPROTO)
+endif()
 target_link_libraries(test_vpr
                         Catch2::Catch2WithMain
                         libvpr)

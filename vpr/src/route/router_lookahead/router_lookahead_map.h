@@ -105,23 +105,23 @@ class MapLookahead final : public RouterLookahead {
  * @brief Provides delay/congestion estimates to travel specified distances
  * in the x/y direction
  *
- * This is a 6D array storing the cost to travel from a node of type CHANX/CHANY/CHANZ
- * to a point that is dx, dy further, and is on the "layer_num" layer.
+ * This is a 5D array storing the cost to travel from an active wire node (CHANX/CHANY/CHANZ)
+ * to a point that is dx, dy further, and is on the "to_layer_num" layer.
  *
  * To store this information:
  * - The first index is the layer number that the node under consideration is on.
  * - The second index is the layer number of the target node.
- * - The third index represents the type of channel (X/Y/Z) that the node under consideration belongs to.
- * - The forth is the segment type (specified in the architecture file under the "segmentlist" tag).
- * - The fifth is dx.
+ * - The third index is the compact active wire-type slice index (from util::WireSliceMap,
+ *   collapsing active (chan_type, seg_index) / cost_index entries that exist in the RR graph).
+ * - The fourth is dx.
  * - The last one is dy.
  *
- * @note [0..num_layers][0..num_layers][0..2][0..num_seg_types-1][0..device_ctx.grid.width()-1][0..device_ctx.grid.height()-1]
- * - [0..2] entry distinguish between CHANX/CHANY/CHANZ start nodes respectively
- * - The first index is the layer number that the node under consideration is on.
- * - The second index is the layer number that the target node is on.
+ * @note [0..num_layers-1][0..num_layers-1][0..num_active_wire_slices-1][0..device_ctx.grid.width()-1][0..device_ctx.grid.height()-1]
  */
-typedef vtr::NdMatrix<util::Cost_Entry, 6> t_wire_cost_map;
+typedef vtr::NdMatrix<util::Cost_Entry, 5> t_wire_cost_map;
+
+util::WireSliceMap& get_wire_cost_slice_map();
+util::Cost_Entry get_wire_cost_entry(e_rr_type rr_type, int seg_index, int from_layer_num, int delta_x, int delta_y, int to_layer_num);
 
 void read_router_lookahead(const std::string& file);
 void write_router_lookahead(const std::string& file);
