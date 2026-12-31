@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <queue>
 #include <unordered_map>
 #include <unordered_set>
@@ -837,31 +838,23 @@ void Prepacker::alloc_and_load_pack_molecules(std::multimap<AtomBlockId, PackMol
                                               const LogicalModels& models,
                                               const std::vector<t_logical_block_type>& logical_block_types,
                                               const UserRelativeMacros& relative_macros) {
-    std::vector<bool> is_used(list_of_pack_patterns.size(), false);
-
     /* Find forced pack patterns
      * Simplifying assumptions: Each atom can map to at most one molecule,
      *                          use first-fit mapping based on priority of pattern
      * TODO: Need to investigate better mapping strategies than first-fit
      */
     size_t num_packing_patterns = list_of_pack_patterns.size();
-    for (size_t i = 0; i < num_packing_patterns; i++) {
-        size_t best_pattern = 0;
-        for (size_t j = 1; j < num_packing_patterns; j++) {
-            if (is_used[best_pattern]) {
-                best_pattern = j;
-            } else if (is_used[j] == false && compare_pack_pattern(&list_of_pack_patterns[j], &list_of_pack_patterns[best_pattern]) == 1) {
-                best_pattern = j;
-            }
-        }
-        VTR_ASSERT(is_used[best_pattern] == false);
-        is_used[best_pattern] = true;
+    std::vector<size_t> pattern_order(num_packing_patterns);
+    std::iota(pattern_order.begin(), pattern_order.end(), 0);
+    std::ranges::stable_sort(pattern_order, [&](size_t a, size_t b) {
+        return compare_pack_pattern(&list_of_pack_patterns[a], &list_of_pack_patterns[b]) == 1;
+    });
 
-        /* Skip pack patterns for modes that are disabled for packing,
-         * Ensure no resources in unpackable modes will be mapped during pre-packing stage 
-         */
-        if ((nullptr != list_of_pack_patterns[best_pattern].root_block->pb_type->parent_mode)
-            && (true == list_of_pack_patterns[best_pattern].root_block->pb_type->parent_mode->disable_packing)) {
+    for (size_t pattern_idx : pattern_order) {
+        // Skip pack patterns for modes that are disabled for packing,
+        // ensuring no resources in unpackable modes are mapped during pre-packing.
+        const t_mode* parent_mode = list_of_pack_patterns[pattern_idx].root_block->pb_type->parent_mode;
+        if (parent_mode != nullptr && parent_mode->disable_packing) {
             continue;
         }
 
@@ -869,7 +862,7 @@ void Prepacker::alloc_and_load_pack_molecules(std::multimap<AtomBlockId, PackMol
         for (auto blk_iter = blocks.begin(); blk_iter != blocks.end(); ++blk_iter) {
             AtomBlockId blk_id = *blk_iter;
 
-            PackMoleculeId cur_molecule_id = try_create_molecule(best_pattern,
+            PackMoleculeId cur_molecule_id = try_create_molecule(pattern_idx,
                                                                  blk_id,
                                                                  atom_molecules_multimap,
                                                                  atom_nlist,
