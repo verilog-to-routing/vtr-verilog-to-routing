@@ -1,25 +1,38 @@
 #pragma once
 /**
  * @file
- * @brief Bus-based muxes (<mux bus="true">) and their routing state.
+ * @brief Routing state of bus-based multiplexers.
  *
- * All bits of a bus mux share one select, so they must all use the same input
- * set. The pb graph lowers the mux into independent single-pin edges, so the
- * flat router needs extra state to preserve this constraint.
+ * A bus multiplexer (`bus="true"`) uses a single select signal to route an
+ * entire multi-bit bus at once, meaning all routed output bits must draw from
+ * the same input set. However, lowering the pb graph into the routing-resource
+ * (RR) graph splits the mux into independent single-pin edges. This module
+ * tracks the state required by the flat router to enforce the shared-select
+ * constraint across those individual edges.
  *
- * Similar to Pathfinder congestion, a bit using a different input set from the
- * other routed bits is treated as "control congested". Its present cost grows
- * with the number of bits it would move onto another input set.
+ * @section bus_mux_terms Terminology
+ * Given the following 8-bit, 3-to-1 bus multiplexer:
+ * @code{.xml}
+ * <mux name="m" input="X.a[7:0] X.b[7:0] X.c[7:0]" output="Y.in[7:0]" bus="true"/>
+ * @endcode
+ * - **Input set** (`t_pb_graph_edge::driver_set`): One candidate input bus
+ *   (`X.a`, `X.b`, or `X.c`). The example contains 3 input sets.
+ * - **Output bit**: An individual output pin (`Y.in[0]` through `Y.in[7]`).
+ *   The example contains 8 output bits.
+ * - **Bus-mux edge**: A single-pin RR edge connecting one bit of an input set
+ *   to its corresponding output bit (e.g., `X.a[0]` to `Y.in[0]`). The example
+ *   contains 3 * 8 = 24 bus-mux edges, with 3 candidate edges per output bit.
  *
- * No history term is needed because the cost is tracked per input set, which
- * already makes the minority choice more expensive.
+ * Only output bits and bus-mux edges present in the RR graph are tracked.
  */
+#include <algorithm>
 #include <string>
 #include <vector>
 
 #include "clustered_netlist_fwd.h"
 #include "physical_types.h"
 #include "rr_graph_fwd.h"
+#include "vtr_assert.h"
 #include "vtr_strong_id.h"
 #include "vtr_util.h"
 
@@ -44,8 +57,11 @@ struct t_rr_bus_mux {
     const t_interconnect* interconnect = nullptr;
     /// @brief pb_graph_node whose mode contains the mux.
     const t_pb_graph_node* owner = nullptr;
-    /// @brief Number of input sets (data lines).
+    /// @brief Number of input buses the mux can select from.
     int num_sets = 0;
+
+    /// @brief Number of mux output bits present in the RR graph.
+    int num_bits = 0;
 
     /// @brief Describe the mux and its owner, e.g. "'a2a' in one_mult_27x27[0]".
     std::string describe() const {
@@ -56,10 +72,12 @@ struct t_rr_bus_mux {
     }
 };
 
-/// @brief The mux and input set an rr edge belongs to, see find_bus_mux_edge().
+/// @brief The mux, input set and output bit an rr edge belongs to, see find_bus_mux_edge().
 struct t_bus_mux_edge {
     BusMuxId mux_id;
     int set;
+    /// @brief Index of the output bit the edge drives [0..t_rr_bus_mux::num_bits-1].
+    int bit;
 };
 
 /// @brief An rr edge implementing one bit of a bus-based mux, seen from the mux output node.
@@ -72,6 +90,8 @@ struct t_rr_bus_mux_in_edge {
 struct t_rr_bus_mux_out_node {
     /// @brief The mux this output bit belongs to.
     BusMuxId mux_id;
+    /// @brief Index of this output bit in its mux [0..t_rr_bus_mux::num_bits-1].
+    int bit = -1;
     /// @brief The edges driving this output bit, one per input set present in the rr graph.
     std::vector<t_rr_bus_mux_in_edge> in_edges;
 };
@@ -80,6 +100,35 @@ struct t_rr_bus_mux_out_node {
 struct t_bus_mux_route_inf {
     /// @brief Routed bit counts indexed by input set [0..num_sets-1].
     std::vector<int> set_occ;
+
+    /// @brief Route-tree uses of each bus-mux edge, indexed by edge_index(bit, set).
+    std::vector<int> edge_occ;
+
+    /// @brief History cost of each bus-mux edge, indexed by edge_index(bit, set).
+    ///
+    /// Initialized to 1 and updated by pathfinder_update_bus_mux_acc_cost().
+    std::vector<float> edge_acc_cost;
+
+    /// @brief Initialize per-set and per-edge occupancy to zero and edge history costs to 1.
+    void init(int num_sets, int num_bits) {
+        set_occ.assign(num_sets, 0);
+        edge_occ.assign((size_t)num_sets * num_bits, 0);
+        edge_acc_cost.assign((size_t)num_sets * num_bits, 1.f);
+    }
+
+    /// @brief Clear per-set and per-edge occupancy while preserving edge history costs.
+    void clear_occ() {
+        std::ranges::fill(set_occ, 0);
+        std::ranges::fill(edge_occ, 0);
+    }
+
+    /// @brief Return the index of input set `set` and output bit `bit` in the per-edge vectors.
+    size_t edge_index(int bit, int set) const {
+        VTR_ASSERT_SAFE(bit >= 0 && set >= 0 && (size_t)set < set_occ.size());
+        size_t index = (size_t)bit * set_occ.size() + set;
+        VTR_ASSERT_SAFE(index < edge_occ.size());
+        return index;
+    }
 
     /// @brief Count input sets driving at least one bit.
     int num_sets_in_use() const {
