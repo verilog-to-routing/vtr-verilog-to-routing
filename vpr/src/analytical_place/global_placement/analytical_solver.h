@@ -583,6 +583,7 @@ class B2BSolver : public AnalyticalSolver {
               const PreClusterTimingManager& pre_cluster_timing_manager,
               std::shared_ptr<PlaceDelayModel> place_delay_model,
               float ap_timing_tradeoff,
+              unsigned num_threads,
               bool solve_systems_concurrently,
               int log_verbosity);
 
@@ -778,6 +779,18 @@ class B2BSolver : public AnalyticalSolver {
      */
     void init_linear_system(PartialPlacement& p_placement, unsigned iteration);
 
+#ifdef VPR_USE_TBB
+    /**
+     * @brief Parallel deterministic chunked linear-system assembly path used
+     *        when num_threads_ > 1 on sufficiently large netlists.
+     */
+    void init_linear_system_parallel(PartialPlacement& p_placement,
+                                     unsigned iteration,
+                                     std::vector<double>& matrix_diagonal_x,
+                                     std::vector<double>& matrix_diagonal_y,
+                                     std::vector<double>& matrix_diagonal_z);
+#endif
+
     /**
      * @brief Updates the linear system with anchor-blocks from the legalized
      *        solution.
@@ -920,6 +933,29 @@ class B2BSolver : public AnalyticalSolver {
     /// @brief The place delay model used for calculating the delay between
     ///        two tiles on the FPGA. Used for computing the timing terms.
     std::shared_ptr<PlaceDelayModel> place_delay_model_;
+
+#ifdef VPR_USE_TBB
+    /// @brief Reusable per-chunk buffers for parallel linear system assembly.
+    struct ChunkRowValue {
+        size_t row;
+        double val;
+    };
+    struct ChunkBuildBuffers {
+        std::vector<Eigen::Triplet<double>> triplets_x;
+        std::vector<Eigen::Triplet<double>> triplets_y;
+        std::vector<Eigen::Triplet<double>> triplets_z;
+        std::vector<ChunkRowValue> diag_x;
+        std::vector<ChunkRowValue> diag_y;
+        std::vector<ChunkRowValue> diag_z;
+        std::vector<ChunkRowValue> rhs_x;
+        std::vector<ChunkRowValue> rhs_y;
+        std::vector<ChunkRowValue> rhs_z;
+    };
+    std::vector<ChunkBuildBuffers> chunk_build_buffers_;
+
+    /// @brief Total number of worker threads available to the solver.
+    unsigned num_threads_ = 1;
+#endif
 
     /// @brief If true, the per dimension linear systems are solved at the same
     ///        time. Otherwise they are solved one after the other.

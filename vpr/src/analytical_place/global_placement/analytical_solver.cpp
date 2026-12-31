@@ -31,6 +31,11 @@
 #include "vtr_time.h"
 #include "vtr_vector.h"
 
+#ifdef VPR_USE_TBB
+#include <tbb/parallel_for.h>
+#include <tbb/parallel_invoke.h>
+#endif
+
 // The eigen library contains a warning in GCC13 for a null dereference. This
 // causes the CI build to fail due to the warning. Ignoring the warning for
 // these include files. Using push to return to the state of GCC diagnostics.
@@ -150,6 +155,7 @@ std::unique_ptr<AnalyticalSolver> make_analytical_solver(e_ap_analytical_solver 
                                                pre_cluster_timing_manager,
                                                place_delay_model,
                                                ap_timing_tradeoff,
+                                               total_num_threads,
                                                solve_systems_concurrently,
                                                log_verbosity);
         default:
@@ -652,6 +658,7 @@ B2BSolver::B2BSolver(const APNetlist& ap_netlist,
                      const PreClusterTimingManager& pre_cluster_timing_manager,
                      std::shared_ptr<PlaceDelayModel> place_delay_model,
                      float ap_timing_tradeoff,
+                     unsigned num_threads,
                      bool solve_systems_concurrently,
                      int log_verbosity)
     : AnalyticalSolver(ap_netlist,
@@ -661,7 +668,13 @@ B2BSolver::B2BSolver(const APNetlist& ap_netlist,
                        log_verbosity)
     , pre_cluster_timing_manager_(pre_cluster_timing_manager)
     , place_delay_model_(place_delay_model)
+#ifdef VPR_USE_TBB
+    , num_threads_(std::max(1u, num_threads))
+#endif
     , solve_systems_concurrently_(solve_systems_concurrently) {
+#ifndef VPR_USE_TBB
+    (void)num_threads;
+#endif
 
     // The calling thread solves the x system, so the pool needs one thread for
     // each of the other systems.
@@ -1356,77 +1369,282 @@ std::tuple<double, double, double> B2BSolver::get_delay_normalization_facs(APBlo
 void B2BSolver::compute_timing_conn_weights() {
     timing_conn_weights_.resize(netlist_.pins().size());
 
-    for (APNetId net_id : netlist_.nets()) {
-        if (netlist_.net_is_ignored(net_id))
-            continue;
+    auto compute_net_range = [&](size_t begin_idx, size_t end_idx) {
+        for (size_t net_idx = begin_idx; net_idx < end_idx; net_idx++) {
+            APNetId net_id(net_idx);
+            if (netlist_.net_is_ignored(net_id))
+                continue;
 
-        APPinId driver_pin = netlist_.net_driver(net_id);
-        APBlockId driver_blk = netlist_.pin_block(driver_pin);
+            APPinId driver_pin = netlist_.net_driver(net_id);
+            APBlockId driver_blk = netlist_.pin_block(driver_pin);
 
-        // The normalization factors depend only on the driver block, so they
-        // are computed once for the whole net rather than once per sink.
-        auto [delay_x_norm, delay_y_norm, delay_z_norm] = get_delay_normalization_facs(driver_blk);
+            // The normalization factors depend only on the driver block, so they
+            // are computed once for the whole net rather than once per sink.
+            auto [delay_x_norm, delay_y_norm, delay_z_norm] = get_delay_normalization_facs(driver_blk);
 
-        for (APPinId sink_pin : netlist_.net_sinks(net_id)) {
-            APBlockId sink_blk = netlist_.pin_block(sink_pin);
+            for (APPinId sink_pin : netlist_.net_sinks(net_id)) {
+                APBlockId sink_blk = netlist_.pin_block(sink_pin);
 
-            // Get the instantaneous derivative of delay at the given distance
-            // from driver to sink. This will provide a value which is higher
-            // if the tradeoff between delay and wirelength is better, and
-            // lower when the tradeoff between delay and wirelength is worse.
-            auto [d_delay_x, d_delay_y, d_delay_z] = get_delay_derivative(driver_blk,
-                                                                          sink_blk);
+                // Get the instantaneous derivative of delay at the given distance
+                // from driver to sink. This will provide a value which is higher
+                // if the tradeoff between delay and wirelength is better, and
+                // lower when the tradeoff between delay and wirelength is worse.
+                auto [d_delay_x, d_delay_y, d_delay_z] = get_delay_derivative(driver_blk,
+                                                                              sink_blk);
 
-            // Since the delay between two blocks may not monotonically increase
-            // (it may go down with distance due to different length wires), it
-            // is possible for the derivative of delay to be negative. The weight
-            // terms in this formulation should not be negative to prevent infinite
-            // answers. To prevent this, clamp the derivative to 0.
-            // TODO: If this is negative, it means that the sink should try to move
-            //       away from the driver. Perhaps add an anchor point to pull the
-            //       sink away.
-            d_delay_x = std::max(d_delay_x, 0.0);
-            d_delay_y = std::max(d_delay_y, 0.0);
-            d_delay_z = std::max(d_delay_z, 0.0);
+                // Since the delay between two blocks may not monotonically increase
+                // (it may go down with distance due to different length wires), it
+                // is possible for the derivative of delay to be negative. The weight
+                // terms in this formulation should not be negative to prevent infinite
+                // answers. To prevent this, clamp the derivative to 0.
+                // TODO: If this is negative, it means that the sink should try to move
+                //       away from the driver. Perhaps add an anchor point to pull the
+                //       sink away.
+                d_delay_x = std::max(d_delay_x, 0.0);
+                d_delay_y = std::max(d_delay_y, 0.0);
+                d_delay_z = std::max(d_delay_z, 0.0);
 
-            // Get the criticality of this timing edge from driver to sink.
-            double crit = pre_cluster_timing_manager_.get_timing_info().setup_pin_criticality(netlist_.pin_atom_pin(sink_pin));
+                // Get the criticality of this timing edge from driver to sink.
+                double crit = pre_cluster_timing_manager_.get_timing_info().setup_pin_criticality(netlist_.pin_atom_pin(sink_pin));
 
-            // Set the weight of the connection from driver to sink equal to:
-            //      weight_tradeoff_terms * (1 + crit) * d_delay * delay_norm
-            // The intuition is that we want the solver to shrink the distance
-            // from drivers to sinks (which would improve timing) for edges
-            // with the best tradeoff between delay and wire, with a focus
-            // on the more critical edges.
-            // The ap_timing_tradeoff serves to trade-off between the wirelength
-            // and timing net weights. The net weights are the general net weights
-            // based on prior knowledge about the nets.
-            double timing_net_w = ap_timing_tradeoff_ * net_weights_[net_id] * timing_slope_fac_ * (1.0 + crit);
+                // Set the weight of the connection from driver to sink equal to:
+                //      weight_tradeoff_terms * (1 + crit) * d_delay * delay_norm
+                // The intuition is that we want the solver to shrink the distance
+                // from drivers to sinks (which would improve timing) for edges
+                // with the best tradeoff between delay and wire, with a focus
+                // on the more critical edges.
+                // The ap_timing_tradeoff serves to trade-off between the wirelength
+                // and timing net weights. The net weights are the general net weights
+                // based on prior knowledge about the nets.
+                double timing_net_w = ap_timing_tradeoff_ * net_weights_[net_id] * timing_slope_fac_ * (1.0 + crit);
 
-            // The units for delay are in seconds; however the units for
-            // the wirelength term are in tiles. To ensure the units match,
-            // the normalization factors above remove the time units.
-            timing_conn_weights_[sink_pin] = std::make_tuple(timing_net_w * d_delay_x * delay_x_norm,
-                                                             timing_net_w * d_delay_y * delay_y_norm,
-                                                             timing_net_w * d_delay_z * delay_z_norm);
+                // The units for delay are in seconds; however the units for
+                // the wirelength term are in tiles. To ensure the units match,
+                // the normalization factors above remove the time units.
+                timing_conn_weights_[sink_pin] = std::make_tuple(timing_net_w * d_delay_x * delay_x_norm,
+                                                                 timing_net_w * d_delay_y * delay_y_norm,
+                                                                 timing_net_w * d_delay_z * delay_z_norm);
+            }
         }
+    };
+
+    const size_t num_nets = netlist_.nets().size();
+#ifdef VPR_USE_TBB
+    constexpr size_t PARALLEL_NET_THRESHOLD = 1024;
+    if (num_threads_ > 1 && num_nets >= PARALLEL_NET_THRESHOLD) {
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, num_nets, 256),
+                          [&](const tbb::blocked_range<size_t>& r) {
+                              compute_net_range(r.begin(), r.end());
+                          });
+        return;
+    }
+#endif
+    compute_net_range(0, num_nets);
+}
+
+#ifdef VPR_USE_TBB
+void B2BSolver::init_linear_system_parallel(PartialPlacement& p_placement,
+                                            unsigned iteration,
+                                            std::vector<double>& matrix_diagonal_x,
+                                            std::vector<double>& matrix_diagonal_y,
+                                            std::vector<double>& matrix_diagonal_z) {
+    const size_t num_nets = netlist_.nets().size();
+    const bool use_timing = pre_cluster_timing_manager_.is_valid() && iteration != 0;
+    const bool multi_layer = has_multiple_layers();
+
+    const size_t num_chunks = std::min<size_t>(static_cast<size_t>(num_threads_) * 4,
+                                               (num_nets + 255) / 256);
+    if (chunk_build_buffers_.size() < num_chunks) {
+        chunk_build_buffers_.resize(num_chunks);
+    }
+
+    auto emit_connection = [&](APBlockId first_blk_id,
+                               APBlockId second_blk_id,
+                               size_t num_pins,
+                               double net_w,
+                               const vtr::vector<APBlockId, double>& blk_locs,
+                               std::vector<Eigen::Triplet<double>>& triplets,
+                               std::vector<ChunkRowValue>& diag,
+                               std::vector<ChunkRowValue>& rhs) {
+        if (netlist_.block_mobility(first_blk_id) != APBlockMobility::MOVEABLE) {
+            if (netlist_.block_mobility(second_blk_id) != APBlockMobility::MOVEABLE) {
+                return;
+            }
+            std::swap(first_blk_id, second_blk_id);
+        }
+        double dist = std::max(std::abs(blk_locs[first_blk_id] - blk_locs[second_blk_id]), distance_epsilon_);
+        double w = net_w * (2.0 / static_cast<double>(num_pins - 1)) * (1.0 / dist);
+
+        size_t first_row_id = (size_t)blk_id_to_row_id_[first_blk_id];
+        if (netlist_.block_mobility(second_blk_id) == APBlockMobility::MOVEABLE) {
+            size_t second_row_id = (size_t)blk_id_to_row_id_[second_blk_id];
+            diag.push_back({first_row_id, w});
+            diag.push_back({second_row_id, w});
+            triplets.emplace_back(first_row_id, second_row_id, -w);
+            triplets.emplace_back(second_row_id, first_row_id, -w);
+        } else {
+            diag.push_back({first_row_id, w});
+            rhs.push_back({first_row_id, w * blk_locs[second_blk_id]});
+        }
+    };
+
+    tbb::parallel_for(size_t(0), num_chunks, [&](size_t chunk_idx) {
+        size_t begin_idx = (num_nets * chunk_idx) / num_chunks;
+        size_t end_idx = (num_nets * (chunk_idx + 1)) / num_chunks;
+        ChunkBuildBuffers& buf = chunk_build_buffers_[chunk_idx];
+        buf.triplets_x.clear();
+        buf.triplets_y.clear();
+        buf.diag_x.clear();
+        buf.diag_y.clear();
+        buf.rhs_x.clear();
+        buf.rhs_y.clear();
+        if (multi_layer) {
+            buf.triplets_z.clear();
+            buf.diag_z.clear();
+            buf.rhs_z.clear();
+        }
+
+        for (size_t net_idx = begin_idx; net_idx < end_idx; net_idx++) {
+            APNetId net_id(net_idx);
+            if (netlist_.net_is_ignored(net_id))
+                continue;
+            size_t num_pins = netlist_.net_pins(net_id).size();
+            VTR_ASSERT_SAFE_MSG(num_pins > 1, "net must have at least 2 pins");
+
+            double wl_net_w = (1.0f - ap_timing_tradeoff_) * net_weights_[net_id];
+            APNetBounds net_bounds = get_unique_net_bounds(net_id, p_placement, netlist_);
+
+            for (APPinId pin_id : netlist_.net_pins(net_id)) {
+                APBlockId blk_id = netlist_.pin_block(pin_id);
+                if (blk_id != net_bounds.max_x_blk && blk_id != net_bounds.min_x_blk) {
+                    emit_connection(blk_id, net_bounds.max_x_blk, num_pins, wl_net_w, p_placement.block_x_locs, buf.triplets_x, buf.diag_x, buf.rhs_x);
+                    emit_connection(blk_id, net_bounds.min_x_blk, num_pins, wl_net_w, p_placement.block_x_locs, buf.triplets_x, buf.diag_x, buf.rhs_x);
+                }
+                if (blk_id != net_bounds.max_y_blk && blk_id != net_bounds.min_y_blk) {
+                    emit_connection(blk_id, net_bounds.max_y_blk, num_pins, wl_net_w, p_placement.block_y_locs, buf.triplets_y, buf.diag_y, buf.rhs_y);
+                    emit_connection(blk_id, net_bounds.min_y_blk, num_pins, wl_net_w, p_placement.block_y_locs, buf.triplets_y, buf.diag_y, buf.rhs_y);
+                }
+                if (multi_layer && blk_id != net_bounds.max_z_blk && blk_id != net_bounds.min_z_blk) {
+                    emit_connection(blk_id, net_bounds.max_z_blk, num_pins, wl_net_w, p_placement.block_layer_nums, buf.triplets_z, buf.diag_z, buf.rhs_z);
+                    emit_connection(blk_id, net_bounds.min_z_blk, num_pins, wl_net_w, p_placement.block_layer_nums, buf.triplets_z, buf.diag_z, buf.rhs_z);
+                }
+            }
+
+            emit_connection(net_bounds.max_x_blk, net_bounds.min_x_blk, num_pins, wl_net_w, p_placement.block_x_locs, buf.triplets_x, buf.diag_x, buf.rhs_x);
+            emit_connection(net_bounds.max_y_blk, net_bounds.min_y_blk, num_pins, wl_net_w, p_placement.block_y_locs, buf.triplets_y, buf.diag_y, buf.rhs_y);
+            if (multi_layer) {
+                emit_connection(net_bounds.max_z_blk, net_bounds.min_z_blk, num_pins, wl_net_w, p_placement.block_layer_nums, buf.triplets_z, buf.diag_z, buf.rhs_z);
+            }
+
+            if (use_timing) {
+                APPinId driver_pin = netlist_.net_driver(net_id);
+                APBlockId driver_blk = netlist_.pin_block(driver_pin);
+                for (APPinId sink_pin : netlist_.net_sinks(net_id)) {
+                    APBlockId sink_blk = netlist_.pin_block(sink_pin);
+                    const auto& [timing_conn_w_x, timing_conn_w_y, timing_conn_w_z] = timing_conn_weights_[sink_pin];
+
+                    emit_connection(driver_blk, sink_blk, 2 /*num_pins*/, timing_conn_w_x,
+                                    p_placement.block_x_locs, buf.triplets_x, buf.diag_x, buf.rhs_x);
+                    emit_connection(driver_blk, sink_blk, 2 /*num_pins*/, timing_conn_w_y,
+                                    p_placement.block_y_locs, buf.triplets_y, buf.diag_y, buf.rhs_y);
+                    if (multi_layer) {
+                        emit_connection(driver_blk, sink_blk, 2 /*num_pins*/, timing_conn_w_z,
+                                        p_placement.block_layer_nums, buf.triplets_z, buf.diag_z, buf.rhs_z);
+                    }
+                }
+            }
+        }
+    });
+
+    // Deterministically merge chunk outputs in exact net order and assemble
+    // each dimension's sparse matrix concurrently.
+    double pseudo_w = (iteration != 0)
+                          ? (anchor_weight_mult_ * std::exp((double)iteration / anchor_weight_exp_fac_) * 2.0)
+                          : 0.0;
+
+    auto finalize_dim = [&](auto get_triplets,
+                            auto get_diag,
+                            auto get_rhs,
+                            std::vector<Eigen::Triplet<double>>& triplet_list,
+                            std::vector<double>& matrix_diagonal,
+                            Eigen::VectorXd& b,
+                            const vtr::vector<APBlockId, double>& legalized_locs,
+                            Eigen::SparseMatrix<double>& A_sparse) {
+        size_t total_triplets = num_moveable_blocks_;
+        for (size_t c = 0; c < num_chunks; c++) {
+            total_triplets += get_triplets(chunk_build_buffers_[c]).size();
+        }
+        if (triplet_list.capacity() < total_triplets) {
+            triplet_list.reserve(total_triplets);
+        }
+        for (size_t c = 0; c < num_chunks; c++) {
+            const auto& t = get_triplets(chunk_build_buffers_[c]);
+            triplet_list.insert(triplet_list.end(), t.begin(), t.end());
+            for (const ChunkRowValue& e : get_diag(chunk_build_buffers_[c])) {
+                matrix_diagonal[e.row] += e.val;
+            }
+            for (const ChunkRowValue& e : get_rhs(chunk_build_buffers_[c])) {
+                b(e.row) += e.val;
+            }
+        }
+        if (iteration != 0) {
+            for (size_t row_id_idx = 0; row_id_idx < num_moveable_blocks_; row_id_idx++) {
+                APBlockId blk_id = row_id_to_blk_id_[APRowId(row_id_idx)];
+                matrix_diagonal[row_id_idx] += pseudo_w;
+                b(row_id_idx) += pseudo_w * legalized_locs[blk_id];
+            }
+        }
+        for (size_t row_id_idx = 0; row_id_idx < num_moveable_blocks_; row_id_idx++) {
+            if (matrix_diagonal[row_id_idx] != 0.0) {
+                triplet_list.emplace_back(row_id_idx, row_id_idx, matrix_diagonal[row_id_idx]);
+            }
+        }
+        A_sparse.setFromTriplets(triplet_list.begin(), triplet_list.end());
+    };
+
+    auto finalize_x = [&]() {
+        finalize_dim(
+            [](const ChunkBuildBuffers& b) -> const auto& { return b.triplets_x; },
+            [](const ChunkBuildBuffers& b) -> const auto& { return b.diag_x; },
+            [](const ChunkBuildBuffers& b) -> const auto& { return b.rhs_x; },
+            triplet_list_x_, matrix_diagonal_x, b_x, block_x_locs_legalized, A_sparse_x);
+    };
+    auto finalize_y = [&]() {
+        finalize_dim(
+            [](const ChunkBuildBuffers& b) -> const auto& { return b.triplets_y; },
+            [](const ChunkBuildBuffers& b) -> const auto& { return b.diag_y; },
+            [](const ChunkBuildBuffers& b) -> const auto& { return b.rhs_y; },
+            triplet_list_y_, matrix_diagonal_y, b_y, block_y_locs_legalized, A_sparse_y);
+    };
+    if (multi_layer) {
+        auto finalize_z = [&]() {
+            finalize_dim(
+                [](const ChunkBuildBuffers& b) -> const auto& { return b.triplets_z; },
+                [](const ChunkBuildBuffers& b) -> const auto& { return b.diag_z; },
+                [](const ChunkBuildBuffers& b) -> const auto& { return b.rhs_z; },
+                triplet_list_z_, matrix_diagonal_z, b_z, block_z_locs_legalized, A_sparse_z);
+        };
+        tbb::parallel_invoke(finalize_x, finalize_y, finalize_z);
+    } else {
+        tbb::parallel_invoke(finalize_x, finalize_y);
     }
 }
+#endif
 
 void B2BSolver::init_linear_system(PartialPlacement& p_placement, unsigned iteration) {
     // Reset the linear system
     A_sparse_x = Eigen::SparseMatrix<double>(num_moveable_blocks_, num_moveable_blocks_);
     A_sparse_y = Eigen::SparseMatrix<double>(num_moveable_blocks_, num_moveable_blocks_);
-    b_x = Eigen::VectorXd::Zero(num_moveable_blocks_);
-    b_y = Eigen::VectorXd::Zero(num_moveable_blocks_);
+    b_x.setZero(num_moveable_blocks_);
+    b_y.setZero(num_moveable_blocks_);
     if (has_multiple_layers()) {
         A_sparse_z = Eigen::SparseMatrix<double>(num_moveable_blocks_, num_moveable_blocks_);
-        b_z = Eigen::VectorXd::Zero(num_moveable_blocks_);
+        b_z.setZero(num_moveable_blocks_);
     }
 
     // The triplet lists hold the off-diagonal entries of the matrices. The
     // diagonal entries are accumulated in dense vectors and appended later.
-    // NOTE: These are daata members, so their memory is reused between calls
+    // NOTE: These are data members, so their memory is reused between calls
     //       (they are reserved in the constructor).
     //       They must be cleared before any triplets are added below.
     triplet_list_x_.clear();
@@ -1439,6 +1657,21 @@ void B2BSolver::init_linear_system(PartialPlacement& p_placement, unsigned itera
     if (has_multiple_layers()) {
         matrix_diagonal_z.assign(num_moveable_blocks_, 0.0);
     }
+
+#ifdef VPR_USE_TBB
+    constexpr size_t PARALLEL_NET_THRESHOLD = 1024;
+    if (num_threads_ > 1 && netlist_.nets().size() >= PARALLEL_NET_THRESHOLD) {
+        init_linear_system_parallel(p_placement,
+                                    iteration,
+                                    matrix_diagonal_x,
+                                    matrix_diagonal_y,
+                                    matrix_diagonal_z);
+        return;
+    }
+#endif
+
+    const bool use_timing = pre_cluster_timing_manager_.is_valid() && iteration != 0;
+    const bool multi_layer = has_multiple_layers();
 
     for (APNetId net_id : netlist_.nets()) {
         if (netlist_.net_is_ignored(net_id))
@@ -1474,7 +1707,7 @@ void B2BSolver::init_linear_system(PartialPlacement& p_placement, unsigned itera
                 add_connection_to_system(blk_id, net_bounds.max_y_blk, num_pins, wl_net_w, p_placement.block_y_locs, triplet_list_y_, matrix_diagonal_y, b_y);
                 add_connection_to_system(blk_id, net_bounds.min_y_blk, num_pins, wl_net_w, p_placement.block_y_locs, triplet_list_y_, matrix_diagonal_y, b_y);
             }
-            if (has_multiple_layers() && blk_id != net_bounds.max_z_blk && blk_id != net_bounds.min_z_blk) {
+            if (multi_layer && blk_id != net_bounds.max_z_blk && blk_id != net_bounds.min_z_blk) {
                 add_connection_to_system(blk_id, net_bounds.max_z_blk, num_pins, wl_net_w, p_placement.block_layer_nums, triplet_list_z_, matrix_diagonal_z, b_z);
                 add_connection_to_system(blk_id, net_bounds.min_z_blk, num_pins, wl_net_w, p_placement.block_layer_nums, triplet_list_z_, matrix_diagonal_z, b_z);
             }
@@ -1484,7 +1717,7 @@ void B2BSolver::init_linear_system(PartialPlacement& p_placement, unsigned itera
         // instead of in the for loop above.
         add_connection_to_system(net_bounds.max_x_blk, net_bounds.min_x_blk, num_pins, wl_net_w, p_placement.block_x_locs, triplet_list_x_, matrix_diagonal_x, b_x);
         add_connection_to_system(net_bounds.max_y_blk, net_bounds.min_y_blk, num_pins, wl_net_w, p_placement.block_y_locs, triplet_list_y_, matrix_diagonal_y, b_y);
-        if (has_multiple_layers()) {
+        if (multi_layer) {
             add_connection_to_system(net_bounds.max_z_blk, net_bounds.min_z_blk, num_pins, wl_net_w, p_placement.block_layer_nums, triplet_list_z_, matrix_diagonal_z, b_z);
         }
 
@@ -1495,7 +1728,7 @@ void B2BSolver::init_linear_system(PartialPlacement& p_placement, unsigned itera
         // in the first iteration. The current timing flow needs legalized
         // positions to compute the delay derivative, which do not exist until
         // the next iteration. Its fine to do one wirelength driven iteration first.
-        if (pre_cluster_timing_manager_.is_valid() && iteration != 0) {
+        if (use_timing) {
             // Create connections from each driver pin to each of it's sink pins.
             // This will incentivize shrinking the distance from drivers to sinks
             // of connections which would improve the timing.
@@ -1514,7 +1747,7 @@ void B2BSolver::init_linear_system(PartialPlacement& p_placement, unsigned itera
                                          2 /*num_pins*/, timing_conn_w_y,
                                          p_placement.block_y_locs, triplet_list_y_, matrix_diagonal_y, b_y);
 
-                if (has_multiple_layers()) {
+                if (multi_layer) {
                     add_connection_to_system(driver_blk, sink_blk,
                                              2 /*num_pins*/, timing_conn_w_z,
                                              p_placement.block_layer_nums, triplet_list_z_, matrix_diagonal_z, b_z);
@@ -1535,15 +1768,30 @@ void B2BSolver::init_linear_system(PartialPlacement& p_placement, unsigned itera
         if (matrix_diagonal_y[row_id_idx] != 0.0) {
             triplet_list_y_.emplace_back(row_id_idx, row_id_idx, matrix_diagonal_y[row_id_idx]);
         }
-        if (has_multiple_layers() && matrix_diagonal_z[row_id_idx] != 0.0) {
+        if (multi_layer && matrix_diagonal_z[row_id_idx] != 0.0) {
             triplet_list_z_.emplace_back(row_id_idx, row_id_idx, matrix_diagonal_z[row_id_idx]);
         }
     }
 
     // Build the sparse connectivity matrices from the triplets.
+#ifdef VPR_USE_TBB
+    if (num_threads_ > 1) {
+        if (multi_layer) {
+            tbb::parallel_invoke(
+                [&]() { A_sparse_x.setFromTriplets(triplet_list_x_.begin(), triplet_list_x_.end()); },
+                [&]() { A_sparse_y.setFromTriplets(triplet_list_y_.begin(), triplet_list_y_.end()); },
+                [&]() { A_sparse_z.setFromTriplets(triplet_list_z_.begin(), triplet_list_z_.end()); });
+        } else {
+            tbb::parallel_invoke(
+                [&]() { A_sparse_x.setFromTriplets(triplet_list_x_.begin(), triplet_list_x_.end()); },
+                [&]() { A_sparse_y.setFromTriplets(triplet_list_y_.begin(), triplet_list_y_.end()); });
+        }
+        return;
+    }
+#endif
     A_sparse_x.setFromTriplets(triplet_list_x_.begin(), triplet_list_x_.end());
     A_sparse_y.setFromTriplets(triplet_list_y_.begin(), triplet_list_y_.end());
-    if (has_multiple_layers()) {
+    if (multi_layer) {
         A_sparse_z.setFromTriplets(triplet_list_z_.begin(), triplet_list_z_.end());
     }
 }
