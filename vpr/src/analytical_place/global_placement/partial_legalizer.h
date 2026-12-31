@@ -14,8 +14,9 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
-#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "ap_netlist_fwd.h"
@@ -167,6 +168,102 @@ class FlowBasedLegalizer : public PartialLegalizer {
     /// These are the closest bins in each direction for each model type to flow
     /// from this bin into.
     vtr::vector<FlatPlacementBinId, std::vector<FlatPlacementBinId>> bin_neighbors_;
+
+    /// @brief Cached min-cost moveable block and weighted edge cost for a
+    ///        directed neighbor edge in CSR layout.
+    struct EdgeCacheEntry {
+        FlatPlacementBinId target_bin = FlatPlacementBinId::INVALID();
+        APBlockId blk_id = APBlockId::INVALID();
+        uint32_t epoch = 0;
+        uint32_t util_version = 0;
+        float min_cost = std::numeric_limits<float>::infinity();
+        float weighted_cost = std::numeric_limits<float>::infinity();
+    };
+
+    /// @brief CSR offset table indexing edge_cache_ for each bin.
+    vtr::vector<FlatPlacementBinId, uint32_t> bin_edge_offsets_;
+
+    /// @brief Contiguous CSR array of per-edge min-cost and weighted-cost cache entries.
+    std::vector<EdgeCacheEntry> edge_cache_;
+
+    /// @brief Per-bin utilization version counter incremented whenever a block
+    ///        is inserted into or removed from a bin, invalidating cached
+    ///        weighted_cost without invalidating the min-cost block.
+    vtr::vector<FlatPlacementBinId, uint32_t> bin_util_version_;
+
+    /// @brief Generation stamp array for O(1) visited checks in get_paths().
+    vtr::vector<FlatPlacementBinId, uint32_t> bfs_visited_gen_;
+
+    /// @brief Current generation stamp for get_paths() BFS.
+    uint32_t bfs_cur_gen_ = 0;
+
+    /// @brief Parent bin pointer for reconstructing BFS paths in get_paths().
+    vtr::vector<FlatPlacementBinId, FlatPlacementBinId> bfs_parent_bin_;
+
+    /// @brief Accumulated path cost for each bin visited in get_paths().
+    vtr::vector<FlatPlacementBinId, float> bfs_bin_cost_;
+
+    /// @brief Reusable flat FIFO queue for BFS in get_paths().
+    std::vector<FlatPlacementBinId> bfs_queue_;
+
+    /// @brief Reusable buffer of accepted path tail bins in get_paths().
+    std::vector<FlatPlacementBinId> bfs_path_tails_;
+
+    /// @brief Epoch counter incremented at the start of each legalize() call to
+    ///        invalidate edge_cache_ in O(1) when p_placement updates.
+    uint32_t edge_cache_epoch_ = 0;
+
+    /**
+     * @brief Get the cached minimum-cost moveable block and cost for
+     *        edge_cache_[edge_idx] out of src_bin.
+     */
+    std::pair<APBlockId, float> get_cached_min_cost_block(FlatPlacementBinId src_bin,
+                                                          uint32_t edge_idx,
+                                                          const PartialPlacement& p_placement);
+
+    /**
+     * @brief Compute the edge flow cost for edge_idx out of src_bin using the
+     *        CSR edge cache and cached weighted_cost.
+     */
+    float compute_edge_cost(FlatPlacementBinId src_bin,
+                            uint32_t edge_idx,
+                            float psi,
+                            const PartialPlacement& p_placement);
+
+    /**
+     * @brief Find the CSR edge index of (src_bin -> target_bin).
+     */
+    uint32_t find_edge_idx(FlatPlacementBinId src_bin,
+                           FlatPlacementBinId target_bin) const;
+
+    /**
+     * @brief Update bin_util_version_ after a block is inserted or removed.
+     */
+    inline void bump_bin_util_version(FlatPlacementBinId bin_id) {
+        if (++bin_util_version_[bin_id] == 0) {
+            uint32_t begin = bin_edge_offsets_[bin_id];
+            uint32_t end = bin_edge_offsets_[FlatPlacementBinId(size_t(bin_id) + 1)];
+            for (uint32_t e = begin; e < end; e++) {
+                edge_cache_[e].util_version = 0;
+            }
+            bin_util_version_[bin_id] = 1;
+        }
+    }
+
+    /**
+     * @brief Selectively invalidate cached outgoing edges of bin_id whose
+     *        current min-cost block was removed_blk.
+     */
+    void on_block_removed_from_bin(APBlockId removed_blk, FlatPlacementBinId bin_id);
+
+    /**
+     * @brief Incrementally update (or invalidate on rehash/exact tie) cached
+     *        outgoing edges of bin_id after inserted_blk is inserted into bin_id.
+     */
+    void on_block_inserted_into_bin(APBlockId inserted_blk,
+                                    FlatPlacementBinId bin_id,
+                                    bool rehashed,
+                                    const PartialPlacement& p_placement);
 
     /**
      * @brief Get the supply of the given bin. Supply is how much over-capacity

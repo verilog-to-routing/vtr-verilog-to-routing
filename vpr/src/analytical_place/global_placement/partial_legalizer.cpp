@@ -16,7 +16,6 @@
 #include <map>
 #include <memory>
 #include <queue>
-#include <stack>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -269,11 +268,28 @@ FlowBasedLegalizer::FlowBasedLegalizer(const APNetlist& netlist,
                                        int log_verbosity)
     : PartialLegalizer(netlist, log_verbosity)
     , density_manager_(density_manager)
-    , bin_neighbors_(density_manager_->flat_placement_bins().bins().size()) {
+    , bin_neighbors_(density_manager_->flat_placement_bins().bins().size())
+    , bin_edge_offsets_(density_manager_->flat_placement_bins().bins().size() + 1, 0)
+    , bin_util_version_(density_manager_->flat_placement_bins().bins().size(), 1)
+    , bfs_visited_gen_(density_manager_->flat_placement_bins().bins().size(), 0)
+    , bfs_parent_bin_(density_manager_->flat_placement_bins().bins().size(), FlatPlacementBinId::INVALID())
+    , bfs_bin_cost_(density_manager_->flat_placement_bins().bins().size(), 0.f) {
 
-    // Connect the bins.
+    // Connect the bins and pack directed edges into contiguous CSR arrays.
+    size_t total_edges = 0;
     for (FlatPlacementBinId bin_id : density_manager_->flat_placement_bins().bins()) {
         compute_neighbors_of_bin(bin_id, models);
+        bin_edge_offsets_[bin_id] = static_cast<uint32_t>(total_edges);
+        total_edges += bin_neighbors_[bin_id].size();
+    }
+    bin_edge_offsets_[FlatPlacementBinId(density_manager_->flat_placement_bins().bins().size())] = static_cast<uint32_t>(total_edges);
+    edge_cache_.resize(total_edges);
+    for (FlatPlacementBinId bin_id : density_manager_->flat_placement_bins().bins()) {
+        uint32_t offset = bin_edge_offsets_[bin_id];
+        const std::vector<FlatPlacementBinId>& neighbors = bin_neighbors_[bin_id];
+        for (size_t i = 0; i < neighbors.size(); i++) {
+            edge_cache_[offset + i].target_bin = neighbors[i];
+        }
     }
 }
 
@@ -300,20 +316,37 @@ static inline float computeMaxMovement(size_t iter) {
     return 100 * (iter + 1) * (iter + 1);
 }
 
+// Zero-allocation check equivalent to:
+//   PrimitiveVector cap = target_capacity; cap.project(block_mass); return !(cap < block_mass);
+static inline bool can_fit(const PrimitiveVector& target_capacity,
+                           const PrimitiveVector& block_mass) {
+    for (PrimitiveVectorDim dim : block_mass.dims()) {
+        float mass_val = block_mass.get_dim_val(dim);
+        if (mass_val != 0.0f && target_capacity.get_dim_val(dim) < mass_val)
+            return false;
+    }
+    return true;
+}
+
+// Zero-allocation check equivalent to:
+//   PrimitiveVector tmp = vec; tmp.project(dir); return tmp.manhattan_norm();
+static inline float projected_manhattan_norm(const PrimitiveVector& vec,
+                                             const PrimitiveVector& dir) {
+    float mag = 0.f;
+    for (PrimitiveVectorDim dim : vec.dims()) {
+        if (dir.get_dim_val(dim) != 0.0f) {
+            mag += std::abs(vec.get_dim_val(dim));
+        }
+    }
+    return mag;
+}
+
 /**
  * @brief Find the minimum cost moveable block in the src_bin which is
  *        compatible with the target bin.
  *
  * Cost is the quadratic movement (distance squared) of the block from its
  * original position to the position it would be if it were moved into the bin.
- *
- *  @param src_bin          The bin that contains the blocks to move.
- *  @param target_bin       The bin to move blocks to.
- *  @param p_placement      The placement of the blocks prior to legalization.
- *  @param netlist          The APNetlist for the placement.
- *  @param density_manager  The density manager for this partial legalizer.
- *
- *  @return     A pair of the minimum cost moveable block and its cost.
  */
 static inline std::pair<APBlockId, float> get_min_cost_block_in_bin(
     FlatPlacementBinId src_bin,
@@ -321,38 +354,25 @@ static inline std::pair<APBlockId, float> get_min_cost_block_in_bin(
     const PartialPlacement& p_placement,
     const APNetlist& netlist,
     const FlatPlacementDensityManager& density_manager) {
-    // Get the min cost block and its cost.
     APBlockId min_cost_block;
     float min_cost = std::numeric_limits<float>::infinity();
     const FlatPlacementBins& bins = density_manager.flat_placement_bins();
     const FlatPlacementMassCalculator& mass_calculator = density_manager.mass_calculator();
     const std::unordered_set<APBlockId>& src_contained_blocks = bins.bin_contained_blocks(src_bin);
-    // FIXME: If these were somehow pre-sorted, this can be made much cheaper.
+    const PrimitiveVector& target_capacity = density_manager.get_bin_capacity(target_bin);
+    const vtr::Rect<double>& target_bin_region = bins.bin_region(target_bin);
     for (APBlockId blk_id : src_contained_blocks) {
-        // If this block is fixed, it has infinite cost to move.
         if (netlist.block_mobility(blk_id) == APBlockMobility::FIXED)
             continue;
         const PrimitiveVector& block_mass = mass_calculator.get_block_mass(blk_id);
-        // Is this block compatible with the target bin?
-        // If the capacity of the target, projected onto the mass, is less than
-        // the mass, then the block is not compatible.
-        // TODO: We may want to add a cost term based on how much space is
-        //       available in the bin?
-        PrimitiveVector target_capacity = density_manager.get_bin_capacity(target_bin);
-        target_capacity.project(block_mass);
-        if (target_capacity < block_mass)
+        if (!can_fit(target_capacity, block_mass))
             continue;
-        // Compute the quadratic movement (aka cost).
-        const vtr::Rect<double>& target_bin_region = bins.bin_region(target_bin);
         const vtr::Point<double>& new_block_pos = density_manager.get_block_location_in_bin(blk_id,
                                                                                             target_bin_region,
                                                                                             p_placement);
         double dx = new_block_pos.x() - p_placement.block_x_locs[blk_id];
         double dy = new_block_pos.y() - p_placement.block_y_locs[blk_id];
         float cost = (dx * dx) + (dy * dy);
-        // If this movement is the least we have seen, this is the min cost.
-        // FIXME: We could add a cost weight to the block based on things such
-        //        as timing. So critical blocks are less likely to move.
         if (cost < min_cost) {
             min_cost = cost;
             min_cost_block = blk_id;
@@ -362,55 +382,123 @@ static inline std::pair<APBlockId, float> get_min_cost_block_in_bin(
     return std::make_pair(min_cost_block, min_cost);
 }
 
-/**
- * @brief Compute the cost of moving a block from the source bin into the
- *        target bin if a compatible block can be found.
- *
- *  @param src_bin          The bin that has blocks to be moved.
- *  @param target_bin       The bin to move the blocks into.
- *  @param psi              Algorithm parameter which represents the maximum
- *                          cost this function can return. This function will
- *                          return inf if the cost is larger than psi.
- *  @param p_placement      The placement of the blocks prior to legalization.
- *  @param netlist          The APNetlist for the placement.
- *  @param density_manager  The density manager for this partial legalizer.
- */
-static inline float compute_cost(FlatPlacementBinId src_bin,
-                                 FlatPlacementBinId target_bin,
-                                 float psi,
-                                 const PartialPlacement& p_placement,
-                                 const APNetlist& netlist,
-                                 const FlatPlacementDensityManager& density_manager) {
+std::pair<APBlockId, float> FlowBasedLegalizer::get_cached_min_cost_block(
+    FlatPlacementBinId src_bin,
+    uint32_t edge_idx,
+    const PartialPlacement& p_placement) {
+    EdgeCacheEntry& entry = edge_cache_[edge_idx];
+    if (entry.epoch == edge_cache_epoch_) {
+        return std::make_pair(entry.blk_id, entry.min_cost);
+    }
+    std::pair<APBlockId, float> res = get_min_cost_block_in_bin(src_bin,
+                                                                entry.target_bin,
+                                                                p_placement,
+                                                                netlist_,
+                                                                *density_manager_);
+    entry.epoch = edge_cache_epoch_;
+    entry.util_version = 0;
+    entry.blk_id = res.first;
+    entry.min_cost = res.second;
+    return res;
+}
+
+void FlowBasedLegalizer::on_block_removed_from_bin(APBlockId removed_blk,
+                                                   FlatPlacementBinId bin_id) {
+    bump_bin_util_version(bin_id);
+    uint32_t begin = bin_edge_offsets_[bin_id];
+    uint32_t end = bin_edge_offsets_[FlatPlacementBinId(size_t(bin_id) + 1)];
+    for (uint32_t e = begin; e < end; e++) {
+        EdgeCacheEntry& entry = edge_cache_[e];
+        if (entry.epoch == edge_cache_epoch_ && entry.blk_id == removed_blk) {
+            entry.epoch = 0;
+        }
+    }
+}
+
+void FlowBasedLegalizer::on_block_inserted_into_bin(APBlockId inserted_blk,
+                                                    FlatPlacementBinId bin_id,
+                                                    bool rehashed,
+                                                    const PartialPlacement& p_placement) {
+    bump_bin_util_version(bin_id);
+    uint32_t begin = bin_edge_offsets_[bin_id];
+    uint32_t end = bin_edge_offsets_[FlatPlacementBinId(size_t(bin_id) + 1)];
+    if (rehashed) {
+        for (uint32_t e = begin; e < end; e++) {
+            edge_cache_[e].epoch = 0;
+        }
+        return;
+    }
+    if (netlist_.block_mobility(inserted_blk) == APBlockMobility::FIXED)
+        return;
+    const FlatPlacementBins& bins = density_manager_->flat_placement_bins();
+    const PrimitiveVector& block_mass = density_manager_->mass_calculator().get_block_mass(inserted_blk);
+    const double blk_x = p_placement.block_x_locs[inserted_blk];
+    const double blk_y = p_placement.block_y_locs[inserted_blk];
+    for (uint32_t e = begin; e < end; e++) {
+        EdgeCacheEntry& entry = edge_cache_[e];
+        if (entry.epoch != edge_cache_epoch_)
+            continue;
+        FlatPlacementBinId target_bin = entry.target_bin;
+        if (!can_fit(density_manager_->get_bin_capacity(target_bin), block_mass))
+            continue;
+        const vtr::Rect<double>& target_bin_region = bins.bin_region(target_bin);
+        const vtr::Point<double>& new_block_pos = density_manager_->get_block_location_in_bin(inserted_blk,
+                                                                                              target_bin_region,
+                                                                                              p_placement);
+        double dx = new_block_pos.x() - blk_x;
+        double dy = new_block_pos.y() - blk_y;
+        float cost = (dx * dx) + (dy * dy);
+        if (cost < entry.min_cost) {
+            entry.blk_id = inserted_blk;
+            entry.min_cost = cost;
+            entry.util_version = 0;
+        } else if (cost == entry.min_cost) {
+            // Exact tie depends on unordered_set iteration order; defer to scan.
+            entry.epoch = 0;
+        }
+    }
+}
+
+float FlowBasedLegalizer::compute_edge_cost(FlatPlacementBinId src_bin,
+                                            uint32_t edge_idx,
+                                            float psi,
+                                            const PartialPlacement& p_placement) {
     // If the src bin is empty, then there is nothing to move.
-    if (density_manager.flat_placement_bins().bin_contained_blocks(src_bin).size() == 0)
+    if (density_manager_->flat_placement_bins().bin_contained_blocks(src_bin).empty())
         return std::numeric_limits<float>::infinity();
     // Get the min cost block in the src bin which is compatible with the target
-    // bin.
+    // bin (cached via CSR edge cache).
     APBlockId min_cost_block;
     float min_cost;
-    std::tie(min_cost_block, min_cost) = get_min_cost_block_in_bin(src_bin,
-                                                                   target_bin,
-                                                                   p_placement,
-                                                                   netlist,
-                                                                   density_manager);
-    // If no block can be moved to the target bin, return.
-    if (std::isinf(min_cost))
+    std::tie(min_cost_block, min_cost) = get_cached_min_cost_block(src_bin,
+                                                                   edge_idx,
+                                                                   p_placement);
+    // If no block can be moved to the target bin or cost >= psi, return inf.
+    if (std::isinf(min_cost) || min_cost >= psi)
         return std::numeric_limits<float>::infinity();
-    // If the quadratic movement is larger than psi, return infinity.
-    if (min_cost >= psi)
-        return std::numeric_limits<float>::infinity();
-    // Compute the weight, which is proportional to the number of blocks of the
-    // same type as the min_cost block in the src bin.
-    // This weight tries to keep blocks of the same type together.
-    // This term can be found by taking the L1 norm of the projection of the
-    // src bin's utilization on the direction of the mass.
-    const FlatPlacementMassCalculator& mass_calculator = density_manager.mass_calculator();
-    const PrimitiveVector& min_cost_block_mass = mass_calculator.get_block_mass(min_cost_block);
-    PrimitiveVector weight_vec = density_manager.get_bin_utilization(src_bin);
-    weight_vec.project(min_cost_block_mass);
-    float weight = weight_vec.manhattan_norm();
-    // Return the overall cost which is the quadratic movement times the weight.
-    return weight * min_cost;
+    // Reuse cached weighted cost when src_bin's utilization has not changed.
+    EdgeCacheEntry& entry = edge_cache_[edge_idx];
+    uint32_t cur_util_ver = bin_util_version_[src_bin];
+    if (entry.util_version != cur_util_ver) {
+        const PrimitiveVector& min_cost_block_mass = density_manager_->mass_calculator().get_block_mass(min_cost_block);
+        float weight = projected_manhattan_norm(density_manager_->get_bin_utilization(src_bin),
+                                                min_cost_block_mass);
+        entry.weighted_cost = weight * min_cost;
+        entry.util_version = cur_util_ver;
+    }
+    return entry.weighted_cost;
+}
+
+uint32_t FlowBasedLegalizer::find_edge_idx(FlatPlacementBinId src_bin,
+                                           FlatPlacementBinId target_bin) const {
+    uint32_t begin = bin_edge_offsets_[src_bin];
+    uint32_t end = bin_edge_offsets_[FlatPlacementBinId(size_t(src_bin) + 1)];
+    for (uint32_t e = begin; e < end; e++) {
+        if (edge_cache_[e].target_bin == target_bin)
+            return e;
+    }
+    VTR_ASSERT_DEBUG(false);
+    return end;
 }
 
 std::vector<std::vector<FlatPlacementBinId>> FlowBasedLegalizer::get_paths(
@@ -418,53 +506,56 @@ std::vector<std::vector<FlatPlacementBinId>> FlowBasedLegalizer::get_paths(
     const PartialPlacement& p_placement,
     float psi) {
     VTR_LOGV(log_verbosity_ >= 20, "\tGetting paths...\n");
-    const FlatPlacementBins& flat_placement_bins = density_manager_->flat_placement_bins();
-    size_t num_bins = flat_placement_bins.bins().size();
-    // Create a visited vector.
-    vtr::vector_map<FlatPlacementBinId, bool> bin_visited(num_bins, false);
-    bin_visited[src_bin_id] = true;
-    // Create a cost array. The cost of a path is equal to the cost of its tail
-    // bin.
-    vtr::vector_map<FlatPlacementBinId, float> bin_cost(num_bins, 0.f);
-    // Create a starting path.
-    std::vector<FlatPlacementBinId> starting_path;
-    starting_path.push_back(src_bin_id);
-    // Create a FIFO queue.
-    std::queue<std::vector<FlatPlacementBinId>> queue;
-    queue.push(std::move(starting_path));
-    // Create the resulting vector of paths.
-    // TODO: Can we store this more efficiently as a tree?
-    std::vector<std::vector<FlatPlacementBinId>> paths;
+    // Advance the generation stamp for O(1) visited resets.
+    if (++bfs_cur_gen_ == 0) {
+        std::fill(bfs_visited_gen_.begin(), bfs_visited_gen_.end(), 0);
+        bfs_cur_gen_ = 1;
+    }
+    const uint32_t cur_gen = bfs_cur_gen_;
+    bfs_visited_gen_[src_bin_id] = cur_gen;
+    bfs_parent_bin_[src_bin_id] = FlatPlacementBinId::INVALID();
+    bfs_bin_cost_[src_bin_id] = 0.f;
+
+    // Reset reusable flat FIFO queue and accepted path tail list.
+    bfs_queue_.clear();
+    bfs_queue_.push_back(src_bin_id);
+    size_t q_head = 0;
+    bfs_path_tails_.clear();
+
     // Perform the BFS to search for direct paths to flow the starting bin's
     // supply of primitives until it has found sufficient demand.
     PrimitiveVector demand;
     const PrimitiveVector& starting_bin_supply = get_bin_supply(src_bin_id);
-    while (!queue.empty() && demand < starting_bin_supply) {
+    const FlatPlacementBins& bins = density_manager_->flat_placement_bins();
+    while (q_head < bfs_queue_.size() && demand < starting_bin_supply) {
         // Pop the current bin off the queue.
-        std::vector<FlatPlacementBinId>& p = queue.front();
-        FlatPlacementBinId tail_bin_id = p.back();
-        // Look over its neighbors
-        for (FlatPlacementBinId neighbor_bin_id : bin_neighbors_[tail_bin_id]) {
+        FlatPlacementBinId tail_bin_id = bfs_queue_[q_head++];
+        // Empty bins have no outgoing blocks to flow.
+        if (bins.bin_contained_blocks(tail_bin_id).empty())
+            continue;
+        const float tail_cost = bfs_bin_cost_[tail_bin_id];
+        uint32_t edge_begin = bin_edge_offsets_[tail_bin_id];
+        uint32_t edge_end = bin_edge_offsets_[FlatPlacementBinId(size_t(tail_bin_id) + 1)];
+        // Look over its neighbors in contiguous CSR order.
+        for (uint32_t edge_idx = edge_begin; edge_idx < edge_end; edge_idx++) {
+            FlatPlacementBinId neighbor_bin_id = edge_cache_[edge_idx].target_bin;
             // If this bin has already been visited, skip it.
-            if (bin_visited[neighbor_bin_id])
+            if (bfs_visited_gen_[neighbor_bin_id] == cur_gen)
                 continue;
             // Compute the cost of moving a block from the tail bin to its
             // neighbor.
-            float cost = compute_cost(tail_bin_id,
-                                      neighbor_bin_id,
-                                      psi,
-                                      p_placement,
-                                      netlist_,
-                                      *density_manager_);
+            float cost = compute_edge_cost(tail_bin_id,
+                                           edge_idx,
+                                           psi,
+                                           p_placement);
             // If the cost is infinite, then the path cannot be made to this
             // neighbor bin.
             if (std::isinf(cost))
                 continue;
             // Else, a path can be made.
-            std::vector<FlatPlacementBinId> p_copy(p);
-            bin_cost[neighbor_bin_id] = bin_cost[tail_bin_id] + cost;
-            p_copy.push_back(neighbor_bin_id);
-            bin_visited[neighbor_bin_id] = true;
+            bfs_bin_cost_[neighbor_bin_id] = tail_cost + cost;
+            bfs_parent_bin_[neighbor_bin_id] = tail_bin_id;
+            bfs_visited_gen_[neighbor_bin_id] = cur_gen;
             // Project the demand of the neighbor onto the starting supply to
             // get how much of the supply this bin can support. If this
             // projection is non-zero, this means that we can move blocks into
@@ -478,23 +569,26 @@ std::vector<std::vector<FlatPlacementBinId>> FlowBasedLegalizer::get_paths(
             //       investigated further...
             // FIXME: Perhaps we do not check if it is empty, but check if the
             //        demand is sufficiently large...
-            PrimitiveVector neighbor_demand = get_bin_demand(neighbor_bin_id);
-            neighbor_demand.project(starting_bin_supply);
-            VTR_ASSERT_DEBUG(neighbor_demand.is_non_negative());
-            // if (bins_[neighbor_bin_id].contained_blocks.size() == 0) {
-            if (neighbor_demand.is_non_zero()) {
-                // Add this to the resulting paths.
-                paths.push_back(std::move(p_copy));
-                // Accumulate the demand.
-                demand += neighbor_demand;
+            const PrimitiveVector& raw_neighbor_demand = get_bin_demand(neighbor_bin_id);
+            bool has_projected_demand = false;
+            for (PrimitiveVectorDim dim : raw_neighbor_demand.dims()) {
+                if (starting_bin_supply.get_dim_val(dim) != 0.0f) {
+                    float val = raw_neighbor_demand.get_dim_val(dim);
+                    VTR_ASSERT_DEBUG(val >= 0.0f);
+                    if (val != 0.0f) {
+                        has_projected_demand = true;
+                        demand.add_val_to_dim(val, dim);
+                    }
+                }
+            }
+            if (has_projected_demand) {
+                // Record this terminal bin for path reconstruction.
+                bfs_path_tails_.push_back(neighbor_bin_id);
             } else {
-                // Add this path to the queue.
-                queue.push(std::move(p_copy));
+                // Continue exploring through this bin.
+                bfs_queue_.push_back(neighbor_bin_id);
             }
         }
-        // Pop the path from the queue. This pop is delayed to prevent copying
-        // the path unnecessarily. This is allowed since this is a FIFO queue.
-        queue.pop();
     }
 
     // Helpful debug messages.
@@ -503,10 +597,22 @@ std::vector<std::vector<FlatPlacementBinId>> FlowBasedLegalizer::get_paths(
     VTR_LOGV(log_verbosity_ >= 20, "\t\tDemand of all paths from source: %.2f\n",
              starting_bin_supply.manhattan_norm());
 
-    // Sort the paths in increasing order of cost.
-    std::sort(paths.begin(), paths.end(), [&](const std::vector<FlatPlacementBinId>& a, const std::vector<FlatPlacementBinId>& b) {
-        return bin_cost[a.back()] < bin_cost[b.back()];
+    // Sort accepted path tails in increasing order of path cost.
+    std::sort(bfs_path_tails_.begin(), bfs_path_tails_.end(), [&](FlatPlacementBinId a, FlatPlacementBinId b) {
+        return bfs_bin_cost_[a] < bfs_bin_cost_[b];
     });
+
+    // Reconstruct only the accepted paths by walking parent pointers.
+    std::vector<std::vector<FlatPlacementBinId>> paths;
+    paths.reserve(bfs_path_tails_.size());
+    for (FlatPlacementBinId tail_bin_id : bfs_path_tails_) {
+        std::vector<FlatPlacementBinId> path;
+        for (FlatPlacementBinId cur = tail_bin_id; cur.is_valid(); cur = bfs_parent_bin_[cur]) {
+            path.push_back(cur);
+        }
+        std::reverse(path.begin(), path.end());
+        paths.push_back(std::move(path));
+    }
 
     return paths;
 }
@@ -516,48 +622,40 @@ void FlowBasedLegalizer::flow_blocks_along_path(const std::vector<FlatPlacementB
                                                 float psi) {
     // Get the root bin of the path.
     VTR_ASSERT(!path.empty());
-    FlatPlacementBinId src_bin_id = path[0];
-    // Create a stack and put the src bin on top.
-    std::stack<FlatPlacementBinId> s;
-    s.push(src_bin_id);
-    // Insert the bins in the path into the stack in reverse order (so the last
-    // bin in the path is on top of the stack).
     size_t path_size = path.size();
+    // Verify that every edge along the path still has non-infinite cost.
+    // According to the paper, this check is needed since a previous flow on
+    // another path may have made this path not necessary anymore.
     for (size_t path_idx = 1; path_idx < path_size; path_idx++) {
+        FlatPlacementBinId src_bin_id = path[path_idx - 1];
         FlatPlacementBinId sink_bin_id = path[path_idx];
-        // Check that the cost of moving a block from the source bin to the sink
-        // bin is non-infinite. According to the paper, this check is needed
-        // since a previous flow on another path may have made this path not
-        // necessary anymore.
-        float cost = compute_cost(src_bin_id, sink_bin_id, psi,
-                                  p_placement, netlist_, *density_manager_);
+        uint32_t edge_idx = find_edge_idx(src_bin_id, sink_bin_id);
+        float cost = compute_edge_cost(src_bin_id, edge_idx, psi, p_placement);
         if (std::isinf(cost))
             return;
-        src_bin_id = sink_bin_id;
-        s.push(sink_bin_id);
     }
     // Congo line the blocks along the path, starting from the tail and moving
     // forward.
-    FlatPlacementBinId sink_bin_id = s.top();
-    s.pop();
-    while (!s.empty()) {
-        src_bin_id = s.top();
-        s.pop();
+    for (size_t path_idx = path_size - 1; path_idx > 0; path_idx--) {
+        FlatPlacementBinId src_bin_id = path[path_idx - 1];
+        FlatPlacementBinId sink_bin_id = path[path_idx];
+        uint32_t edge_idx = find_edge_idx(src_bin_id, sink_bin_id);
         // Minor change to the algorithm proposed by Darav et al., find the
         // closest point in src to sink and move it to sink (instead of sorting
         // the whole list which is wasteful).
         // TODO: Verify this. This is not the same as what was in the original
         //       algorithm.
-        std::pair<APBlockId, float> p = get_min_cost_block_in_bin(src_bin_id,
-                                                                  sink_bin_id,
-                                                                  p_placement,
-                                                                  netlist_,
-                                                                  *density_manager_);
+        std::pair<APBlockId, float> p = get_cached_min_cost_block(src_bin_id,
+                                                                  edge_idx,
+                                                                  p_placement);
         // Move the block from the src bin to the sink bin.
         density_manager_->remove_block_from_bin(p.first, src_bin_id);
-        density_manager_->insert_block_into_bin(p.first, sink_bin_id);
+        on_block_removed_from_bin(p.first, src_bin_id);
 
-        sink_bin_id = src_bin_id;
+        size_t prev_buckets = density_manager_->flat_placement_bins().bin_contained_blocks(sink_bin_id).bucket_count();
+        density_manager_->insert_block_into_bin(p.first, sink_bin_id);
+        bool rehashed = density_manager_->flat_placement_bins().bin_contained_blocks(sink_bin_id).bucket_count() != prev_buckets;
+        on_block_inserted_into_bin(p.first, sink_bin_id, rehashed, p_placement);
     }
 }
 
@@ -602,6 +700,13 @@ void FlowBasedLegalizer::legalize(PartialPlacement& p_placement) {
 
     // Import the partial placement into bins.
     density_manager_->import_placement_into_bins(p_placement);
+    // Invalidate the edge min-cost cache for the new placement in O(1).
+    if (++edge_cache_epoch_ == 0) {
+        for (EdgeCacheEntry& entry : edge_cache_) {
+            entry.epoch = 0;
+        }
+        edge_cache_epoch_ = 1;
+    }
     // Verify that the placement was imported correctly.
     VTR_ASSERT_SAFE(density_manager_->verify());
 
