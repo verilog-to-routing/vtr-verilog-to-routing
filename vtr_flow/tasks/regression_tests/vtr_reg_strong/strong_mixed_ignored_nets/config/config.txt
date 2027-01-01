@@ -1,0 +1,45 @@
+##############################################
+# Configuration file for running experiments
+##############################################
+
+# Nets which connect both ignored pins (here: clock pins with ideal clocks) and
+# routed pins. Only the connections to the ignored pins are left unrouted.
+#  - clk_as_data: the clock also drives a LUT input and an output pad.
+#  - const_to_clk: a constant net drives a clock pin, a LUT input and an output
+#    pad. It is routed with --constant_net_method route, and left unrouted as a
+#    whole with --constant_net_method global.
+#  - clk_as_data_consts: 20 clocks which also drive LUTs with constant inputs. With
+#    --constant_net_method global, flat routing may route a clock through a pin
+#    which a constant net uses, so the clock can lose its only routed cluster pin
+#    when the clustered netlist is rebuilt.
+# num_routed_nets counts the mixed net only if it is routed.
+
+# Path to directory of circuits to use
+circuits_dir=benchmarks/microbenchmarks
+
+# Path to directory of architectures to use
+archs_dir=arch/timing
+
+# Add circuits to list to sweep
+circuit_list_add=clk_as_data.blif
+circuit_list_add=const_to_clk.blif
+circuit_list_add=clk_as_data_consts.blif
+
+# Add architectures to list to sweep
+arch_list_add=k6_frac_N10_frac_chain_mem32K_40nm.xml
+
+# Parse info and how to parse
+parse_file=vpr_fixed_clock_modeling.txt
+
+# How to parse QoR info
+qor_parse_file=qor_standard.txt
+
+# Pass requirements
+pass_requirements_file=pass_requirements_fixed_clock_modeling.txt
+
+# Script parameters
+script_params_common=-starting_stage vpr -track_memory_usage --pack --place --route --analysis --route_chan_width 60 --clock_modeling ideal
+script_params_list_add=--constant_net_method route
+script_params_list_add=--constant_net_method route --flat_routing on
+script_params_list_add=--constant_net_method global
+script_params_list_add=--constant_net_method global --flat_routing on

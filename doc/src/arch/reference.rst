@@ -1169,6 +1169,7 @@ The following tags are common to all ``<tile>`` tags:
             Describes if this input pin is a global signal that is not a clock.
             Very useful for signals such as FPGA-wide asynchronous resets.
             These signals have their own dedicated routing channels and so should not use the general interconnect fabric on the FPGA.
+            Connections to this pin are not routed and have no routing delay. If a net also drives other pins, its connections to those pins are routed.
 
 
     .. arch:tag:: <output name="string" num_pins="int" equivalent="{none|full|instance}"/>
@@ -1687,6 +1688,7 @@ The following tags are common to all <pb_type> tags:
         Describes if this input pin is a global signal that is not a clock.
         Very useful for signals such as FPGA-wide asynchronous resets.
         These signals have their own dedicated routing channels and so should not use the general interconnect fabric on the FPGA.
+        Connections to this pin are not routed and have no routing delay. If a net also drives other pins, its connections to those pins are routed.
 
 
 .. arch:tag:: <output name="string" num_pins="int" equivalent="{none|full|instance}"/>

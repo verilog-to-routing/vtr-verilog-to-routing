@@ -662,7 +662,7 @@ static bool is_connected_to_clock_pin(const RoutingNetlist& net_list,
         } else {
             const ClusteredNetlist& clb_nlist = g_vpr_ctx.clustering().clb_nlist;
             ClusterPinId clb_pin = net_list.cluster_pin(pin_id);
-            sink_atom_pins = find_clb_pin_sink_atom_pins(clb_nlist.pin_block(clb_pin), clb_nlist.pin_logical_index(clb_pin));
+            sink_atom_pins = find_clb_pin_sink_atom_pins(clb_nlist, clb_nlist.pin_block(clb_pin), clb_nlist.pin_logical_index(clb_pin));
         }
 
         for (AtomPinId atom_pin : sink_atom_pins) {

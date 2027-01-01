@@ -91,6 +91,14 @@ static void sync_clustered_and_atom_netlists(ClusteredNetlist& clb_nlist,
                                              AtomLookup& atom_lookup);
 
 /**
+ * @brief Sets the ignored and global flags of the atom nets and their sink pins from those of
+ *        the clustered netlist.
+ */
+static void load_atom_ignored_and_global_flags(const ClusteredNetlist& clb_nlist,
+                                               AtomNetlist& atom_netlist,
+                                               const AtomLookup& atom_lookup);
+
+/**
  * @brief This function updates the nets list and the connections between
  *        that list and the complex block
  *
@@ -303,22 +311,41 @@ static void sync_clustered_and_atom_netlists(ClusteredNetlist& clb_nlist,
         atom_lookup.add_atom_clb_net(net_id, clb_net_id);
     }
 
-    // Mark ignored and global atom nets
-    // We have to make set the following variables after the mapping between cluster nets and atom nets
-    // is created
+    // Load mapping between atom pins and pb_graph_pins
+    load_atom_pin_mapping(clb_nlist);
+
+    // Mark ignored and global atom nets and sink pins. This needs the mappings above.
+    load_atom_ignored_and_global_flags(clb_nlist, atom_netlist, atom_lookup);
+}
+
+static void load_atom_ignored_and_global_flags(const ClusteredNetlist& clb_nlist,
+                                               AtomNetlist& atom_netlist,
+                                               const AtomLookup& atom_lookup) {
+    // Clearing the ignored flag of a net also clears those of its sinks
+    for (AtomNetId atom_net : atom_netlist.nets()) {
+        atom_netlist.set_net_is_ignored(atom_net, false);
+        atom_netlist.set_net_is_global(atom_net, false);
+    }
+
     for (ClusterNetId clb_net : clb_nlist.nets()) {
         AtomNetId atom_net = atom_lookup.atom_net(clb_net);
         VTR_ASSERT(atom_net != AtomNetId::INVALID());
-        if (clb_nlist.net_is_global(clb_net)) {
-            atom_netlist.set_net_is_global(atom_net, true);
-        }
+
+        atom_netlist.set_net_is_global(atom_net, clb_nlist.net_is_global(clb_net));
         if (clb_nlist.net_is_ignored(clb_net)) {
             atom_netlist.set_net_is_ignored(atom_net, true);
+            continue;
+        }
+
+        for (ClusterPinId clb_pin : clb_nlist.net_sinks(clb_net)) {
+            if (!clb_nlist.pin_is_ignored(clb_pin)) {
+                continue;
+            }
+            for (AtomPinId atom_pin : find_clb_pin_sink_atom_pins(clb_nlist, clb_nlist.pin_block(clb_pin), clb_nlist.pin_logical_index(clb_pin))) {
+                atom_netlist.set_pin_is_ignored(atom_pin, true);
+            }
         }
     }
-
-    // Load mapping between atom pins and pb_graph_pins
-    load_atom_pin_mapping(clb_nlist);
 }
 
 static void process_complex_block(pugi::xml_node clb_block,
@@ -1033,7 +1060,7 @@ static void load_external_nets_and_cb(ClusteredNetlist& clb_nlist,
     VTR_ASSERT(static_cast<int>(clb_nlist.nets().size()) == num_unique_net_names);
 
     // Mark the ignored and the global nets from the flags of their sink pins
-    int num_mixed_global_nets = 0;
+    int num_mixed_nets = 0;
     for (ClusterNetId net_id : clb_nlist.nets()) {
         bool has_ignored_sink = false;
         bool has_routed_sink = false;
@@ -1053,28 +1080,27 @@ static void load_external_nets_and_cb(ClusteredNetlist& clb_nlist,
             }
         }
 
-        if (has_ignored_sink) {
+        // A net is ignored if and only if all its sinks are ignored
+        bool is_ignored_net = has_ignored_sink && !has_routed_sink;
+        if (is_ignored_net) {
             clb_nlist.set_net_is_ignored(net_id, true);
         }
-        // An ignored pin is a global pin, so a net which reaches one is global
-        clb_nlist.set_net_is_global(net_id, has_ignored_sink || has_routed_global_sink);
+        // A net which reaches a global pin is global. An ignored pin is a global pin, but the
+        // ignored sinks of a net which is routed do not count.
+        clb_nlist.set_net_is_global(net_id, is_ignored_net || has_routed_global_sink);
 
         if (has_ignored_sink && has_routed_sink) {
-            ++num_mixed_global_nets;
-            // The net reaches an ignored (global) pin, so the whole net is
-            // treated as global and left unrouted; its routable sinks get
-            // ideal (zero) delay instead of a routed connection.
-            VTR_LOGV_WARN(verbosity > 2,
-                          "Net '%s' connects both routed pins and ignored (global) pins; it will be treated as global and left unrouted, with ideal delay on its routable sinks.\n",
-                          clb_nlist.net_name(net_id).c_str());
+            ++num_mixed_nets;
+            VTR_LOGV(verbosity > 2,
+                     "Net '%s' connects both routed pins and ignored pins; its connections to ignored pins are left unrouted with ideal delay\n",
+                     clb_nlist.net_name(net_id).c_str());
         }
     }
 
-    VTR_LOGV_WARN(num_mixed_global_nets > 0,
-                  "Found %d net(s) mixing routed and ignored pins; these are left unrouted with ideal delay. "
-                  "This is expected for clock nets under --clock_modeling ideal; use --clock_modeling route or dedicated_network to route them.%s\n",
-                  num_mixed_global_nets,
-                  verbosity > 2 ? "" : " (run with --pack_verbosity 3 to list the nets)");
+    VTR_LOGV(num_mixed_nets > 0,
+             "%d net(s) connect both routed pins and ignored pins; their connections to ignored pins are left unrouted with ideal delay%s\n",
+             num_mixed_nets,
+             verbosity > 2 ? "" : " (run with --pack_verbosity 3 to list the nets)");
 }
 
 static void mark_constant_generators(const ClusteredNetlist& clb_nlist, int verbosity) {

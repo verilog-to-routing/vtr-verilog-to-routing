@@ -1,0 +1,187 @@
+.model clk_as_data_consts
+.inputs clk0 a0 b0 clk1 a1 b1 clk2 a2 b2 clk3 a3 b3 clk4 a4 b4 clk5 a5 b5 clk6 a6 b6 clk7 a7 b7 clk8 a8 b8 clk9 a9 b9 clk10 a10 b10 clk11 a11 b11 clk12 a12 b12 clk13 a13 b13 clk14 a14 b14 clk15 a15 b15 clk16 a16 b16 clk17 a17 b17 clk18 a18 b18 clk19 a19 b19
+.outputs q0 y0 q1 y1 q2 y2 q3 y3 q4 y4 q5 y5 q6 y6 q7 y7 q8 y8 q9 y9 q10 y10 q11 y11 q12 y12 q13 y13 q14 y14 q15 y15 q16 y16 q17 y17 q18 y18 q19 y19
+.names gnd
+.names vcc
+1
+.names clk0 gnd vcc a0 b0 y0
+10111 1
+11001 1
+00110 1
+.names a0 gnd vcc b0 d0
+1011 1
+0110 1
+1101 1
+.latch d0 q0 re clk0 0
+.names clk1 gnd vcc a1 b1 y1
+10111 1
+11001 1
+00110 1
+.names a1 gnd vcc b1 d1
+1011 1
+0110 1
+1101 1
+.latch d1 q1 re clk1 0
+.names clk2 gnd vcc a2 b2 y2
+10111 1
+11001 1
+00110 1
+.names a2 gnd vcc b2 d2
+1011 1
+0110 1
+1101 1
+.latch d2 q2 re clk2 0
+.names clk3 gnd vcc a3 b3 y3
+10111 1
+11001 1
+00110 1
+.names a3 gnd vcc b3 d3
+1011 1
+0110 1
+1101 1
+.latch d3 q3 re clk3 0
+.names clk4 gnd vcc a4 b4 y4
+10111 1
+11001 1
+00110 1
+.names a4 gnd vcc b4 d4
+1011 1
+0110 1
+1101 1
+.latch d4 q4 re clk4 0
+.names clk5 gnd vcc a5 b5 y5
+10111 1
+11001 1
+00110 1
+.names a5 gnd vcc b5 d5
+1011 1
+0110 1
+1101 1
+.latch d5 q5 re clk5 0
+.names clk6 gnd vcc a6 b6 y6
+10111 1
+11001 1
+00110 1
+.names a6 gnd vcc b6 d6
+1011 1
+0110 1
+1101 1
+.latch d6 q6 re clk6 0
+.names clk7 gnd vcc a7 b7 y7
+10111 1
+11001 1
+00110 1
+.names a7 gnd vcc b7 d7
+1011 1
+0110 1
+1101 1
+.latch d7 q7 re clk7 0
+.names clk8 gnd vcc a8 b8 y8
+10111 1
+11001 1
+00110 1
+.names a8 gnd vcc b8 d8
+1011 1
+0110 1
+1101 1
+.latch d8 q8 re clk8 0
+.names clk9 gnd vcc a9 b9 y9
+10111 1
+11001 1
+00110 1
+.names a9 gnd vcc b9 d9
+1011 1
+0110 1
+1101 1
+.latch d9 q9 re clk9 0
+.names clk10 gnd vcc a10 b10 y10
+10111 1
+11001 1
+00110 1
+.names a10 gnd vcc b10 d10
+1011 1
+0110 1
+1101 1
+.latch d10 q10 re clk10 0
+.names clk11 gnd vcc a11 b11 y11
+10111 1
+11001 1
+00110 1
+.names a11 gnd vcc b11 d11
+1011 1
+0110 1
+1101 1
+.latch d11 q11 re clk11 0
+.names clk12 gnd vcc a12 b12 y12
+10111 1
+11001 1
+00110 1
+.names a12 gnd vcc b12 d12
+1011 1
+0110 1
+1101 1
+.latch d12 q12 re clk12 0
+.names clk13 gnd vcc a13 b13 y13
+10111 1
+11001 1
+00110 1
+.names a13 gnd vcc b13 d13
+1011 1
+0110 1
+1101 1
+.latch d13 q13 re clk13 0
+.names clk14 gnd vcc a14 b14 y14
+10111 1
+11001 1
+00110 1
+.names a14 gnd vcc b14 d14
+1011 1
+0110 1
+1101 1
+.latch d14 q14 re clk14 0
+.names clk15 gnd vcc a15 b15 y15
+10111 1
+11001 1
+00110 1
+.names a15 gnd vcc b15 d15
+1011 1
+0110 1
+1101 1
+.latch d15 q15 re clk15 0
+.names clk16 gnd vcc a16 b16 y16
+10111 1
+11001 1
+00110 1
+.names a16 gnd vcc b16 d16
+1011 1
+0110 1
+1101 1
+.latch d16 q16 re clk16 0
+.names clk17 gnd vcc a17 b17 y17
+10111 1
+11001 1
+00110 1
+.names a17 gnd vcc b17 d17
+1011 1
+0110 1
+1101 1
+.latch d17 q17 re clk17 0
+.names clk18 gnd vcc a18 b18 y18
+10111 1
+11001 1
+00110 1
+.names a18 gnd vcc b18 d18
+1011 1
+0110 1
+1101 1
+.latch d18 q18 re clk18 0
+.names clk19 gnd vcc a19 b19 y19
+10111 1
+11001 1
+00110 1
+.names a19 gnd vcc b19 d19
+1011 1
+0110 1
+1101 1
+.latch d19 q19 re clk19 0
+.end

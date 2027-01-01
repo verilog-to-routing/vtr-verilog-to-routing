@@ -1970,7 +1970,8 @@ static void add_general_options(argparse::ArgumentParser& parser, t_options& arg
             "Specifies how constant nets (i.e. those driven by a constant\n"
             "generator such as vcc/gnd) are handled:\n"
             " * global: Treat constant nets as ignored (not routed)\n"
-            " * route : Treat constant nets as normal nets (routed)\n"
+            " * route : Treat constant nets as normal nets (routed); only their\n"
+            "           connections to ignored pins are left unrouted\n"
             "Nets which are only inferred to be constant (e.g. the output\n"
             "of a primitive whose inputs are all constant) are always routed.\n")
         .default_value("global")
@@ -1980,7 +1981,8 @@ static void add_general_options(argparse::ArgumentParser& parser, t_options& arg
         .help(
             "Specifies how clock nets are handled\n"
             " * ideal: Treat clock pins as ideal\n"
-            "          (i.e. no routing delays on clocks)\n"
+            "          (i.e. no routing delays on clocks). Connections of\n"
+            "          clock nets to data pins are routed\n"
             " * route: Treat the clock pins as normal nets\n"
             "          (i.e. routed using inter-block routing)\n"
             " * dedicated_network : Build a dedicated clock network based on the\n"

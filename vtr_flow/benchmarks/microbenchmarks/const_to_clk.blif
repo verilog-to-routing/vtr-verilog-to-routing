@@ -1,0 +1,111 @@
+.model const_to_clk
+.inputs clk din en a
+.outputs qlast qc y c_out
+.names din en d0
+10 1
+01 1
+.latch d0 q0 re clk 0
+.names q0 en d1
+10 1
+01 1
+.latch d1 q1 re clk 0
+.names q1 en d2
+10 1
+01 1
+.latch d2 q2 re clk 0
+.names q2 en d3
+10 1
+01 1
+.latch d3 q3 re clk 0
+.names q3 en d4
+10 1
+01 1
+.latch d4 q4 re clk 0
+.names q4 en d5
+10 1
+01 1
+.latch d5 q5 re clk 0
+.names q5 en d6
+10 1
+01 1
+.latch d6 q6 re clk 0
+.names q6 en d7
+10 1
+01 1
+.latch d7 q7 re clk 0
+.names q7 en d8
+10 1
+01 1
+.latch d8 q8 re clk 0
+.names q8 en d9
+10 1
+01 1
+.latch d9 q9 re clk 0
+.names q9 en d10
+10 1
+01 1
+.latch d10 q10 re clk 0
+.names q10 en d11
+10 1
+01 1
+.latch d11 q11 re clk 0
+.names q11 en d12
+10 1
+01 1
+.latch d12 q12 re clk 0
+.names q12 en d13
+10 1
+01 1
+.latch d13 q13 re clk 0
+.names q13 en d14
+10 1
+01 1
+.latch d14 q14 re clk 0
+.names q14 en d15
+10 1
+01 1
+.latch d15 q15 re clk 0
+.names q15 en d16
+10 1
+01 1
+.latch d16 q16 re clk 0
+.names q16 en d17
+10 1
+01 1
+.latch d17 q17 re clk 0
+.names q17 en d18
+10 1
+01 1
+.latch d18 q18 re clk 0
+.names q18 en d19
+10 1
+01 1
+.latch d19 q19 re clk 0
+.names q19 en d20
+10 1
+01 1
+.latch d20 q20 re clk 0
+.names q20 en d21
+10 1
+01 1
+.latch d21 q21 re clk 0
+.names q21 en d22
+10 1
+01 1
+.latch d22 q22 re clk 0
+.names q22 en d23
+10 1
+01 1
+.latch d23 q23 re clk 0
+.names q23 qlast
+1 1
+.names cnet
+1
+.names a q2 dc
+11 1
+.latch dc qc re cnet 0
+.names cnet a q5 y
+111 1
+.names cnet c_out
+1 1
+.end

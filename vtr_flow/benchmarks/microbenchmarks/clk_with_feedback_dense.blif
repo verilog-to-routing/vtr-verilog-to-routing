@@ -1,0 +1,164 @@
+.model clk_with_feedback_dense
+.inputs mclk en a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19
+.outputs q0 q1 q2 q3 q4 q5 q6 q7 q8 q9 q10 q11 q12 q13 q14 q15 q16 q17 q18 q19
+.names t0 t1 t2 t3 t4 td0
+11110 1
+00001 1
+10101 1
+.latch td0 t0 re mclk 0
+.names a0 a5 d0
+11 1
+.latch d0 q0 re t0 0
+.names t1 td0 t2 t3 t4 td1
+11110 1
+00001 1
+10101 1
+.latch td1 t1 re mclk 0
+.names a1 a6 d1
+11 1
+.latch d1 q1 re t1 0
+.names t2 td1 td0 t3 t4 td2
+11110 1
+00001 1
+10101 1
+.latch td2 t2 re mclk 0
+.names a2 a7 d2
+11 1
+.latch d2 q2 re t2 0
+.names t3 td2 td1 t4 t5 td3
+11110 1
+00001 1
+10101 1
+.latch td3 t3 re mclk 0
+.names a3 a8 d3
+11 1
+.latch d3 q3 re t3 0
+.names t4 td3 td2 t5 t6 td4
+11110 1
+00001 1
+10101 1
+.latch td4 t4 re mclk 0
+.names a4 a9 d4
+11 1
+.latch d4 q4 re t4 0
+.names t5 td4 td3 t6 t7 td5
+11110 1
+00001 1
+10101 1
+.latch td5 t5 re mclk 0
+.names a5 a10 d5
+11 1
+.latch d5 q5 re t5 0
+.names t6 td5 td4 t7 t8 td6
+11110 1
+00001 1
+10101 1
+.latch td6 t6 re mclk 0
+.names a6 a11 d6
+11 1
+.latch d6 q6 re t6 0
+.names t7 td6 td5 t8 t9 td7
+11110 1
+00001 1
+10101 1
+.latch td7 t7 re mclk 0
+.names a7 a12 d7
+11 1
+.latch d7 q7 re t7 0
+.names t8 td7 td6 t9 t0 td8
+11110 1
+00001 1
+10101 1
+.latch td8 t8 re mclk 0
+.names a8 a13 d8
+11 1
+.latch d8 q8 re t8 0
+.names t9 td8 td7 t0 t1 td9
+11110 1
+00001 1
+10101 1
+.latch td9 t9 re mclk 0
+.names a9 a14 d9
+11 1
+.latch d9 q9 re t9 0
+.names t10 t11 t12 t13 t14 td10
+11110 1
+00001 1
+10101 1
+.latch td10 t10 re mclk 0
+.names a10 a15 d10
+11 1
+.latch d10 q10 re t10 0
+.names t11 td10 t12 t13 t14 td11
+11110 1
+00001 1
+10101 1
+.latch td11 t11 re mclk 0
+.names a11 a16 d11
+11 1
+.latch d11 q11 re t11 0
+.names t12 td11 td10 t13 t14 td12
+11110 1
+00001 1
+10101 1
+.latch td12 t12 re mclk 0
+.names a12 a17 d12
+11 1
+.latch d12 q12 re t12 0
+.names t13 td12 td11 t14 t15 td13
+11110 1
+00001 1
+10101 1
+.latch td13 t13 re mclk 0
+.names a13 a18 d13
+11 1
+.latch d13 q13 re t13 0
+.names t14 td13 td12 t15 t16 td14
+11110 1
+00001 1
+10101 1
+.latch td14 t14 re mclk 0
+.names a14 a19 d14
+11 1
+.latch d14 q14 re t14 0
+.names t15 td14 td13 t16 t17 td15
+11110 1
+00001 1
+10101 1
+.latch td15 t15 re mclk 0
+.names a15 a0 d15
+11 1
+.latch d15 q15 re t15 0
+.names t16 td15 td14 t17 t18 td16
+11110 1
+00001 1
+10101 1
+.latch td16 t16 re mclk 0
+.names a16 a1 d16
+11 1
+.latch d16 q16 re t16 0
+.names t17 td16 td15 t18 t19 td17
+11110 1
+00001 1
+10101 1
+.latch td17 t17 re mclk 0
+.names a17 a2 d17
+11 1
+.latch d17 q17 re t17 0
+.names t18 td17 td16 t19 t10 td18
+11110 1
+00001 1
+10101 1
+.latch td18 t18 re mclk 0
+.names a18 a3 d18
+11 1
+.latch d18 q18 re t18 0
+.names t19 td18 td17 t10 t11 td19
+11110 1
+00001 1
+10101 1
+.latch td19 t19 re mclk 0
+.names a19 a4 d19
+11 1
+.latch d19 q19 re t19 0
+.end

@@ -85,10 +85,10 @@ std::string rr_node_arch_name(RRNodeId inode, bool is_flat);
 std::vector<AtomPinId> find_clb_pin_connected_atom_pins(ClusterBlockId clb, int logical_pin);
 
 //Find the atom pin driving to the specified top-level CLB pin
-AtomPinId find_clb_pin_driver_atom_pin(ClusterBlockId clb, int logical_pin);
+AtomPinId find_clb_pin_driver_atom_pin(const ClusteredNetlist& clb_nlist, ClusterBlockId clb, int logical_pin);
 
 //Find the atom pins driven by the specified top-level CLB pin
-std::vector<AtomPinId> find_clb_pin_sink_atom_pins(ClusterBlockId clb, int logical_pin);
+std::vector<AtomPinId> find_clb_pin_sink_atom_pins(const ClusteredNetlist& clb_nlist, ClusterBlockId clb, int logical_pin);
 
 std::tuple<ClusterNetId, int, int> find_pb_route_clb_input_net_pin(ClusterBlockId clb, int sink_pb_route_id);
 

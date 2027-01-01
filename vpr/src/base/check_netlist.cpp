@@ -29,8 +29,6 @@
 
 /**************** Subroutines local to this module **************************/
 
-static int check_connections_to_global_clb_pins(ClusterNetId net_id, int verbosity, bool is_flat);
-
 static int check_for_duplicated_names();
 
 /**
@@ -89,11 +87,11 @@ void check_netlist(int verbosity, const t_arch& arch) {
 
     // Return internal netlist verification first.
     cluster_ctx.clb_nlist.verify();
+    g_vpr_ctx.atom().netlist().verify();
 
     net_hash_table = alloc_hash_table();
 
     /* Check that nets fanout and have a driver. */
-    int global_to_non_global_connection_count = 0;
     for (auto net_id : cluster_ctx.clb_nlist.nets()) {
         h_net_ptr = insert_in_hash_table(net_hash_table, cluster_ctx.clb_nlist.net_name(net_id).c_str(), size_t(net_id));
         if (h_net_ptr->count != 1) {
@@ -101,16 +99,11 @@ void check_netlist(int verbosity, const t_arch& arch) {
                           cluster_ctx.clb_nlist.net_name(net_id).c_str());
             error++;
         }
-        // This function is called during packing - For the time being, we only use a flat netlist during routing
-        global_to_non_global_connection_count += check_connections_to_global_clb_pins(net_id, verbosity, false);
         if (error >= ERROR_THRESHOLD) {
             VTR_LOG_ERROR("Too many errors in netlist, exiting.\n");
         }
     }
     free_hash_table(net_hash_table);
-    if (global_to_non_global_connection_count > 0) {
-        VTR_LOG("Netlist contains %d global net to non-global architecture pin connections\n", global_to_non_global_connection_count);
-    }
 
     /* Check that each block makes sense. */
     int num_input_only_blocks = 0;
@@ -142,44 +135,6 @@ void check_netlist(int verbosity, const t_arch& arch) {
         VPR_ERROR(VPR_ERROR_OTHER,
                   "Found %d fatal Errors in the input netlist.\n", error);
     }
-}
-
-/**
- * @brief Checks that a global net (net_id) connects only to global CLB input pin
- *        and that non-global nets never connects to a global CLB pin.
- *
- * Either global or non-global nets are allowed to connect to pads.
- */
-static int check_connections_to_global_clb_pins(ClusterNetId net_id, int verbosity, bool is_flat) {
-    auto& cluster_ctx = g_vpr_ctx.clustering();
-
-    bool net_is_ignored = cluster_ctx.clb_nlist.net_is_ignored(net_id);
-
-    /* For now global signals can be driven by an I/O pad or any CLB output       *
-     * although a CLB output generates a warning.  I could make a global CLB      *
-     * output pin type to allow people to make architectures that didn't have     *
-     * this warning.                                                              */
-    int global_to_non_global_connection_count = 0;
-    for (auto pin_id : cluster_ctx.clb_nlist.net_pins(net_id)) {
-        ClusterBlockId blk_id = cluster_ctx.clb_nlist.pin_block(pin_id);
-        auto logical_type = cluster_ctx.clb_nlist.block_type(blk_id);
-        auto physical_type = pick_physical_type(logical_type);
-
-        int log_index = cluster_ctx.clb_nlist.pin_logical_index(pin_id);
-        int pin_index = get_physical_pin(physical_type, logical_type, log_index);
-
-        if (physical_type->is_ignored_pin[pin_index] != net_is_ignored && !physical_type->is_io()) {
-            VTR_LOGV_WARN(verbosity > 2,
-                          "Global net '%s' connects to non-global architecture pin '%s' (netlist pin '%s')\n",
-                          cluster_ctx.clb_nlist.net_name(net_id).c_str(),
-                          block_type_pin_index_to_name(physical_type, pin_index, is_flat).c_str(),
-                          cluster_ctx.clb_nlist.pin_name(pin_id).c_str());
-
-            ++global_to_non_global_connection_count;
-        }
-    }
-
-    return global_to_non_global_connection_count;
 }
 
 static int check_clb_conn(ClusterBlockId iblk,
