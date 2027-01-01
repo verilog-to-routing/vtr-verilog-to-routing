@@ -1,0 +1,162 @@
+<vpr_constraints tool_name="vpr">
+
+    <!-- A partition on la_10, which is also in the reference group of
+         macro_lut_3groups: a region constraint and a relative macro on the
+         same atom. The region only leaves a few positions to the macro. -->
+    <partition_list>
+        <partition name="part_composed">
+            <add_atom name_pattern="la_10"/>
+            <add_region x_low="7" y_low="20" x_high="9" y_high="23"/>
+        </partition>
+    </partition_list>
+
+    <relative_macro_list>
+
+        <!-- A DSP and a CLB of 5 LUTs to its right, every atom locked to a
+             primitive site. (.subckt atoms are named after their first
+             output net, so the DSP atom is "dsp0_out_0".) -->
+        <relative_macro name="macro_dsp_lut">
+            <reference_group>
+                <add_atom name_pattern="dsp0_out_0" site_path="mult_36[0][two_divisible_mult_18x18]/divisible_mult_18x18[1][two_mult_9x9]/mult_9x9_slice[1][default]/mult_9x9[0]"/>
+            </reference_group>
+            <relative_group x_offset="1" y_offset="0" sub_tile_offset="0">
+                <add_atom name_pattern="lb_0" site_path="clb[0][default]/fle[9][n2_lut5]/lut5inter[0][default]/ble5[1][blut5]/flut5[0][default]/lut5[0][lut5]/lut[0]"/>
+                <add_atom name_pattern="lb_1" site_path="clb[0][default]/fle[8][n2_lut5]/lut5inter[0][default]/ble5[1][blut5]/flut5[0][default]/lut5[0][lut5]/lut[0]"/>
+                <add_atom name_pattern="lb_2" site_path="clb[0][default]/fle[7][n2_lut5]/lut5inter[0][default]/ble5[1][blut5]/flut5[0][default]/lut5[0][lut5]/lut[0]"/>
+                <add_atom name_pattern="lb_3" site_path="clb[0][default]/fle[6][n2_lut5]/lut5inter[0][default]/ble5[1][blut5]/flut5[0][default]/lut5[0][lut5]/lut[0]"/>
+                <add_atom name_pattern="lb_4" site_path="clb[0][default]/fle[0][n2_lut5]/lut5inter[0][default]/ble5[0][blut5]/flut5[0][default]/lut5[0][lut5]/lut[0]"/>
+            </relative_group>
+        </relative_macro>
+
+        <!-- A RAM and a CLB of 5 LUTs to its right, selected by an anchored
+             regex (an unanchored "lc_[0-4]" would also match lc_10, lc_23, ...). -->
+        <relative_macro name="macro_bram_lut">
+            <reference_group>
+                <add_atom name_pattern="bram0_out"/>
+            </reference_group>
+            <relative_group x_offset="1" y_offset="0" sub_tile_offset="0">
+                <add_atom name_pattern="^lc_[0-4]$" is_regex="true"/>
+            </relative_group>
+        </relative_macro>
+
+        <!-- Two CLBs of 5 LUTs side by side, some atoms locked to a primitive
+             site and the others free. -->
+        <relative_macro name="macro_lut_lut">
+            <reference_group>
+                <add_atom name_pattern="la_0" site_path="clb[0][default]/fle[9][n2_lut5]/lut5inter[0][default]/ble5[1][blut5]/flut5[0][default]/lut5[0][lut5]/lut[0]"/>
+                <add_atom name_pattern="la_1"/>
+                <add_atom name_pattern="la_2" site_path="clb[0][default]/fle[7][n2_lut5]/lut5inter[0][default]/ble5[1][blut5]/flut5[0][default]/lut5[0][lut5]/lut[0]"/>
+                <add_atom name_pattern="la_3"/>
+                <add_atom name_pattern="la_4" site_path="clb[0][default]/fle[0][n2_lut5]/lut5inter[0][default]/ble5[0][blut5]/flut5[0][default]/lut5[0][lut5]/lut[0]"/>
+            </reference_group>
+            <relative_group x_offset="1" y_offset="0" sub_tile_offset="0">
+                <add_atom name_pattern="la_5" site_path="clb[0][default]/fle[9][n2_lut5]/lut5inter[0][default]/ble5[1][blut5]/flut5[0][default]/lut5[0][lut5]/lut[0]"/>
+                <add_atom name_pattern="la_6"/>
+                <add_atom name_pattern="la_7" site_path="clb[0][default]/fle[7][n2_lut5]/lut5inter[0][default]/ble5[1][blut5]/flut5[0][default]/lut5[0][lut5]/lut[0]"/>
+                <add_atom name_pattern="la_8"/>
+                <add_atom name_pattern="la_9" site_path="clb[0][default]/fle[0][n2_lut5]/lut5inter[0][default]/ble5[0][blut5]/flut5[0][default]/lut5[0][lut5]/lut[0]"/>
+            </relative_group>
+        </relative_macro>
+
+        <!-- A DSP and, to its right, the CLB holding a 10-bit carry chain.
+             Only the first three adders (named after their cout nets) are
+             listed; the rest of the chain is in the same molecule. -->
+        <relative_macro name="macro_chain_dsp">
+            <reference_group>
+                <add_atom name_pattern="dsp10_out_0"/>
+            </reference_group>
+            <relative_group x_offset="1" y_offset="0" sub_tile_offset="0">
+                <add_atom name_pattern="cco0"/>
+                <add_atom name_pattern="cco1"/>
+                <add_atom name_pattern="cco2"/>
+            </relative_group>
+        </relative_macro>
+
+        <!-- A DSP and, to its right, the first CLB of a 50-bit carry chain
+             that spans about 3 CLBs. The chain's other CLBs join the macro at
+             the offsets the chain fixes. -->
+        <relative_macro name="macro_longchain_dsp">
+            <reference_group>
+                <add_atom name_pattern="dsp15_out_0"/>
+            </reference_group>
+            <relative_group x_offset="1" y_offset="0" sub_tile_offset="0">
+                <add_atom name_pattern="dco0"/>
+                <add_atom name_pattern="dco1"/>
+                <add_atom name_pattern="dco2"/>
+            </relative_group>
+        </relative_macro>
+
+        <!-- Three CLBs in an L shape: more than two groups, a nonzero
+             y_offset and a negative offset. la_10 is also in part_composed. -->
+        <relative_macro name="macro_lut_3groups">
+            <reference_group>
+                <add_atom name_pattern="la_10"/>
+                <add_atom name_pattern="la_11"/>
+                <add_atom name_pattern="la_12"/>
+                <add_atom name_pattern="la_13"/>
+                <add_atom name_pattern="la_14"/>
+            </reference_group>
+            <relative_group x_offset="0" y_offset="1" sub_tile_offset="0">
+                <add_atom name_pattern="la_15"/>
+                <add_atom name_pattern="la_16"/>
+                <add_atom name_pattern="la_17"/>
+                <add_atom name_pattern="la_18"/>
+                <add_atom name_pattern="la_19"/>
+            </relative_group>
+            <relative_group x_offset="1" y_offset="-1" sub_tile_offset="0">
+                <add_atom name_pattern="la_20"/>
+                <add_atom name_pattern="la_21"/>
+                <add_atom name_pattern="la_22"/>
+                <add_atom name_pattern="la_23"/>
+                <add_atom name_pattern="la_24"/>
+            </relative_group>
+        </relative_macro>
+
+        <!-- Two DSPs, one above the other, each with a CLB to its right. When
+             the macro moves up or down by one DSP, the holes it leaves are a
+             DSP and a CLB: each displaced block must get the hole of its own
+             tile type. -->
+        <relative_macro name="macro_two_dsp_lut">
+            <reference_group>
+                <add_atom name_pattern="dsp1_out_0"/>
+            </reference_group>
+            <relative_group x_offset="0" y_offset="4" sub_tile_offset="0">
+                <add_atom name_pattern="dsp2_out_0"/>
+            </relative_group>
+            <relative_group x_offset="1" y_offset="0" sub_tile_offset="0">
+                <add_atom name_pattern="lb_8"/>
+            </relative_group>
+            <relative_group x_offset="1" y_offset="4" sub_tile_offset="0">
+                <add_atom name_pattern="lb_9"/>
+            </relative_group>
+        </relative_macro>
+
+        <!-- The same shape with other blocks. -->
+        <relative_macro name="macro_two_dsp_lut_2">
+            <reference_group>
+                <add_atom name_pattern="dsp3_out_0"/>
+            </reference_group>
+            <relative_group x_offset="0" y_offset="4" sub_tile_offset="0">
+                <add_atom name_pattern="dsp4_out_0"/>
+            </relative_group>
+            <relative_group x_offset="1" y_offset="0" sub_tile_offset="0">
+                <add_atom name_pattern="lb_10"/>
+            </relative_group>
+            <relative_group x_offset="1" y_offset="4" sub_tile_offset="0">
+                <add_atom name_pattern="lb_11"/>
+            </relative_group>
+        </relative_macro>
+
+        <!-- Two input pads in one io tile, one sub_tile apart (io is this
+             architecture's only tile with capacity > 1). -->
+        <relative_macro name="macro_io_subtile">
+            <reference_group>
+                <add_atom name_pattern="in10"/>
+            </reference_group>
+            <relative_group x_offset="0" y_offset="0" sub_tile_offset="1">
+                <add_atom name_pattern="in11"/>
+            </relative_group>
+        </relative_macro>
+
+    </relative_macro_list>
+</vpr_constraints>

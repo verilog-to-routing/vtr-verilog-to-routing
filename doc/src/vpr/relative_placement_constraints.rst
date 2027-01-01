@@ -3,12 +3,6 @@ Relative Placement Constraints
 ==============================
 .. _relative_placement_constraints:
 
-.. warning::
-
-	Relative placement constraints are experimental and under active development.
-	The constraints file format and its loader described here are in place, but packing and placement support for relative macros has not been merged yet.
-	VPR validates a ``<relative_macro_list>`` when it reads the constraints file and then stops with an error, so the constraints are never silently ignored.
-
 VPR supports *relative placement macros*: constraints that fix the placement of groups of primitives **relative to each other**, without pinning them to absolute locations on the chip.
 Each macro consists of one *reference group* and one or more *relative groups* of primitives (a.k.a. atoms).
 The constraints affect both packing and placement:
@@ -102,3 +96,14 @@ The ``<vpr_constraints>`` top-level tag may contain one ``<relative_macro_list>`
 			The site paths of a placed design can be obtained by running VPR with
 			:option:`vpr --write_flat_place` and :option:`vpr --flat_place_verbosity` set to ``2``.
 			**Default:** none (the packer picks the site)
+
+Placement of Relative Macros
+----------------------------
+
+* **Traditional flow only.** Relative macros are supported by the packer and the simulated annealing placer, so run VPR with explicit ``--pack --place --route`` (and ``--analysis``) stages. The analytical placement flow, which VPR runs when no stage options are given, does not support them and stops with an error.
+* **Offsets must match the device grid.** A cluster's location is the bottom-left grid location of its tile, and the placer never adjusts an offset: it only places a macro where every cluster lands on such a location, in a tile and sub-tile that can hold it. For example, ``x_offset="1"`` between a RAM cluster and a CLB cluster only works if the device has a CLB column immediately to the right of a RAM column. If the RAM tiles span four grid rows, the RAM cluster can only be placed on every fourth row, so the whole macro moves vertically in steps of four. If no free position on the device fits all clusters of a macro, placement fails and the error names the macro.
+* **Clusters may have different block types** (e.g. a CLB next to a DSP).
+* **Carry chains.** The atoms of a carry chain may only be listed in one group. A chain that spans several clusters (or any other chain of clusters joined by the architecture's direct connections) becomes part of the macro of the group it holds, with its other clusters at the offsets the chain fixes. A chain holding groups of two macros, or constraint offsets that contradict the chain, are errors.
+* **Fixed clusters.** :option:`vpr --fix_clusters` must fix either all clusters of a relative macro, at positions that keep its offsets, or none of them.
+* **NoC routers are not supported.** The initial placement places each NoC router on its own, so a relative macro must not contain one.
+* A loaded packed netlist (``.net``) or placement (``.place``) file is checked against the constraints, so a stale file that does not satisfy them is rejected.
