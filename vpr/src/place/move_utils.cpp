@@ -486,11 +486,40 @@ e_block_move_result record_macro_self_swaps(t_pl_blocks_to_be_moved& blocks_affe
 
     VTR_ASSERT_SAFE(empty_locs.size() >= non_macro_displaced_blocks.size());
 
-    // Fit the displaced blocks into the empty locations
-    auto loc_itr = empty_locs.begin();
+    // Whether a relative placement macro is involved; only those can mix block types
+    bool any_relative_placement_macro = place_macros.has_relative_placement_macros()
+                                        && std::ranges::any_of(affected_macros, [&](int imacro_affected) noexcept { return place_macros[imacro_affected].is_relative_placement_macro(); });
+
+    if (!any_relative_placement_macro) {
+        // The macros are architecture-derived, so the displaced blocks and the holes
+        // they left share one block type: fill the holes in order
+        auto loc_itr = empty_locs.begin();
+        for (ClusterBlockId blk : non_macro_displaced_blocks) {
+            outcome = blocks_affected.record_block_move(blk, *loc_itr, blk_loc_registry);
+            ++loc_itr;
+        }
+
+        return outcome;
+    }
+
+    // A relative placement macro that mixes block types (say a CLB and a DSP) leaves holes
+    // of several types, so give each displaced block a hole it can legally occupy.
+    // Abort if a block has none.
+    std::vector<t_pl_loc> holes(empty_locs.begin(), empty_locs.end());
     for (ClusterBlockId blk : non_macro_displaced_blocks) {
-        outcome = blocks_affected.record_block_move(blk, *loc_itr, blk_loc_registry);
-        ++loc_itr;
+        auto hole_it = std::ranges::find_if(holes, [&](const t_pl_loc& hole) {
+            return is_legal_swap_to_location(blk, hole, blk_loc_registry, place_macros);
+        });
+        if (hole_it == holes.end()) {
+            blocks_affected.move_abortion_logger.log_move_abort("macro self-swap displaced block fits no hole");
+            return e_block_move_result::ABORT;
+        }
+
+        outcome = blocks_affected.record_block_move(blk, *hole_it, blk_loc_registry);
+        if (outcome != e_block_move_result::VALID) {
+            return outcome;
+        }
+        holes.erase(hole_it);
     }
 
     return outcome;
@@ -517,6 +546,15 @@ bool is_legal_swap_to_location(ClusterBlockId blk,
         || to.y < 0 || to.y >= int(device_ctx.grid.height())
         || to.layer < 0
         || to.layer >= int(device_ctx.grid.get_num_layers())) {
+        return false;
+    }
+
+    // A block can only sit at the root of its tile. A member of a relative placement macro
+    // whose tile size differs from the moved block's can land inside a tile, which
+    // passes the type checks below, so reject it here.
+    if (place_macros.has_relative_placement_macros()
+        && (device_ctx.grid.get_width_offset({to.x, to.y, to.layer}) != 0
+            || device_ctx.grid.get_height_offset({to.x, to.y, to.layer}) != 0)) {
         return false;
     }
 
