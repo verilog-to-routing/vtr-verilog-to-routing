@@ -443,7 +443,7 @@ General Options
     Specifies how constant nets (i.e. those driven by a constant generator such as vcc/gnd) are handled:
 
      * ``global``: Treat constant nets as ignored (not routed)
-     * ``route``: Treat constant nets as normal nets (routed)
+     * ``route``: Treat constant nets as normal nets (routed). Only their connections to ignored pins (e.g. clock pins with :option:`--clock_modeling` ``ideal``) are left unrouted.
 
     Nets which are only inferred to be constant (e.g. the output of a primitive whose inputs are all constant, see :option:`--const_gen_inference`) are always routed, since the primitive driving them is still implemented.
 
@@ -453,7 +453,7 @@ General Options
 
     Specifies how clock nets are handled:
 
-     * ``ideal``: Treat clock pins as ideal (i.e. no routing delays on clocks)
+     * ``ideal``: Treat clock pins as ideal (i.e. no routing delays on clocks). Only the connections to clock pins are left unrouted: if a clock net also drives data pins, its connections to those pins are routed.
      * ``route``: Treat clock nets as normal nets (i.e. routed using inter-block routing)
      * ``dedicated_network``: Use the architectures dedicated clock network (experimental)
 
@@ -2703,7 +2703,7 @@ Analysis Options
                 | (intra 'clb' routing)                                          0.000     0.042
                 FFC.clk[0] (.latch at (3,3))                                     0.000     0.042
 
-            Global nets are unrouted nets, and their route trees happen to be null.
+            ``global net`` marks a connection which is not routed, *e.g.*, to a clock pin with ideal clocks. Other connections of the same net may be routed.
 
             Finally, is interesting to note that the consecutive channel components may not seem to connect. There are two types of occurrences:
 

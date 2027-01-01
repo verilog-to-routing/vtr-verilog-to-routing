@@ -801,7 +801,9 @@ An example routing for one net is listed below:
     Node:  12  SINK (16,4)  Pad: 1  Switch: -1      # This sink is an output pad at (16,4), subblock 1.
 
 
-Nets which are specified to be global in the netlist file (generally clocks) are not routed.
+A connection to an ignored pin (*e.g.*, a clock pin with ideal clocks) is not routed.
+A net which also connects routed pins is listed as a routed net, without its ignored sinks.
+A net whose sinks are all ignored (generally a clock) is not routed.
 Instead, a list of the blocks (name and internal index) which this net must connect is printed out.
 The location of each block and the class of the pin to which the net must connect at each block is also printed.
 For clbs, the class is simply whatever class was specified for that pin in the architecture input file.
