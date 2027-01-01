@@ -1,0 +1,484 @@
+.model clk_with_feedback
+.inputs mclk en a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 a36 a37 a38 a39 a40 a41 a42 a43 a44 a45 a46 a47 a48 a49 a50 a51 a52 a53 a54 a55 a56 a57 a58 a59
+.outputs q0 q1 q2 q3 q4 q5 q6 q7 q8 q9 q10 q11 q12 q13 q14 q15 q16 q17 q18 q19 q20 q21 q22 q23 q24 q25 q26 q27 q28 q29 q30 q31 q32 q33 q34 q35 q36 q37 q38 q39 q40 q41 q42 q43 q44 q45 q46 q47 q48 q49 q50 q51 q52 q53 q54 q55 q56 q57 q58 q59
+.names t0 t1 t2 t7 en td0
+10111 1
+01001 1
+11011 1
+.latch td0 t0 re mclk 0
+.names a0 a5 d0
+11 1
+.latch d0 q0 re t0 0
+.names t1 t2 t3 t8 en td1
+10111 1
+01001 1
+11011 1
+.latch td1 t1 re mclk 0
+.names a1 a6 d1
+11 1
+.latch d1 q1 re t1 0
+.names t2 t3 t4 t9 en td2
+10111 1
+01001 1
+11011 1
+.latch td2 t2 re mclk 0
+.names a2 a7 d2
+11 1
+.latch d2 q2 re t2 0
+.names t3 t4 t5 t10 en td3
+10111 1
+01001 1
+11011 1
+.latch td3 t3 re mclk 0
+.names a3 a8 d3
+11 1
+.latch d3 q3 re t3 0
+.names t4 t5 t6 t11 en td4
+10111 1
+01001 1
+11011 1
+.latch td4 t4 re mclk 0
+.names a4 a9 d4
+11 1
+.latch d4 q4 re t4 0
+.names t5 t6 t7 t12 en td5
+10111 1
+01001 1
+11011 1
+.latch td5 t5 re mclk 0
+.names a5 a10 d5
+11 1
+.latch d5 q5 re t5 0
+.names t6 t7 t8 t13 en td6
+10111 1
+01001 1
+11011 1
+.latch td6 t6 re mclk 0
+.names a6 a11 d6
+11 1
+.latch d6 q6 re t6 0
+.names t7 t8 t9 t14 en td7
+10111 1
+01001 1
+11011 1
+.latch td7 t7 re mclk 0
+.names a7 a12 d7
+11 1
+.latch d7 q7 re t7 0
+.names t8 t9 t10 t15 en td8
+10111 1
+01001 1
+11011 1
+.latch td8 t8 re mclk 0
+.names a8 a13 d8
+11 1
+.latch d8 q8 re t8 0
+.names t9 t10 t11 t16 en td9
+10111 1
+01001 1
+11011 1
+.latch td9 t9 re mclk 0
+.names a9 a14 d9
+11 1
+.latch d9 q9 re t9 0
+.names t10 t11 t12 t17 en td10
+10111 1
+01001 1
+11011 1
+.latch td10 t10 re mclk 0
+.names a10 a15 d10
+11 1
+.latch d10 q10 re t10 0
+.names t11 t12 t13 t18 en td11
+10111 1
+01001 1
+11011 1
+.latch td11 t11 re mclk 0
+.names a11 a16 d11
+11 1
+.latch d11 q11 re t11 0
+.names t12 t13 t14 t19 en td12
+10111 1
+01001 1
+11011 1
+.latch td12 t12 re mclk 0
+.names a12 a17 d12
+11 1
+.latch d12 q12 re t12 0
+.names t13 t14 t15 t20 en td13
+10111 1
+01001 1
+11011 1
+.latch td13 t13 re mclk 0
+.names a13 a18 d13
+11 1
+.latch d13 q13 re t13 0
+.names t14 t15 t16 t21 en td14
+10111 1
+01001 1
+11011 1
+.latch td14 t14 re mclk 0
+.names a14 a19 d14
+11 1
+.latch d14 q14 re t14 0
+.names t15 t16 t17 t22 en td15
+10111 1
+01001 1
+11011 1
+.latch td15 t15 re mclk 0
+.names a15 a20 d15
+11 1
+.latch d15 q15 re t15 0
+.names t16 t17 t18 t23 en td16
+10111 1
+01001 1
+11011 1
+.latch td16 t16 re mclk 0
+.names a16 a21 d16
+11 1
+.latch d16 q16 re t16 0
+.names t17 t18 t19 t24 en td17
+10111 1
+01001 1
+11011 1
+.latch td17 t17 re mclk 0
+.names a17 a22 d17
+11 1
+.latch d17 q17 re t17 0
+.names t18 t19 t20 t25 en td18
+10111 1
+01001 1
+11011 1
+.latch td18 t18 re mclk 0
+.names a18 a23 d18
+11 1
+.latch d18 q18 re t18 0
+.names t19 t20 t21 t26 en td19
+10111 1
+01001 1
+11011 1
+.latch td19 t19 re mclk 0
+.names a19 a24 d19
+11 1
+.latch d19 q19 re t19 0
+.names t20 t21 t22 t27 en td20
+10111 1
+01001 1
+11011 1
+.latch td20 t20 re mclk 0
+.names a20 a25 d20
+11 1
+.latch d20 q20 re t20 0
+.names t21 t22 t23 t28 en td21
+10111 1
+01001 1
+11011 1
+.latch td21 t21 re mclk 0
+.names a21 a26 d21
+11 1
+.latch d21 q21 re t21 0
+.names t22 t23 t24 t29 en td22
+10111 1
+01001 1
+11011 1
+.latch td22 t22 re mclk 0
+.names a22 a27 d22
+11 1
+.latch d22 q22 re t22 0
+.names t23 t24 t25 t30 en td23
+10111 1
+01001 1
+11011 1
+.latch td23 t23 re mclk 0
+.names a23 a28 d23
+11 1
+.latch d23 q23 re t23 0
+.names t24 t25 t26 t31 en td24
+10111 1
+01001 1
+11011 1
+.latch td24 t24 re mclk 0
+.names a24 a29 d24
+11 1
+.latch d24 q24 re t24 0
+.names t25 t26 t27 t32 en td25
+10111 1
+01001 1
+11011 1
+.latch td25 t25 re mclk 0
+.names a25 a30 d25
+11 1
+.latch d25 q25 re t25 0
+.names t26 t27 t28 t33 en td26
+10111 1
+01001 1
+11011 1
+.latch td26 t26 re mclk 0
+.names a26 a31 d26
+11 1
+.latch d26 q26 re t26 0
+.names t27 t28 t29 t34 en td27
+10111 1
+01001 1
+11011 1
+.latch td27 t27 re mclk 0
+.names a27 a32 d27
+11 1
+.latch d27 q27 re t27 0
+.names t28 t29 t30 t35 en td28
+10111 1
+01001 1
+11011 1
+.latch td28 t28 re mclk 0
+.names a28 a33 d28
+11 1
+.latch d28 q28 re t28 0
+.names t29 t30 t31 t36 en td29
+10111 1
+01001 1
+11011 1
+.latch td29 t29 re mclk 0
+.names a29 a34 d29
+11 1
+.latch d29 q29 re t29 0
+.names t30 t31 t32 t37 en td30
+10111 1
+01001 1
+11011 1
+.latch td30 t30 re mclk 0
+.names a30 a35 d30
+11 1
+.latch d30 q30 re t30 0
+.names t31 t32 t33 t38 en td31
+10111 1
+01001 1
+11011 1
+.latch td31 t31 re mclk 0
+.names a31 a36 d31
+11 1
+.latch d31 q31 re t31 0
+.names t32 t33 t34 t39 en td32
+10111 1
+01001 1
+11011 1
+.latch td32 t32 re mclk 0
+.names a32 a37 d32
+11 1
+.latch d32 q32 re t32 0
+.names t33 t34 t35 t40 en td33
+10111 1
+01001 1
+11011 1
+.latch td33 t33 re mclk 0
+.names a33 a38 d33
+11 1
+.latch d33 q33 re t33 0
+.names t34 t35 t36 t41 en td34
+10111 1
+01001 1
+11011 1
+.latch td34 t34 re mclk 0
+.names a34 a39 d34
+11 1
+.latch d34 q34 re t34 0
+.names t35 t36 t37 t42 en td35
+10111 1
+01001 1
+11011 1
+.latch td35 t35 re mclk 0
+.names a35 a40 d35
+11 1
+.latch d35 q35 re t35 0
+.names t36 t37 t38 t43 en td36
+10111 1
+01001 1
+11011 1
+.latch td36 t36 re mclk 0
+.names a36 a41 d36
+11 1
+.latch d36 q36 re t36 0
+.names t37 t38 t39 t44 en td37
+10111 1
+01001 1
+11011 1
+.latch td37 t37 re mclk 0
+.names a37 a42 d37
+11 1
+.latch d37 q37 re t37 0
+.names t38 t39 t40 t45 en td38
+10111 1
+01001 1
+11011 1
+.latch td38 t38 re mclk 0
+.names a38 a43 d38
+11 1
+.latch d38 q38 re t38 0
+.names t39 t40 t41 t46 en td39
+10111 1
+01001 1
+11011 1
+.latch td39 t39 re mclk 0
+.names a39 a44 d39
+11 1
+.latch d39 q39 re t39 0
+.names t40 t41 t42 t47 en td40
+10111 1
+01001 1
+11011 1
+.latch td40 t40 re mclk 0
+.names a40 a45 d40
+11 1
+.latch d40 q40 re t40 0
+.names t41 t42 t43 t48 en td41
+10111 1
+01001 1
+11011 1
+.latch td41 t41 re mclk 0
+.names a41 a46 d41
+11 1
+.latch d41 q41 re t41 0
+.names t42 t43 t44 t49 en td42
+10111 1
+01001 1
+11011 1
+.latch td42 t42 re mclk 0
+.names a42 a47 d42
+11 1
+.latch d42 q42 re t42 0
+.names t43 t44 t45 t50 en td43
+10111 1
+01001 1
+11011 1
+.latch td43 t43 re mclk 0
+.names a43 a48 d43
+11 1
+.latch d43 q43 re t43 0
+.names t44 t45 t46 t51 en td44
+10111 1
+01001 1
+11011 1
+.latch td44 t44 re mclk 0
+.names a44 a49 d44
+11 1
+.latch d44 q44 re t44 0
+.names t45 t46 t47 t52 en td45
+10111 1
+01001 1
+11011 1
+.latch td45 t45 re mclk 0
+.names a45 a50 d45
+11 1
+.latch d45 q45 re t45 0
+.names t46 t47 t48 t53 en td46
+10111 1
+01001 1
+11011 1
+.latch td46 t46 re mclk 0
+.names a46 a51 d46
+11 1
+.latch d46 q46 re t46 0
+.names t47 t48 t49 t54 en td47
+10111 1
+01001 1
+11011 1
+.latch td47 t47 re mclk 0
+.names a47 a52 d47
+11 1
+.latch d47 q47 re t47 0
+.names t48 t49 t50 t55 en td48
+10111 1
+01001 1
+11011 1
+.latch td48 t48 re mclk 0
+.names a48 a53 d48
+11 1
+.latch d48 q48 re t48 0
+.names t49 t50 t51 t56 en td49
+10111 1
+01001 1
+11011 1
+.latch td49 t49 re mclk 0
+.names a49 a54 d49
+11 1
+.latch d49 q49 re t49 0
+.names t50 t51 t52 t57 en td50
+10111 1
+01001 1
+11011 1
+.latch td50 t50 re mclk 0
+.names a50 a55 d50
+11 1
+.latch d50 q50 re t50 0
+.names t51 t52 t53 t58 en td51
+10111 1
+01001 1
+11011 1
+.latch td51 t51 re mclk 0
+.names a51 a56 d51
+11 1
+.latch d51 q51 re t51 0
+.names t52 t53 t54 t59 en td52
+10111 1
+01001 1
+11011 1
+.latch td52 t52 re mclk 0
+.names a52 a57 d52
+11 1
+.latch d52 q52 re t52 0
+.names t53 t54 t55 t0 en td53
+10111 1
+01001 1
+11011 1
+.latch td53 t53 re mclk 0
+.names a53 a58 d53
+11 1
+.latch d53 q53 re t53 0
+.names t54 t55 t56 t1 en td54
+10111 1
+01001 1
+11011 1
+.latch td54 t54 re mclk 0
+.names a54 a59 d54
+11 1
+.latch d54 q54 re t54 0
+.names t55 t56 t57 t2 en td55
+10111 1
+01001 1
+11011 1
+.latch td55 t55 re mclk 0
+.names a55 a0 d55
+11 1
+.latch d55 q55 re t55 0
+.names t56 t57 t58 t3 en td56
+10111 1
+01001 1
+11011 1
+.latch td56 t56 re mclk 0
+.names a56 a1 d56
+11 1
+.latch d56 q56 re t56 0
+.names t57 t58 t59 t4 en td57
+10111 1
+01001 1
+11011 1
+.latch td57 t57 re mclk 0
+.names a57 a2 d57
+11 1
+.latch d57 q57 re t57 0
+.names t58 t59 t0 t5 en td58
+10111 1
+01001 1
+11011 1
+.latch td58 t58 re mclk 0
+.names a58 a3 d58
+11 1
+.latch d58 q58 re t58 0
+.names t59 t0 t1 t6 en td59
+10111 1
+01001 1
+11011 1
+.latch td59 t59 re mclk 0
+.names a59 a4 d59
+11 1
+.latch d59 q59 re t59 0
+.end

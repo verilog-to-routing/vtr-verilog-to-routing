@@ -1,0 +1,4 @@
+%include "pass_requirements_fixed_chan_width.txt"
+
+num_global_nets;Equal()
+num_routed_nets;Equal()
