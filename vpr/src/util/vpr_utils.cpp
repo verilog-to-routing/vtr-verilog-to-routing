@@ -35,9 +35,9 @@ const std::regex LOGIC_MODEL_REGEX("(.subckt\\s+)?.*(lut|names|lcell).*", std::r
 /******************** Subroutine declarations ********************************/
 static void load_pin_id_to_pb_mapping_rec(t_pb* cur_pb, t_pb** pin_id_to_pb_mapping);
 
-static std::vector<int> find_connected_internal_clb_sink_pins(ClusterBlockId clb, int pb_pin);
-static void find_connected_internal_clb_sink_pins_recurr(ClusterBlockId clb, int pb_pin, std::vector<int>& connected_sink_pb_pins);
-static AtomPinId find_atom_pin_for_pb_route_id(ClusterBlockId clb, int pb_route_id);
+static std::vector<int> find_connected_internal_clb_sink_pins(const ClusteredNetlist& clb_nlist, ClusterBlockId clb, int pb_pin);
+static void find_connected_internal_clb_sink_pins_recurr(const ClusteredNetlist& clb_nlist, ClusterBlockId clb, int pb_pin, std::vector<int>& connected_sink_pb_pins);
+static AtomPinId find_atom_pin_for_pb_route_id(const ClusteredNetlist& clb_nlist, ClusterBlockId clb, int pb_route_id);
 
 static bool block_type_contains_blif_model(t_logical_block_type_ptr type, const std::regex& blif_model_regex);
 static bool pb_type_contains_blif_model(const t_pb_type* pb_type, const std::regex& blif_model_regex);
@@ -107,28 +107,27 @@ std::vector<AtomPinId> find_clb_pin_connected_atom_pins(ClusterBlockId clb, int 
 
     if (is_opin(physical_pin, physical_tile)) {
         //output
-        AtomPinId driver = find_clb_pin_driver_atom_pin(clb, logical_pin);
+        AtomPinId driver = find_clb_pin_driver_atom_pin(clb_nlist, clb, logical_pin);
         if (driver) {
             atom_pins.push_back(driver);
         }
     } else {
         //input
-        atom_pins = find_clb_pin_sink_atom_pins(clb, logical_pin);
+        atom_pins = find_clb_pin_sink_atom_pins(clb_nlist, clb, logical_pin);
     }
 
     return atom_pins;
 }
 
 //Returns the atom pin which drives the top level clb output pin
-AtomPinId find_clb_pin_driver_atom_pin(ClusterBlockId clb, int logical_pin) {
-    auto& cluster_ctx = g_vpr_ctx.clustering();
+AtomPinId find_clb_pin_driver_atom_pin(const ClusteredNetlist& clb_nlist, ClusterBlockId clb, int logical_pin) {
     auto& atom_ctx = g_vpr_ctx.atom();
 
     if (logical_pin < 0) {
         //CLB output pin has no internal driver
         return AtomPinId::INVALID();
     }
-    const t_pb_routes& pb_routes = cluster_ctx.clb_nlist.block_pb(clb)->pb_route;
+    const t_pb_routes& pb_routes = clb_nlist.block_pb(clb)->pb_route;
     AtomNetId atom_net = pb_routes[logical_pin].atom_net_id;
 
     int pb_pin_id = logical_pin;
@@ -141,7 +140,7 @@ AtomPinId find_clb_pin_driver_atom_pin(ClusterBlockId clb, int logical_pin) {
     VTR_ASSERT(atom_net == pb_routes[pb_pin_id].atom_net_id);
 
     //Map the pb_pin_id to AtomPinId
-    AtomPinId atom_pin = find_atom_pin_for_pb_route_id(clb, pb_pin_id);
+    AtomPinId atom_pin = find_atom_pin_for_pb_route_id(clb_nlist, clb, pb_pin_id);
     VTR_ASSERT(atom_pin);
 
     VTR_ASSERT_MSG(atom_ctx.netlist().pin_net(atom_pin) == atom_net, "Driver atom pin should drive the same net");
@@ -150,28 +149,27 @@ AtomPinId find_clb_pin_driver_atom_pin(ClusterBlockId clb, int logical_pin) {
 }
 
 //Returns the set of atom sink pins associated with the top level clb input pin
-std::vector<AtomPinId> find_clb_pin_sink_atom_pins(ClusterBlockId clb, int logical_pin) {
-    auto& cluster_ctx = g_vpr_ctx.clustering();
+std::vector<AtomPinId> find_clb_pin_sink_atom_pins(const ClusteredNetlist& clb_nlist, ClusterBlockId clb, int logical_pin) {
     auto& atom_ctx = g_vpr_ctx.atom();
 
-    const t_pb_routes& pb_routes = cluster_ctx.clb_nlist.block_pb(clb)->pb_route;
+    const t_pb_routes& pb_routes = clb_nlist.block_pb(clb)->pb_route;
 
-    VTR_ASSERT_MSG(logical_pin < cluster_ctx.clb_nlist.block_type(clb)->pb_type->num_pins, "Must be a valid tile pin");
+    VTR_ASSERT_MSG(logical_pin < clb_nlist.block_type(clb)->pb_type->num_pins, "Must be a valid tile pin");
 
-    VTR_ASSERT(cluster_ctx.clb_nlist.block_pb(clb));
-    VTR_ASSERT_MSG(logical_pin < cluster_ctx.clb_nlist.block_pb(clb)->pb_graph_node->num_pins(), "Pin must map to a top-level pb pin");
+    VTR_ASSERT(clb_nlist.block_pb(clb));
+    VTR_ASSERT_MSG(logical_pin < clb_nlist.block_pb(clb)->pb_graph_node->num_pins(), "Pin must map to a top-level pb pin");
 
     VTR_ASSERT_MSG(pb_routes[logical_pin].driver_pb_pin_id < 0, "CLB input pin should have no internal drivers");
 
     AtomNetId atom_net = pb_routes[logical_pin].atom_net_id;
     VTR_ASSERT(atom_net);
 
-    std::vector<int> connected_sink_pb_pins = find_connected_internal_clb_sink_pins(clb, logical_pin);
+    std::vector<int> connected_sink_pb_pins = find_connected_internal_clb_sink_pins(clb_nlist, clb, logical_pin);
 
     std::vector<AtomPinId> sink_atom_pins;
     for (int sink_pb_pin : connected_sink_pb_pins) {
         //Map the logical_pin_id to AtomPinId
-        AtomPinId atom_pin = find_atom_pin_for_pb_route_id(clb, sink_pb_pin);
+        AtomPinId atom_pin = find_atom_pin_for_pb_route_id(clb_nlist, clb, sink_pb_pin);
         VTR_ASSERT(atom_pin);
 
         VTR_ASSERT_MSG(atom_ctx.netlist().pin_net(atom_pin) == atom_net, "Sink atom pins should be driven by the same net");
@@ -183,39 +181,36 @@ std::vector<AtomPinId> find_clb_pin_sink_atom_pins(ClusterBlockId clb, int logic
 }
 
 //Find sinks internal to the given clb which are connected to the specified pb_pin
-static std::vector<int> find_connected_internal_clb_sink_pins(ClusterBlockId clb, int pb_pin) {
+static std::vector<int> find_connected_internal_clb_sink_pins(const ClusteredNetlist& clb_nlist, ClusterBlockId clb, int pb_pin) {
     std::vector<int> connected_sink_pb_pins;
-    find_connected_internal_clb_sink_pins_recurr(clb, pb_pin, connected_sink_pb_pins);
+    find_connected_internal_clb_sink_pins_recurr(clb_nlist, clb, pb_pin, connected_sink_pb_pins);
 
     return connected_sink_pb_pins;
 }
 
 //Recursive helper for find_connected_internal_clb_sink_pins()
-static void find_connected_internal_clb_sink_pins_recurr(ClusterBlockId clb, int pb_pin, std::vector<int>& connected_sink_pb_pins) {
-    auto& cluster_ctx = g_vpr_ctx.clustering();
-
-    if (cluster_ctx.clb_nlist.block_pb(clb)->pb_route[pb_pin].sink_pb_pin_ids.empty()) {
+static void find_connected_internal_clb_sink_pins_recurr(const ClusteredNetlist& clb_nlist, ClusterBlockId clb, int pb_pin, std::vector<int>& connected_sink_pb_pins) {
+    if (clb_nlist.block_pb(clb)->pb_route[pb_pin].sink_pb_pin_ids.empty()) {
         //No more sinks => primitive input
         connected_sink_pb_pins.push_back(pb_pin);
     }
-    for (int sink_pb_pin : cluster_ctx.clb_nlist.block_pb(clb)->pb_route[pb_pin].sink_pb_pin_ids) {
-        find_connected_internal_clb_sink_pins_recurr(clb, sink_pb_pin, connected_sink_pb_pins);
+    for (int sink_pb_pin : clb_nlist.block_pb(clb)->pb_route[pb_pin].sink_pb_pin_ids) {
+        find_connected_internal_clb_sink_pins_recurr(clb_nlist, clb, sink_pb_pin, connected_sink_pb_pins);
     }
 }
 
 //Maps from a CLB's pb_route ID to it's matching AtomPinId (if the pb_route is a primitive pin)
-static AtomPinId find_atom_pin_for_pb_route_id(ClusterBlockId clb, int pb_route_id) {
-    auto& cluster_ctx = g_vpr_ctx.clustering();
+static AtomPinId find_atom_pin_for_pb_route_id(const ClusteredNetlist& clb_nlist, ClusterBlockId clb, int pb_route_id) {
     auto& atom_ctx = g_vpr_ctx.atom();
 
-    VTR_ASSERT_MSG(cluster_ctx.clb_nlist.block_pb(clb)->pb_route[pb_route_id].atom_net_id, "PB route should correspond to a valid atom net");
+    VTR_ASSERT_MSG(clb_nlist.block_pb(clb)->pb_route[pb_route_id].atom_net_id, "PB route should correspond to a valid atom net");
 
     //Find the graph pin associated with this pb_route
-    const t_pb_graph_pin* gpin = cluster_ctx.clb_nlist.block_type(clb)->pb_graph_pin(pb_route_id);
+    const t_pb_graph_pin* gpin = clb_nlist.block_type(clb)->pb_graph_pin(pb_route_id);
     VTR_ASSERT(gpin);
 
     //Get the PB associated with this block
-    const t_pb* pb = cluster_ctx.clb_nlist.block_pb(clb);
+    const t_pb* pb = clb_nlist.block_pb(clb);
 
     //Find the graph node containing the pin
     const t_pb_graph_node* gnode = gpin->parent_node;

@@ -542,7 +542,8 @@ enum class e_sb_type {
  * is_ignored_pin: Whether or not a pin is ignored during rr_graph generation and routing.
  *                 This is usually the case for clock pins and other global pins unless the
  *                 clock_modeling option is set to route the clock through regular inter-block
- *                 wiring or through a dedicated clock network.
+ *                 wiring or through a dedicated clock network. Connections to an ignored
+ *                 pin are not routed; the other connections of the same net are.
  * is_pin_global: Whether or not this pin is marked as global. Clock pins and other specified
  *                global pins in the architecture file are marked as global.
  *

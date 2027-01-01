@@ -20,6 +20,7 @@
 #include "bus_mux_route_types.h"
 #include <algorithm>
 #include <deque>
+#include <ranges>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -38,10 +39,23 @@ struct t_kept_pin {
 };
 
 /**
+ * @brief The packed driver of a net with kept pins.
+ *
+ * Flat routing may reach all the routed sinks of the net inside its driver's cluster. The net then
+ * needs a CLB output pin only to drive its ignored sinks in other clusters.
+ */
+struct t_kept_driver {
+    ClusterBlockId block;              ///< CLB containing the driver.
+    const t_pb_graph_pin* atom_pin;    ///< Primitive pin driving the net.
+    const t_pb_graph_pin* packed_opin; ///< CLB output pin used by the packer.
+};
+
+/**
  * @brief CLB input pins and intra-cluster routing to preserve during netlist synchronization.
  */
 struct t_kept_pins {
     std::vector<t_kept_pin> pins;                                             ///< CLB input pins to restore.
+    std::unordered_map<AtomNetId, t_kept_driver> drivers;                     ///< Drivers of the nets in pins, used only if flat routing keeps the net inside a cluster.
     std::unordered_map<ClusterBlockId, std::unordered_set<int>> pb_route_ids; ///< pb_route IDs to preserve per CLB.
 };
 
@@ -116,7 +130,21 @@ static void route_intra_cluster_conn(const t_pb_graph_pin* source_pin, const t_p
 static void sync_pb_routes_to_routing(const t_kept_pins& kept_pins);
 
 /**
+ * @brief Route a net from its driver to a free CLB output pin, and add the path to the rebuilt pb_route.
+ *
+ * The packed output pin is used if it is still free and reachable. Otherwise, flat routing uses it for
+ * another net, and any other free output pin is used.
+ *
+ * @param clb_netlist Clustered netlist with all the pins used by flat routing.
+ * @param kept_pb_route_ids pb_route IDs preserved for ignored connections in the driver's CLB.
+ * @return The CLB output pin, or nullptr if none can be reached.
+ */
+static const t_pb_graph_pin* route_kept_driver_to_opin(const t_kept_driver& driver, AtomNetId atom_net, const ClusteredNetlist& clb_netlist, const std::unordered_set<int>& kept_pb_route_ids);
+
+/**
  * @brief Rebuild ClusteredNetlist from flat routing results, since nets can move into or out of a block.
+ *
+ * Must run after sync_pb_routes_to_routing(), since nets with kept pins may need a new CLB output pin.
  *
  * @param kept_pins CLB input pins to restore for ignored atom sink pins.
  */
@@ -185,7 +213,7 @@ static t_kept_pins collect_kept_pins() {
             ClusterBlockId block = clb_nlist.pin_block(clb_pin);
             int logical_pin = clb_nlist.pin_logical_index(clb_pin);
 
-            std::vector<AtomPinId> atom_sinks = find_clb_pin_sink_atom_pins(block, logical_pin);
+            std::vector<AtomPinId> atom_sinks = find_clb_pin_sink_atom_pins(clb_nlist, block, logical_pin);
             if (std::ranges::none_of(atom_sinks, is_ignored))
                 continue;
             VTR_ASSERT_MSG(std::ranges::all_of(atom_sinks, is_ignored), "The atom sinks behind a clustered pin are all ignored or all non-ignored");
@@ -193,6 +221,14 @@ static t_kept_pins collect_kept_pins() {
             const t_pb_graph_pin* pb_graph_pin = get_pb_graph_node_pin_from_block_pin(block, logical_pin);
             VTR_ASSERT(pb_graph_pin->pin_count_in_cluster == logical_pin);
             kept_pins.pins.push_back({block, pb_graph_pin, atom_net});
+
+            if (!kept_pins.drivers.contains(atom_net)) {
+                ClusterPinId driver_pin = clb_nlist.net_driver(clb_net);
+                ClusterBlockId driver_block = clb_nlist.pin_block(driver_pin);
+                kept_pins.drivers[atom_net] = {driver_block,
+                                               atom_lookup.atom_pin_pb_graph_pin(atom_nlist.net_driver(atom_net)),
+                                               get_pb_graph_node_pin_from_block_pin(driver_block, clb_nlist.pin_logical_index(driver_pin))};
+            }
 
             // Preserve intra-cluster routing from the CLB input pin to its ignored atom sink pins.
             // The rebuilt intra-cluster routing must not use these pb_route entries.
@@ -316,6 +352,78 @@ static void route_intra_cluster_conn(const t_pb_graph_pin* source_pin, const t_p
 
         prev_pin_id = cur_pin_id;
     }
+}
+
+static const t_pb_graph_pin* route_kept_driver_to_opin(const t_kept_driver& driver, AtomNetId atom_net, const ClusteredNetlist& clb_netlist, const std::unordered_set<int>& kept_pb_route_ids) {
+    t_pb* clb_pb = clb_netlist.block_pb(driver.block);
+    t_pb_routes& pb_routes = clb_pb->pb_route;
+
+    // Check that an edge belongs to the mode in which its pb_type is packed.
+    auto is_in_packed_mode = [clb_pb](const t_pb_graph_edge* edge) {
+        const t_mode* mode = edge->interconnect->parent_mode;
+        const t_pb_graph_node* owner = edge->output_pin()->parent_node;
+        if (owner->pb_type != mode->parent_pb_type)
+            owner = owner->parent_pb_graph_node;
+        const t_pb* owner_pb = clb_pb->find_pb(owner);
+        return owner_pb != nullptr && !owner_pb->is_primitive() && owner_pb->get_mode() == mode;
+    };
+
+    auto is_free_opin = [&](const t_pb_graph_pin* pin) {
+        if (!pin->is_root_block_pin() || pin->port->type != OUT_PORT)
+            return false;
+        ClusterPortId port = clb_netlist.find_port(driver.block, pin->port->name);
+        return !port || !clb_netlist.port_pin(port, pin->pin_number);
+    };
+
+    // Breadth-first search over the pins already routed for the net and the free pins.
+    std::unordered_map<const t_pb_graph_pin*, const t_pb_graph_pin*> prev = {{driver.atom_pin, nullptr}};
+    std::deque<const t_pb_graph_pin*> queue = {driver.atom_pin};
+    const t_pb_graph_pin* opin = nullptr;
+    while (!queue.empty()) {
+        const t_pb_graph_pin* cur_pin = queue.front();
+        queue.pop_front();
+
+        if (is_free_opin(cur_pin)) {
+            if (opin == nullptr || cur_pin == driver.packed_opin)
+                opin = cur_pin;
+            if (opin == driver.packed_opin)
+                break;
+        }
+
+        for (const t_pb_graph_edge* edge : cur_pin->output_edges) {
+            const t_pb_graph_pin* next_pin = edge->output_pin();
+            if (prev.contains(next_pin) || !is_in_packed_mode(edge))
+                continue;
+
+            auto next_route = pb_routes.find(next_pin->pin_count_in_cluster);
+            if (next_route != pb_routes.end()) {
+                // Follow the routed path of this net, but not its preserved ignored connections.
+                if (next_route->second.atom_net_id != atom_net
+                    || next_route->second.driver_pb_pin_id != cur_pin->pin_count_in_cluster
+                    || kept_pb_route_ids.contains(next_pin->pin_count_in_cluster))
+                    continue;
+            }
+            prev[next_pin] = cur_pin;
+            queue.push_back(next_pin);
+        }
+    }
+
+    // Add the part of the path which is not routed yet to pb_route, starting from the driver.
+    std::vector<const t_pb_graph_pin*> path;
+    for (const t_pb_graph_pin* pin = opin; pin != nullptr; pin = prev[pin]) {
+        path.push_back(pin);
+    }
+    int prev_pin_id = UNDEFINED;
+    for (const t_pb_graph_pin* pin : path | std::views::reverse) {
+        int pin_id = pin->pin_count_in_cluster;
+        bool inserted = pb_routes.insert(std::make_pair(pin_id, t_pb_route{atom_net, prev_pin_id, {}, pin})).second;
+        if (inserted && prev_pin_id != UNDEFINED) {
+            pb_routes[prev_pin_id].sink_pb_pin_ids.push_back(pin_id);
+        }
+        prev_pin_id = pin_id;
+    }
+
+    return opin;
 }
 
 static void sync_pb_routes_to_routing(const t_kept_pins& kept_pins) {
@@ -483,7 +591,7 @@ static void sync_clustered_netlist_to_routing(const t_kept_pins& kept_pins) {
     check_kept_pin_blocks_unchanged(kept_pins, remapped);
 
     // Reconnect preserved CLB input pins to the first clustered net created for their atom net.
-    // Leave the ID invalid if no clustered net is created.
+    // The ID stays invalid if no clustered net is created: the net then gets a CLB output pin below.
     std::unordered_map<AtomNetId, ClusterNetId> kept_pin_clb_nets;
     for (const t_kept_pin& kept_pin : kept_pins.pins) {
         kept_pin_clb_nets[kept_pin.atom_net] = ClusterNetId::INVALID();
@@ -561,15 +669,27 @@ static void sync_clustered_netlist_to_routing(const t_kept_pins& kept_pins) {
     for (const t_kept_pin& kept_pin : kept_pins.pins) {
         const t_pb_graph_pin* pb_graph_pin = kept_pin.pb_graph_pin;
 
-        ClusterNetId kept_clb_net = kept_pin_clb_nets.at(kept_pin.atom_net);
+        ClusterNetId& kept_clb_net = kept_pin_clb_nets.at(kept_pin.atom_net);
         if (!kept_clb_net) {
-            VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
-                            "Cluster '%s': pin %s has an ignored connection of net '%s', but the routing of this net "
-                            "gives no clustered net to keep it on: the net leaves no cluster through an output pin, "
-                            "or only through output pins which have an ignored net\n",
-                            clb_netlist.block_name(kept_pin.block).c_str(),
-                            pb_graph_pin->to_string().c_str(),
-                            atom_ctx.netlist().net_name(kept_pin.atom_net).c_str());
+            // The routed part of the net stays inside its driver's cluster: find an output pin for the ignored sinks
+            const t_kept_driver& driver = kept_pins.drivers.at(kept_pin.atom_net);
+            const std::string& atom_net_name = atom_ctx.netlist().net_name(kept_pin.atom_net);
+
+            const t_pb_graph_pin* opin = route_kept_driver_to_opin(driver, kept_pin.atom_net, clb_netlist, get_kept_pb_route_ids(kept_pins, driver.block));
+            if (!opin) {
+                VPR_FATAL_ERROR(VPR_ERROR_ROUTE,
+                                "Cluster '%s': the ignored connections of net '%s' need an output pin of the cluster, "
+                                "but flat routing leaves no free path from %s to one (packed output pin: %s)\n",
+                                clb_netlist.block_name(driver.block).c_str(),
+                                atom_net_name.c_str(),
+                                driver.atom_pin->to_string().c_str(),
+                                driver.packed_opin->to_string().c_str());
+            }
+
+            ClusterPortId driver_port = get_or_create_port(clb_netlist, driver.block, opin);
+            kept_clb_net = clb_netlist.create_net(atom_net_name + "_0");
+            atom_ctx.mutable_lookup().add_atom_clb_net(kept_pin.atom_net, kept_clb_net);
+            clb_netlist.create_pin(driver_port, opin->pin_number, kept_clb_net, PinType::DRIVER, opin->pin_count_in_cluster);
         }
 
         ClusterPortId port_id = get_or_create_port(clb_netlist, kept_pin.block, pb_graph_pin);
@@ -587,6 +707,15 @@ static void sync_clustered_netlist_to_routing(const t_kept_pins& kept_pins) {
         // The connection to this CLB input pin is ignored by the router.
         ClusterPinId new_pin = clb_netlist.create_pin(port_id, pb_graph_pin->pin_number, kept_clb_net, PinType::SINK, pb_graph_pin->pin_count_in_cluster);
         clb_netlist.set_pin_is_ignored(new_pin, true);
+    }
+
+    // All the routed sinks of a net may be lost to the routing clash above. The net then only has
+    // the restored pins, so it is ignored, as when a packing is loaded.
+    for (const auto& [atom_net, clb_net] : kept_pin_clb_nets) {
+        if (std::ranges::all_of(clb_netlist.net_sinks(clb_net), [&](ClusterPinId sink) { return clb_netlist.pin_is_ignored(sink); })) {
+            clb_netlist.set_net_is_ignored(clb_net, true);
+            clb_netlist.set_net_is_global(clb_net, true);
+        }
     }
 
     /* 4. Rebuild internal cluster netlist lookups */
@@ -711,12 +840,14 @@ void sync_netlists_to_routing_flat(void) {
     // Save CLB input pins with ignored atom sink pins and their intra-cluster routing before rebuilding.
     const t_kept_pins kept_pins = collect_kept_pins();
 
-    sync_clustered_netlist_to_routing(kept_pins);
     sync_pb_routes_to_routing(kept_pins);
+    sync_clustered_netlist_to_routing(kept_pins);
     fixup_atom_pb_graph_pin_mapping();
 
-    // Validate the rebuilt routes used to write .net.post_routing.
     const ClusteringContext& cluster_ctx = g_vpr_ctx.clustering();
+    cluster_ctx.clb_nlist.verify();
+
+    // Validate the rebuilt routes used to write .net.post_routing.
     for (ClusterBlockId clb_blk_id : cluster_ctx.clb_nlist.blocks()) {
         if (cluster_ctx.clb_nlist.block_type(clb_blk_id)->has_bus_mux()) {
             check_cluster_bus_mux_selects(clb_blk_id, cluster_ctx.clb_nlist.block_pb(clb_blk_id)->pb_route, get_kept_pb_route_ids(kept_pins, clb_blk_id));

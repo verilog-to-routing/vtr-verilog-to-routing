@@ -6,6 +6,8 @@
 
 #include "vtr_assert.h"
 
+#include <algorithm>
+
 void process_constant_nets(AtomNetlist& atom_nlist, const AtomLookup& atom_look_up, ClusteredNetlist& nlist, e_constant_net_method method, int verbosity) {
     if (method == CONSTANT_NET_GLOBAL) {
         /*
@@ -30,6 +32,12 @@ void process_constant_nets(AtomNetlist& atom_nlist, const AtomLookup& atom_look_
                 // Mark net as ignored, so that it is not routed
                 VTR_LOGV_WARN(verbosity > 2, "Treating constant net '%s' as ignored (will not be routed)\n",
                               nlist.net_name(net).c_str());
+                // A net which reaches a global pin is global. The ignored sinks of a net which is
+                // routed do not count, but this net is no longer routed, so count them here.
+                if (std::ranges::any_of(nlist.net_sinks(net), [&](ClusterPinId pin) { return nlist.pin_is_ignored(pin); })) {
+                    nlist.set_net_is_global(net, true);
+                    atom_nlist.set_net_is_global(atom_net_id, true);
+                }
                 nlist.set_net_is_ignored(net, true);
                 atom_nlist.set_net_is_ignored(atom_net_id, true);
                 ++constant_net_count;
